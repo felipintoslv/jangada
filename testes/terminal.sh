@@ -26,6 +26,9 @@ export JANGADA_PATH="$repo"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/jangada" "$tmp/bin"
 conf="$XDG_CONFIG_HOME/jangada/jangada.conf"
 
+# O Alacritty real, para o migrate, antes que o falso entre no PATH.
+alacritty_real="$(command -v alacritty || true)"
+
 # Emuladores falsos: gravam o argv, um argumento por linha nula.
 for t in ghostty kitty foot alacritty; do
   printf '#!/usr/bin/env bash\nprintf "%%s\\0" "$@" >"%s/argv"\n' "$tmp" >"$tmp/bin/$t"
@@ -179,9 +182,18 @@ for i in (7, 15):
 print('ok    cores ANSI do Ghostty e cor 8 com', ', '.join(f'{contraste(ansi[8], f):.2f}:1 sobre {f}' for f in fundos))
 EOF
 
-# Com matugen e alacritty: o arquivo gerado é TOML aceito pelo Alacritty, e a
-# cor 8 passa sobre o fundo gerado.
-if command -v matugen >/dev/null && command -v alacritty >/dev/null; then
+# Com o Alacritty real, a configuração base e as cores geradas pelo matugen
+# são TOML aceito por ele, e a cor 8 passa sobre o fundo gerado.
+if [[ -z "$alacritty_real" ]]; then
+  echo "pulado: alacritty migrate exige o Alacritty instalado"
+else
+  printf '[colors.primary\nbackground = 1\n' >"$tmp/quebrado.toml"
+  conferir "alacritty real recusa TOML inválido" \
+    bash -c '! "$1" migrate --dry-run -c "$2" -s >/dev/null 2>&1' _ "$alacritty_real" "$tmp/quebrado.toml"
+  conferir "configuração base aceita pelo alacritty migrate" \
+    "$alacritty_real" migrate --dry-run -c "$cfg" -s
+fi
+if [[ -n "$alacritty_real" ]] && command -v matugen >/dev/null; then
   cat >"$tmp/matugen.toml" <<EOF
 [config]
 version_check = false
@@ -190,9 +202,14 @@ input_path = "$repo/temas/matugen/modelos/alacritty.toml"
 output_path = "$tmp/cores.toml"
 EOF
   for cor in '#4f8fba' '#ba2d2d' '#808080' '#300a24'; do
-    matugen color hex "$cor" -c "$tmp/matugen.toml" -m dark -t scheme-fidelity >/dev/null 2>&1
+    rm -f "$tmp/cores.toml"
+    if ! matugen color hex "$cor" -c "$tmp/matugen.toml" -m dark -t scheme-fidelity >/dev/null 2>&1 \
+      || [[ ! -s "$tmp/cores.toml" ]]; then
+      falha "matugen não gerou as cores de $cor"
+      continue
+    fi
     conferir "cores geradas de $cor aceitas pelo alacritty migrate" \
-      alacritty migrate --dry-run -c "$tmp/cores.toml" -s
+      "$alacritty_real" migrate --dry-run -c "$tmp/cores.toml" -s
     conferir "cor 8 legível sobre o fundo gerado de $cor" python3 - "$repo" "$tmp/cores.toml" <<'EOF'
 import sys, tomllib
 sys.path.insert(0, sys.argv[1] + '/default')
@@ -201,8 +218,6 @@ c = tomllib.load(open(sys.argv[2], 'rb'))['colors']
 sys.exit(contraste(c['bright']['black'], c['primary']['background']) < 4.5)
 EOF
   done
-  conferir "configuração base aceita pelo alacritty migrate" \
-    alacritty migrate --dry-run -c "$cfg" -s
 else
   echo "pulado: geração das cores exige matugen e alacritty"
 fi
