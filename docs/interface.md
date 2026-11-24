@@ -24,6 +24,17 @@ Indicadores da Central.
 
 O papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.cache/jangada/papel`) e a entrega ao swaybg e ao hyprlock; o tema de login faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
 
+### Terminal
+
+O `jangada-terminal` abre o terminal de `JANGADA_TERMINAL` (SUPER + Enter, yazi, termusic e janelas de agente). O Ghostty lê as cores de `~/.config/jangada/ghostty/cores`. O Alacritty recebe `--config-file` com `default/alacritty/jangada.toml`: JetBrainsMono Nerd Font 12, margem 14 x 12 distribuída por igual, cursor em bloco, mouse oculto ao digitar e as cores de `~/.config/jangada/alacritty/cores.toml`, gerado pelo `jangada-tema` (modelo `default/matugen/modelos/alacritty.toml`). Nada é gravado em `~/.config/alacritty`.
+
+Nos dois emuladores, fundo, texto, cursor e seleção vêm do tema, e as 16 cores ANSI são fixas. No Alacritty, a cor 8 (sugestão do zsh e comentários) é `#7f849c`, com contraste de pelo menos 4,5:1 sobre o fundo do tema e sobre `#300A24`. O Alacritty acompanha a configuração e as importações com `live_config_reload`, ligado por padrão; se uma janela aberta não trocar de cor depois do `jangada-tema`, o próximo terminal já abre com a cor nova.
+
+| Chave | Efeito |
+|---|---|
+| `JANGADA_TERMINAL_FUNDO=#RRGGBB` | fundo fixo no Alacritty, no lugar da cor do tema, como o berinjela `#300A24`. Valor fora desse formato é ignorado com aviso. |
+| `JANGADA_TERMINAL_SAUDACAO=1` | terminal aberto sem comando mostra o `jangada-logo` e depois abre o shell. Com `-e` não há logo, e uma falha do logo não impede o shell. Vale para qualquer emulador. |
+
 O [vidro fosco](vidro-fosco.md) é ligado por padrão para janelas e
 componentes. `JANGADA_VIDRO=0` em `jangada.conf`, seguido de `jangada-vidro`,
 desliga transparência e desfoque. Jogos identificados e tela cheia suspendem

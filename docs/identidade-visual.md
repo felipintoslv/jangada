@@ -112,6 +112,15 @@ O foco nunca depende só de cor de fundo.
   esquerda.
 - Cartão: borda de linha divisória ou, cheio, fundo elevado sem borda.
 
+## Terminal
+
+O terminal pessoal e o de agente usam a mesma base: JetBrainsMono Nerd Font
+12, margem de 14 x 12 e as cores do tema no fundo, texto, cursor e seleção.
+As cores ANSI são fixas e têm significado (1 é erro, 2 é sucesso). O fundo
+berinjela `#300A24` é opcional, por `JANGADA_TERMINAL_FUNDO`, e a logo no
+terminal aberto pelo SUPER + Enter, por `JANGADA_TERMINAL_SAUDACAO=1`. Detalhes
+em [interface](interface.md#terminal).
+
 ## O que não muda
 
 Barra (waybar), tela de login e terminal seguem as cores do matugen e têm

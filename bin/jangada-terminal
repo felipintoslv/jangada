@@ -2,6 +2,10 @@
 # Abre o terminal preferido, opcionalmente com classe própria e um comando.
 #
 # Uso: jangada-terminal [--classe org.exemplo.nome] [--titulo texto] [-e comando args...]
+#
+# Sem -e, com JANGADA_TERMINAL_SAUDACAO=1, mostra o jangada-logo antes do shell.
+# No Alacritty, passa a configuração do jangada e, com JANGADA_TERMINAL_FUNDO
+# no formato #RRGGBB, troca a cor de fundo do tema por essa.
 set -euo pipefail
 # shellcheck source=bin/jangada-shell-config
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
@@ -26,6 +30,20 @@ if [[ -z "$term" ]]; then
 fi
 [[ -n "$term" ]] || { jangada_notificar "jangada" "nenhum terminal encontrado"; exit 1; }
 
+case "$JANGADA_TERMINAL_SAUDACAO" in
+  1)
+    if ((${#comando[@]} == 0)); then
+      # O caminho do logo vai como argumento, fora do texto do script. Com o
+      # trap, um Ctrl+C no logo encerra só o logo, e o shell abre mesmo assim.
+      # shellcheck disable=SC2016  # expandido pelo bash -c, não aqui
+      comando=(bash -c 'trap : INT; "$1" || true; trap - INT; exec "${SHELL:-/bin/sh}"' \
+        jangada-saudacao "$JANGADA_PATH/bin/jangada-logo")
+    fi
+    ;;
+  "" | 0) ;;
+  *) echo "jangada-terminal: JANGADA_TERMINAL_SAUDACAO aceita 1 ou vazio; valor ignorado" >&2 ;;
+esac
+
 args=()
 case "$term" in
   *ghostty*)
@@ -44,8 +62,16 @@ case "$term" in
     ((${#comando[@]})) && args+=("${comando[@]}")
     ;;
   *alacritty*)
+    base="$JANGADA_PATH/default/alacritty/jangada.toml"
+    [[ -r "$base" ]] && args+=(--config-file "$base")
     [[ -n "$classe" ]] && args+=(--class "$classe")
     [[ -n "$titulo" ]] && args+=(--title "$titulo")
+    # O valor entra no TOML do -o; só o formato #RRGGBB passa.
+    if [[ "$JANGADA_TERMINAL_FUNDO" =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+      args+=(-o "colors.primary.background=\"$JANGADA_TERMINAL_FUNDO\"")
+    elif [[ -n "$JANGADA_TERMINAL_FUNDO" ]]; then
+      echo "jangada-terminal: JANGADA_TERMINAL_FUNDO precisa estar no formato #RRGGBB; usando a cor do tema" >&2
+    fi
     ((${#comando[@]})) && args+=(-e "${comando[@]}")
     ;;
   *)

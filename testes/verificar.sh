@@ -90,11 +90,12 @@ for chave in MainScript=Main.qml ConfigFile=theme.conf QtVersion=6; do
   grep -qx "$chave" "$arq_sddm" || falha "metadata.desktop sem $chave"
 done
 
-passo "testes de interface: aninhado, barra, interface e atalhos"
+passo "testes de interface: aninhado, barra, interface, atalhos e terminal"
 testes/aninhado.sh || falha "testes/aninhado.sh"
 testes/barra.sh || falha "testes/barra.sh"
 testes/barra-comandos-core.sh || falha "testes/barra-comandos-core.sh"
 testes/interface.sh || falha "testes/interface.sh"
+testes/terminal.sh || falha "testes/terminal.sh"
 
 passo "testes de interface: tarefas (Qt)"
 python3 testes/tarefas.py || falha "testes/tarefas.py"

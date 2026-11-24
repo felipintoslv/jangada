@@ -1,0 +1,38 @@
+# Gerado pelo jangada-tema (matugen). Não edite: será sobrescrito.
+#
+# Só o fundo, o texto, o cursor e a seleção vêm do papel de parede. As 16
+# cores ANSI são as do modelo do Ghostty, menos a 8 (preto claro): a sugestão
+# do zsh e os comentários usam essa cor, que precisa de contraste 4,5:1 sobre
+# o fundo do tema e sobre o fundo fixo do JANGADA_TERMINAL_FUNDO.
+
+[colors.primary]
+background = "{{colors.surface.default.hex}}"
+foreground = "{{colors.on_surface.default.hex}}"
+
+[colors.cursor]
+cursor = "{{colors.primary.default.hex}}"
+text = "{{colors.on_primary.default.hex}}"
+
+[colors.selection]
+background = "{{colors.primary_container.default.hex}}"
+text = "{{colors.on_primary_container.default.hex}}"
+
+[colors.normal]
+black = "#45475a"
+red = "#f38ba8"
+green = "#a6e3a1"
+yellow = "#f9e2af"
+blue = "#89b4fa"
+magenta = "#cba6f7"
+cyan = "#94e2d5"
+white = "#bac2de"
+
+[colors.bright]
+black = "#7f849c"
+red = "#f38ba8"
+green = "#a6e3a1"
+yellow = "#f9e2af"
+blue = "#89b4fa"
+magenta = "#cba6f7"
+cyan = "#94e2d5"
+white = "#a6adc8"
