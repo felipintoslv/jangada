@@ -5,7 +5,8 @@
 | 28/11/2026 | S0, linha de base visual | integrada | `1a589c0` | Integração e encerramento informados pelo coordenador; base inicial `3e43a843b324490e1964ac2c9770aa1dad9d0c45`. |
 | 29/11/2026 | S2, arquivamento do pacote | integrada | `9bde152` | Integração informada pelo coordenador; base limpa conferida antes da S1. |
 | 29/11/2026 | S1, entrada de paleta pronta no Matugen | integrada | `77b2527` | Integração informada pelo coordenador na abertura da S3; base limpa conferida. |
-| 29/11/2026 | S3, paleta e testes de contraste | em revisão | Não | Paleta da seção 8.1 e testes das sete fichas nos dois modos e da original rejeitada; aguarda aval do coordenador para validar. |
+| 29/11/2026 | S3, paleta e testes de contraste | integrada | `8039ae5` | Integração informada pelo coordenador na abertura da S4; base inicial limpa conferida. |
+| 29/11/2026 | S4, aplicação da paleta | aguarda aval | Não | Implementação e ensaios isolados; revisão independente depende do aval do coordenador. |
 
 ## Decisões do dono em 28/11/2026
 
@@ -35,6 +36,7 @@
 
 - S1 autorizada com a resposta "Autorizado" à proposta de investigação. A escolha final do gerador permanece com o dono.
 - S3 autorizada com a resposta "autorizado para integrar s1 e iniciar s3", informada pelo coordenador na abertura da tarefa.
+- O dono respondeu "POde segueit" à recomendação explícita do caminho 1 após pedir S3 e S4. O coordenador registrou a escolha e autorizou abrir S4.
 
 ## Registro da S1
 
@@ -58,4 +60,23 @@
 - A S0 externa principal passou com código `0`, 1026 linhas e 242 testes Qt aprovados. A S3 reproduz as contagens e mensagens de falha documentadas na S1 isolada. As restrições locais impedem afirmar aprovação da suíte completa; a execução externa da S3 permanece pendente.
 - Nenhum consumidor executável do produto, gerador, modelo ou validador foi alterado. Os métodos anteriores de teste foram comparados pela árvore sintática e permanecem iguais, incluindo as três imagens sintéticas e a chamada do Matugen. Nenhuma configuração ativa foi escrita.
 - Após os testes, o apoio verificador recebeu somente `testes/fichas.py` e `default/paletas/crepusculo.json`, com destino agy e modelo `gemini-3.8-flash-high`. A delegação terminou com código `4`: "o agy negou ações necessárias: Bash". Não gerou `.jangada/s3-apoio.md`; não houve contribuição para conferir ou aproveitar. O apoio não foi concluído, sem nova tentativa ou troca de destino ou modelo.
-- A S3 está em revisão, sem integração ou envio ao remoto. `jangada-validar` aguarda aval do coordenador.
+- A S3 foi integrada em `8039ae5a467cd6614bf4c7c52106c71948c2ffd8`, conforme informação do coordenador na abertura da S4.
+
+## Registro da S4
+
+- Na preparação, o auditor Flash terminou com código `4`, por prazo esgotado, sem contribuição utilizável. O coordenador informou a conferência manual do escopo e das regras.
+- Base inicial limpa `8039ae5a467cd6614bf4c7c52106c71948c2ffd8`, contendo S1 e S3. Aplicado o caminho 1 escolhido pelo dono: Matugen com contexto JSON adaptado, sem alterar paleta ou modelos.
+- `jangada-tema paleta crepusculo` prepara nove saídas em pasta exclusiva de `$JANGADA_ESTADO/tema`. A configuração derivada inclui somente entradas, destinos temporários, `version_check = false` e `caching = false`.
+- Nome, contrato, papéis, saídas, marcadores e contraste são conferidos antes de publicar. `diagnosticar()` expõe os pares do mesmo validador, preservando a API e a reserva do caminho anterior. A paleta recusa a reserva e informa par, valores e contraste.
+- Destinos e ancestrais com links ou tipos incompatíveis são recusados. As nove cópias antecedem a primeira substituição, com erros respeitados. A publicação é atômica por arquivo; falha posterior pode deixar aplicação parcial, recuperável pelas cópias.
+- Papel gravado, imagens por tela e fundo em uso são preservados. Sem imagem utilizável, o contexto usa PNG temporário e retira essa referência da saída do bloqueio. Nenhum `path = Null` é publicado.
+- A recarga reaproveita Waybar, mako e Hyprland. Não há gancho do Core nem aplicação do SDDM; o comando avisa que o dono precisa executar `jangada-sddm aplicar`.
+- Os ensaios provam confinamento dos destinos e substituição das funções e comandos de interface antes da aplicação. Usam configuração, estado, imagem e processos de recarga sintéticos; o Matugen real gera as nove saídas. Nenhum processo real de interface recebe sinal nesses ensaios.
+- Cópias dos arquivos de trabalho e logs com retornos exclusivos ficam em `.jangada/s4/`, ignorada localmente. Nenhuma instalação ativa foi executada.
+- Os nove ensaios de `testes/tema-paleta.sh` passaram com Matugen real (código `0`, `.jangada/s4/paleta-07.log` e `.rc`), incluindo retorno por imagem após paleta, igualdade das nove saídas com os modelos, cópias, contraste inválido, marcador residual, saída ausente, links, erro de cópia e simulação sem escrita. A comparação com `8039ae5` executa o comando e o validador da base, com as mesmas ferramentas simuladas, e compara arquivos, cópias, mensagens, argumentos e recargas.
+- O teste novo também foi executado com a entrada antiga de `jangada-tema`: retornou `1`, com dez falhas esperadas. Registros em `.jangada/s4/paleta-base-01.log` e `.rc`. A entrada antiga não implementa a paleta e não passa nas novas garantias.
+- `python3 testes/fichas.py </dev/null` passou nos nove testes, sem pulos, com código `0`; log e retorno em `.jangada/s4/fichas-01.log` e `.rc`. Os limites de contraste e as cores permanecem iguais.
+- A suíte completa terminou com código `1`, em `.jangada/s4/suite-01.log` e `.rc`. Os oito ensaios de paleta então existentes e os nove de fichas passaram dentro dela. Depois foi acrescentado e aprovado o ensaio de retorno à imagem após paleta.
+- As três etapas reprovadas reproduzem S1 e S3: sete falhas na barra após escrita recusada em `$HOME/.cache`; quatro dos 242 testes Qt por soquete ou prazo; cinco testes de atualização com `NETLINK_ROUTE` recusado. S0 externa principal passou; S0 local já registrava restrições semelhantes. Não foi repetida a suíte com essas restrições. Não há aprovação da suíte completa nesta sessão.
+- Apoio verificador Flash concluído com código `0`, limitado a `testes/tema-paleta.sh` e `default/visual/gerar_paleta.py`, com pedido limitado à leitura, sem comandos. Relatório em `.jangada/s4-apoio.md`, log e retorno em `.jangada/s4/apoio-01.log` e `.rc`. As referências foram conferidas no código: aproveitada a confirmação da entrada pública, das recusas com destinos intactos, da simulação e da comparação por imagem. O ensaio adicional de retorno e a preservação de cópias no mesmo segundo foram conferidos localmente depois do apoio.
+- S4 aguarda aval do coordenador antes de `jangada-validar`, conforme o pedido. Sem assinatura, publicação, instalação, aplicação na sessão ativa, integração ou envio.

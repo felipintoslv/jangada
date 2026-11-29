@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+# Exercita a entrada pública com Matugen real e recargas confinadas ao ensaio.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 - "$PWD" <<'PY'
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+import zlib
+
+sys.dont_write_bytecode = True
+RAIZ = Path(sys.argv.pop())
+MATUGEN = shutil.which('matugen')
+DESTINOS = ('hypr/cores.lua', 'waybar/cores.css', 'mako/config', 'fuzzel/fuzzel.ini',
+            'hyprlock/hyprlock.conf', 'ghostty/cores', 'alacritty/cores.toml',
+            'sddm/theme.conf.user', 'fichas.json')
+AJUDANTE = '''jangada_interface_sinalizar() { printf 'sinal %s %s\\n' "$1" "$2" >>"$ENSAIO/recargas"; }
+jangada_interface_recarregar_mako() { echo mako >>"$ENSAIO/recargas"; }
+'''
+
+
+def png(caminho):
+    def bloco(tipo, dados):
+        return struct.pack('!I', len(dados)) + tipo + dados + struct.pack('!I', zlib.crc32(tipo + dados))
+    caminho.write_bytes(b'\x89PNG\r\n\x1a\n'
+                        + bloco(b'IHDR', struct.pack('!IIBBBBB', 32, 32, 8, 2, 0, 0, 0))
+                        + bloco(b'IDAT', zlib.compress((b'\0' + bytes((79, 143, 186)) * 32) * 32))
+                        + bloco(b'IEND', b''))
+
+
+@unittest.skipUnless(MATUGEN, 'matugen ausente')
+class TemaPaleta(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='jangada-tema-')
+        self.addCleanup(self.tmp.cleanup)
+        self.raiz = Path(self.tmp.name).resolve()
+        self.repo = self.raiz / 'produto'
+        self.config = self.raiz / 'config/jangada'
+        self.estado = self.raiz / 'estado/jangada'
+        for pasta in ('bin', 'install', 'default', 'temas'):
+            (self.repo / pasta).mkdir(parents=True, exist_ok=True)
+        for nome in ('jangada-tema', 'jangada-shell-config', 'jangada-vidro'):
+            shutil.copy2(RAIZ / 'bin' / nome, self.repo / 'bin' / nome)
+        if os.environ.get('JANGADA_TEMA_EXECUTAVEL'):
+            shutil.copyfile(os.environ['JANGADA_TEMA_EXECUTAVEL'], self.repo / 'bin/jangada-tema')
+        shutil.copy2(RAIZ / 'install/lib.sh', self.repo / 'install/lib.sh')
+        for nome in ('visual', 'paletas'):
+            shutil.copytree(RAIZ / 'default' / nome, self.repo / 'default' / nome)
+        shutil.copytree(RAIZ / 'default/matugen', self.repo / 'temas/matugen')
+        (self.repo / 'default/matugen').symlink_to('../temas/matugen', target_is_directory=True)
+        shutil.copytree(RAIZ / 'default/waybar', self.repo / 'waybar')
+        (self.repo / 'bin/jangada-interface-processos').write_text(AJUDANTE)
+        self.falsos = self.raiz / 'falsos'
+        self.falsos.mkdir()
+        self.comando('matugen', '''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, tomllib
+raiz = pathlib.Path(os.environ['ENSAIO']).resolve()
+args = sys.argv[1:]
+cfg = pathlib.Path(args[args.index('-c') + 1] if '-c' in args else args[args.index('--config') + 1])
+config = tomllib.loads(cfg.read_text())
+paleta = 'json' in args
+assert set(config) == {'config', 'templates'}
+assert not any(k in config['config'] for k in ('wallpaper', 'cache', 'custom_colors', 'import_json'))
+assert len(config['templates']) == 9
+if paleta:
+    assert config['config'] == {'version_check': False, 'caching': False}
+for modelo in config['templates'].values():
+    assert set(modelo) == {'input_path', 'output_path'}
+    saida = pathlib.Path(modelo['output_path']).resolve()
+    saida.relative_to(raiz)
+    if paleta:
+        saida.relative_to(raiz / 'estado/jangada/tema')
+    else:
+        saida.relative_to(raiz / 'config/jangada')
+with (raiz / 'chamadas').open('a') as f:
+    f.write(json.dumps(args) + '\\n')
+r = subprocess.run([os.environ['MATUGEN_REAL'], *args], stdin=subprocess.DEVNULL)
+if r.returncode:
+    sys.exit(r.returncode)
+fase = os.environ.get('FALHA', '')
+for nome, modelo in config['templates'].items():
+    destino = pathlib.Path(modelo['output_path'])
+    if fase == 'contraste' and nome == 'fichas':
+        fichas = json.loads(destino.read_text())
+        fichas['dark']['texto_suave'] = fichas['dark']['superficie_elevada']
+        destino.write_text(json.dumps(fichas, indent=2))
+    if fase == 'marcador' and nome == 'ghostty':
+        destino.write_text(destino.read_text() + '{{colors.ausente.default.hex}}')
+    if fase == 'ausente' and nome == 'sddm':
+        destino.unlink()
+sys.exit(0)
+''')
+        self.comando('hyprctl', '''#!/bin/sh
+if [ "$1" = monitors ]; then echo '[]'; else echo "hyprctl $*" >>"$ENSAIO/recargas"; fi
+''')
+        self.comando('magick', '''#!/bin/sh
+[ "$1" = identify ] || exit 12
+case "$*" in *-format*) echo '32 32';; esac
+''')
+        self.comando('date', '#!/bin/sh\necho 20261129-120000\n')
+        self.comando('cp', '''#!/bin/sh
+[ "${FALHA:-}" != copia ] || exit 31
+exec /usr/bin/cp "$@"
+''')
+        for nome in ('pgrep', 'busctl', 'makoctl', 'swaybg', 'setsid', 'jangada-gancho'):
+            self.comando(nome, '#!/bin/sh\nprintf "%s %s\\n" "' + nome + '" "$*" >>"$ENSAIO/recargas"\n')
+        self.ambiente = dict(os.environ, HOME=str(self.raiz / 'casa'),
+                             XDG_CONFIG_HOME=str(self.config.parent), XDG_STATE_HOME=str(self.estado.parent),
+                             XDG_CACHE_HOME=str(self.raiz / 'cache'), JANGADA_PATH=str(self.repo),
+                             ENSAIO=str(self.raiz), MATUGEN_REAL=MATUGEN,
+                             PATH=str(self.falsos) + ':' + os.environ['PATH'],
+                             HYPRLAND_INSTANCE_SIGNATURE='ensaio-confinado', WAYLAND_DISPLAY='ensaio-inexistente',
+                             JANGADA_SIMULAR='0', PYTHONDONTWRITEBYTECODE='1')
+        for nome in ('JANGADA_PAPEL', 'JANGADA_CONFIG', 'JANGADA_ESTADO', 'FALHA'):
+            self.ambiente.pop(nome, None)
+        png(self.raiz / 'paleta')
+        self.inicializar()
+
+    def comando(self, nome, texto):
+        arquivo = self.falsos / nome
+        arquivo.write_text(texto)
+        arquivo.chmod(0o755)
+
+    def inicializar(self):
+        for relativo in DESTINOS:
+            arquivo = self.config / relativo
+            arquivo.parent.mkdir(parents=True, exist_ok=True)
+            arquivo.write_text('pessoal: ' + relativo + '\n')
+        (self.config / 'jangada.conf').write_text('JANGADA_PAPEL=' + str(self.raiz / 'paleta') + '\n')
+        (self.config / 'hyprlock/papeis.conf').write_text('papéis por tela preservados\n')
+
+    def arvore(self, pasta):
+        return {str(p.relative_to(pasta)): ('link', os.readlink(p)) if p.is_symlink()
+                else ('arquivo', p.read_bytes()) if p.is_file() else ('pasta',)
+                for p in pasta.rglob('*')} if pasta.exists() else {}
+
+    def executar(self, *args, falha='', simular=False):
+        # Estas provas precedem qualquer execução do código de aplicação.
+        self.config.resolve().relative_to(self.raiz)
+        self.estado.resolve().relative_to(self.raiz)
+        self.assertFalse(self.config.is_symlink())
+        self.assertEqual((self.repo / 'bin/jangada-interface-processos').read_text(), AJUDANTE)
+        for nome in ('hyprctl', 'pgrep', 'busctl', 'makoctl', 'swaybg', 'setsid', 'jangada-gancho'):
+            self.assertEqual(shutil.which(nome, path=self.ambiente['PATH']), str(self.falsos / nome))
+        return subprocess.run([str(self.repo / 'bin/jangada-tema'), *args],
+                              env=dict(self.ambiente, FALHA=falha, JANGADA_SIMULAR='1' if simular else '0'),
+                              cwd=self.raiz, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40)
+
+    def conferir_limpeza(self):
+        tema = self.estado / 'tema'
+        self.assertEqual(list(tema.iterdir()) if tema.exists() else [], [])
+
+    def test_nove_saidas_copias_e_papel_preservado(self):
+        antes = self.arvore(self.config)
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('jangada-sddm aplicar', r.stdout)
+        for relativo in DESTINOS:
+            arquivo = self.config / relativo
+            self.assertNotIn(b'{{', arquivo.read_bytes())
+            self.assertNotIn(b'}}', arquivo.read_bytes())
+            self.assertNotEqual(arquivo.read_bytes(), antes[relativo][1])
+            modelo = next(v for v in tomllib.loads(
+                (self.repo / 'default/matugen/config.toml').read_text())['templates'].values()
+                if v['output_path'].endswith('/' + relativo))
+            original = (self.repo / 'default/matugen' / modelo['input_path']).read_text()
+            paleta = json.loads((self.repo / 'default/paletas/crepusculo.json').read_text())
+            def substituir(m):
+                papel, modo, formato = m.groups()
+                cor = paleta[paleta['padrao'] if modo == 'default' else modo][papel]
+                return cor[1:] if formato == 'hex_stripped' else cor
+            esperado = re.sub(r'{{colors\.(\w+)\.(dark|light|default)\.(hex|hex_stripped)}}',
+                              substituir, original).replace('{{image}}', str(self.raiz / 'paleta'))
+            self.assertEqual(arquivo.read_text().lower(), esperado.lower())
+            self.assertEqual(Path(str(arquivo) + '.jangada-20261129-120000.bak').read_bytes(), antes[relativo][1])
+        for relativo in ('jangada.conf', 'hyprlock/papeis.conf'):
+            self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+        fichas = json.loads((self.config / 'fichas.json').read_text())
+        self.assertEqual(fichas['dark']['superficie'].upper(), '#300A24')
+        self.assertEqual(fichas['light']['primaria'].upper(), '#9C3A62')
+        self.assertIn('path = ' + str(self.raiz / 'paleta'), (self.config / 'hyprlock/hyprlock.conf').read_text())
+        self.assertEqual((self.raiz / 'recargas').read_text().splitlines(),
+                         ['sinal waybar USR2', 'mako', 'hyprctl reload'])
+        self.assertFalse((self.raiz / 'cache').exists())
+        self.conferir_limpeza()
+
+    def test_recusas_preservam_todos_destinos(self):
+        for falha, mensagem in [('contraste', 'fichas.json: dark: texto_suave'),
+                                ('marcador', 'ghostty/cores: papel não resolvido: {{colors.ausente'),
+                                ('ausente', 'sddm/theme.conf.user: saída ausente')]:
+            with self.subTest(falha=falha):
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', 'crepusculo', falha=falha)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(mensagem, r.stderr)
+                if falha == 'contraste':
+                    self.assertIn('(#442035) / superficie_elevada (#442035): contraste 1.000:1', r.stderr)
+                self.assertEqual(self.arvore(self.config), antes)
+                self.assertFalse((self.raiz / 'recargas').exists())
+                self.conferir_limpeza()
+
+    def test_simulacao_sem_efeitos_nem_estado(self):
+        for pasta in (self.config.parent, self.estado.parent):
+            if pasta.exists():
+                shutil.rmtree(pasta)
+        antes = self.arvore(self.raiz)
+        r = self.executar('paleta', 'crepusculo', simular=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('[simulação] jangada-tema paleta crepusculo', r.stdout)
+        for relativo in DESTINOS:
+            self.assertIn(str(self.config / relativo), r.stdout)
+        self.assertEqual(self.arvore(self.raiz), antes)
+
+    def test_destinos_links_e_diretorios_recusados_antes_de_gerar(self):
+        for tipo in ('arquivo-link', 'pasta-link', 'diretorio', 'estado-link'):
+            with self.subTest(tipo=tipo):
+                arquivo = self.config / 'sddm/theme.conf.user'
+                if tipo == 'arquivo-link':
+                    arquivo.unlink()
+                    arquivo.symlink_to(self.raiz / 'fora')
+                elif tipo == 'pasta-link':
+                    shutil.rmtree(arquivo.parent)
+                    arquivo.parent.symlink_to(self.raiz / 'fora')
+                elif tipo == 'diretorio':
+                    arquivo.unlink()
+                    arquivo.mkdir()
+                else:
+                    self.estado.parent.mkdir()
+                    self.estado.symlink_to(self.raiz / 'fora')
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', 'crepusculo')
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.arvore(self.config), antes)
+                self.assertFalse((self.raiz / 'chamadas').exists())
+                self.assertFalse((self.raiz / 'fora').exists())
+                if tipo == 'pasta-link':
+                    arquivo.parent.unlink()
+                elif tipo == 'estado-link':
+                    self.estado.unlink()
+                elif tipo == 'diretorio':
+                    arquivo.rmdir()
+                else:
+                    arquivo.unlink()
+                self.inicializar()
+
+    def test_falha_de_copia_impede_substituicao(self):
+        antes = self.arvore(self.config)
+        r = self.executar('paleta', 'crepusculo', falha='copia')
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.arvore(self.config), antes)
+        self.assertFalse((self.raiz / 'recargas').exists())
+        self.conferir_limpeza()
+
+    def test_nome_formato_e_papel_ausente(self):
+        for nome in ('../crepusculo', 'Crepusculo', 'inexistente'):
+            r = self.executar('paleta', nome)
+            self.assertNotEqual(r.returncode, 0)
+        arquivo = self.repo / 'default/paletas/crepusculo.json'
+        original = json.loads(arquivo.read_text())
+        for campo, valor in [('padrao', 'outro'), ('versao', True), ('dark', {})]:
+            dados = dict(original, **{campo: valor})
+            arquivo.write_text(json.dumps(dados))
+            r = self.executar('paleta', 'crepusculo')
+            self.assertNotEqual(r.returncode, 0)
+        arquivo.write_text(json.dumps(original))
+        modelo = self.repo / 'default/matugen/modelos/ghostty'
+        modelo.write_text(modelo.read_text() + '{{colors.ausente.default.hex}}')
+        r = self.executar('paleta', 'crepusculo')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('ghostty: papel não resolvido: colors.ausente', r.stderr)
+        self.assertFalse((self.raiz / 'chamadas').exists())
+        self.assertFalse(self.estado.exists())
+
+    def test_padrao_claro_e_sem_imagem_valida(self):
+        arquivo = self.repo / 'default/paletas/crepusculo.json'
+        dados = json.loads(arquivo.read_text())
+        dados['padrao'] = 'light'
+        arquivo.write_text(json.dumps(dados))
+        (self.config / 'jangada.conf').write_text('JANGADA_PAPEL=/imagem/ausente.png\n')
+        antes = (self.config / 'jangada.conf').read_bytes()
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        hyprlock = (self.config / 'hyprlock/hyprlock.conf').read_text()
+        self.assertNotIn('path =', hyprlock)
+        self.assertNotIn('Null', hyprlock)
+        self.assertIn('color = rgb(f7eee4)', hyprlock)
+        self.assertEqual((self.config / 'jangada.conf').read_bytes(), antes)
+        self.conferir_limpeza()
+
+    def test_retorno_a_imagem_depois_da_paleta(self):
+        r = self.executar('paleta')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        esperadas = {relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual((self.config / 'fichas.json').read_bytes(), esperadas['fichas.json'])
+        r = self.executar('paleta')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual({relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}, esperadas)
+        copias = list((self.config / 'waybar').glob('cores.css.jangada-*.bak'))
+        self.assertTrue(any(copia.read_bytes() == b'pessoal: waybar/cores.css\n' for copia in copias))
+        self.conferir_limpeza()
+
+    def test_imagem_chamada_paleta_igual_a_base(self):
+        base = subprocess.run(['git', 'show', '8039ae5a467cd6614bf4c7c52106c71948c2ffd8:bin/jangada-tema'],
+                              cwd=RAIZ, capture_output=True, stdin=subprocess.DEVNULL)
+        if base.returncode:
+            self.skipTest('base 8039ae5 ausente neste clone')
+        r = self.executar('paleta')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        resultado = self.arvore(self.config)
+        recargas = (self.raiz / 'recargas').read_bytes()
+        chamadas = json.loads((self.raiz / 'chamadas').read_text())
+        self.assertEqual(chamadas[:2], ['image', str(self.raiz / 'paleta')])
+        shutil.rmtree(self.config)
+        self.inicializar()
+        (self.raiz / 'recargas').unlink()
+        (self.raiz / 'chamadas').unlink()
+        (self.repo / 'bin/jangada-tema').write_bytes(base.stdout)
+        fichas_base = subprocess.run(['git', 'show',
+                                     '8039ae5a467cd6614bf4c7c52106c71948c2ffd8:default/visual/fichas.py'],
+                                    cwd=RAIZ, capture_output=True, stdin=subprocess.DEVNULL, check=True)
+        (self.repo / 'default/visual/fichas.py').write_bytes(fichas_base.stdout)
+        r_base = self.executar('paleta')
+        self.assertEqual(r_base.returncode, 0, r_base.stdout + r_base.stderr)
+        self.assertEqual(self.arvore(self.config), resultado)
+        self.assertEqual((self.raiz / 'recargas').read_bytes(), recargas)
+        args_base = json.loads((self.raiz / 'chamadas').read_text())
+        # O único argumento variável é o nome exclusivo da configuração temporária.
+        chamadas[chamadas.index('-c') + 1] = '<config>'
+        args_base[args_base.index('-c') + 1] = '<config>'
+        self.assertEqual(chamadas, args_base)
+        self.assertEqual(r.stdout, r_base.stdout)
+        self.assertEqual(r.stderr, r_base.stderr)
+
+
+unittest.main(verbosity=2)
+PY

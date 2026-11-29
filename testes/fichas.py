@@ -14,7 +14,7 @@ import zlib
 sys.dont_write_bytecode = True
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'default'))
-from visual.fichas import PADRAO, ESTADOS, contraste, validar
+from visual.fichas import PADRAO, ESTADOS, contraste, diagnosticar, validar
 
 
 class Fichas(unittest.TestCase):
@@ -27,6 +27,16 @@ class Fichas(unittest.TestCase):
                     self.assertGreaterEqual(contraste(cor, cores[fundo]), 4.5)
             self.assertGreaterEqual(contraste(cores['primaria'], cores['superficie']), 4.5)
             self.assertGreaterEqual(contraste(cores['texto_primario'], cores['primaria']), 4.5)
+
+    def test_diagnostico_preserva_a_decisao_do_validador(self):
+        self.assertEqual(diagnosticar(PADRAO), [])
+        ruim = {modo: dict(cores) for modo, cores in PADRAO.items()}
+        ruim['dark']['texto_suave'] = ruim['dark']['superficie_elevada']
+        erros = diagnosticar(ruim)
+        self.assertTrue(any('texto_suave' in erro and 'superficie_elevada' in erro
+                            and 'contraste 1.000:1' in erro for erro in erros))
+        self.assertTrue(all(erro.startswith('dark:') for erro in erros))
+        self.assertEqual(validar(ruim), PADRAO)
 
     def test_reserva_e_paleta_sem_contraste(self):
         self.conferir(PADRAO)

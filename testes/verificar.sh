@@ -82,6 +82,7 @@ fi
 
 passo "fichas visuais e paleta de cores"
 python3 testes/fichas.py || falha "testes/fichas.py"
+testes/tema-paleta.sh || falha "testes/tema-paleta.sh"
 
 passo "tema de login (SDDM)"
 arq_sddm="temas/sddm/jangada/metadata.desktop"

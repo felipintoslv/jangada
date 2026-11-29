@@ -22,6 +22,40 @@ Indicadores da Central.
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
 
+`jangada-tema paleta crepusculo` aplica a paleta fixa, sem alterar o papel de
+parede em uso nem sua preferência gravada. Usa o Matugen com contexto JSON
+adaptado, comprovado na versão 4.2.0. O modo de `default` vem de `padrao` no
+arquivo da paleta. Para voltar às cores por imagem, use `jangada-tema imagem`,
+como antes. Uma imagem chamada `paleta` continua aceita como argumento único;
+`jangada-tema ./paleta` também explicita esse caminho.
+
+A paleta gera os nove arquivos numa pasta exclusiva em
+`$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação
+contém somente os modelos e seus destinos temporários, sem ganchos, cache ou
+comando de papel de parede. Antes de publicar, confere as nove saídas,
+marcadores de modelo e contraste das fichas. Falhas de contraste mostram
+par, cores e razão, sem aplicar a reserva. Destinos com links simbólicos ou
+tipos incompatíveis são recusados antes da geração e conferidos novamente
+antes das cópias. Cada arquivo existente recebe `copia_seguranca` antes da
+primeira substituição.
+
+A troca é atômica por arquivo, sem transação dos nove arquivos. Uma falha de
+publicação depois dessas verificações pode deixar aplicação parcial; as
+cópias permitem recuperar os arquivos anteriores. Evite alterar os destinos
+por outro processo durante a aplicação.
+
+A recarga da paleta usa os mesmos procedimentos para Waybar, mako e Hyprland.
+Não executa o gancho por imagem. A tela de login exige que o dono rode
+`jangada-sddm aplicar`; a paleta somente prepara seu arquivo de cores e avisa.
+O papel usado no modelo do bloqueio é conferido pelo ImageMagick, quando
+disponível. Sem imagem utilizável, uma imagem sintética fica somente na
+preparação e a saída usa a cor de fundo, sem `path = Null`. O estado do papel
+e os blocos de imagens por tela são preservados.
+
+`JANGADA_SIMULAR=1 jangada-tema paleta crepusculo` descreve preparação,
+verificações, cópias, destinos e recargas. Não gera arquivos, cria pasta
+temporária ou recarrega processos.
+
 O papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.cache/jangada/papel`) e a entrega ao swaybg e ao hyprlock; o tema de login faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
 
 ### Terminal

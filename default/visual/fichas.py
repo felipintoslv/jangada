@@ -26,22 +26,34 @@ def contraste(a, b):
     return (maior + 0.05) / (menor + 0.05)
 
 
-def validar(dados):
-    resultado = {}
+def diagnosticar(dados):
+    erros = []
     for modo, reserva in PADRAO.items():
         cores = dados.get(modo) if isinstance(dados, dict) else None
+        if (not isinstance(cores, dict) or any(not isinstance(cores.get(k), str)
+                or not re.fullmatch('#[0-9a-fA-F]{6}', cores[k]) for k in reserva)):
+            erros.append(f'{modo}: formato de cores inválido')
+            continue
         pares = [('texto', 'superficie'), ('texto_suave', 'superficie'),
                  ('texto', 'superficie_elevada'), ('texto_suave', 'superficie_elevada'),
                  ('primaria', 'superficie'), ('texto_primario', 'primaria'), ('atencao', 'superficie')]
-        if (not isinstance(cores, dict) or any(not isinstance(cores.get(k), str)
-                or not re.fullmatch('#[0-9a-fA-F]{6}', cores[k]) for k in reserva)
-                or any(contraste(cores[a], cores[b]) < 4.5 for a, b in pares)
-                or any(contraste(cor, cores[fundo]) < 4.5 for cor in ESTADOS[modo].values()
-                       for fundo in ('superficie', 'superficie_elevada'))):
-            resultado[modo] = dict(reserva)
-        else:
-            resultado[modo] = {k: cores[k] for k in reserva}
-    return resultado
+        valores = [(a, cores[a], b, cores[b]) for a, b in pares]
+        valores.extend((estado, cor, fundo, cores[fundo])
+                       for estado, cor in ESTADOS[modo].items()
+                       for fundo in ('superficie', 'superficie_elevada'))
+        for a, cor_a, b, cor_b in valores:
+            razao = contraste(cor_a, cor_b)
+            if razao < 4.5:
+                erros.append(f'{modo}: {a} ({cor_a}) / {b} ({cor_b}): '
+                             f'contraste {razao:.3f}:1, mínimo 4.5:1')
+    return erros
+
+
+def validar(dados):
+    erros = diagnosticar(dados)
+    return {modo: dict(reserva) if any(erro.startswith(modo + ':') for erro in erros)
+            else {k: dados[modo][k] for k in reserva}
+            for modo, reserva in PADRAO.items()}
 
 
 def carregar(caminho=None):
