@@ -37,9 +37,14 @@ marcadores de modelo e contraste das fichas. Falhas de contraste mostram
 par, cores e razão, sem aplicar a reserva. Destinos com links simbólicos ou
 tipos incompatíveis são recusados antes da geração e conferidos novamente
 antes das cópias. Cada arquivo existente recebe `copia_seguranca` antes da
-primeira substituição.
+primeira substituição. No ramo da paleta, cada cópia é preparada em arquivo
+exclusivo no mesmo diretório e publicada por ligação física, sem sobrescrever.
+Uma cópia regular anterior fica intacta; a nova recebe nome exclusivo. Links
+ou diretórios no nome convencional de cópia são recusados.
 
-A troca é atômica por arquivo, sem transação dos nove arquivos. Uma falha de
+A troca é atômica por arquivo, sem transação dos nove arquivos. A publicação
+preserva os bits de permissão dos arquivos existentes com `chmod --reference`.
+Usa `mv -T`, recusando um destino que tenha se tornado diretório. Uma falha de
 publicação depois dessas verificações pode deixar aplicação parcial; as
 cópias permitem recuperar os arquivos anteriores. Evite alterar os destinos
 por outro processo durante a aplicação.

@@ -110,6 +110,31 @@ case "$*" in *-format*) echo '32 32';; esac
 [ "${FALHA:-}" != copia ] || exit 31
 exec /usr/bin/cp "$@"
 ''')
+        self.comando('ln', '''#!/usr/bin/env python3
+import os, pathlib, subprocess, sys
+args = sys.argv[1:]
+raiz = pathlib.Path(os.environ['ENSAIO']).resolve()
+origem, destino = map(pathlib.Path, args[-2:])
+origem.resolve().relative_to(raiz)
+destino.parent.resolve().relative_to(raiz)
+assert origem.parent == destino.parent
+assert origem.is_file() and origem.stat().st_nlink == 1
+if os.environ.get('FALHA') == 'colisao-copia':
+    os.link(raiz / 'registro-concorrente', destino)
+sys.exit(subprocess.run(['/usr/bin/ln', *args]).returncode)
+''')
+        self.comando('mv', '''#!/usr/bin/env python3
+import os, pathlib, subprocess, sys
+args = sys.argv[1:]
+raiz = pathlib.Path(os.environ['ENSAIO']).resolve()
+destino = pathlib.Path(args[-1])
+destino.resolve().relative_to(raiz)
+if os.environ.get('FALHA') == 'diretorio-publicacao' and not (raiz / 'mudou-destino').exists():
+    destino.rename(str(destino) + '.anterior')
+    destino.mkdir()
+    (raiz / 'mudou-destino').touch()
+sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
+''')
         for nome in ('pgrep', 'busctl', 'makoctl', 'swaybg', 'setsid', 'jangada-gancho'):
             self.comando(nome, '#!/bin/sh\nprintf "%s %s\\n" "' + nome + '" "$*" >>"$ENSAIO/recargas"\n')
         self.ambiente = dict(os.environ, HOME=str(self.raiz / 'casa'),
@@ -279,6 +304,112 @@ exec /usr/bin/cp "$@"
         self.assertFalse((self.raiz / 'chamadas').exists())
         self.assertFalse(self.estado.exists())
 
+    def test_copia_confere_o_mesmo_nome_na_virada_do_segundo(self):
+        self.comando('date', '''#!/usr/bin/env python3
+import os, pathlib
+log = pathlib.Path(os.environ['ENSAIO']) / 'datas'
+numero = len(log.read_text().splitlines()) if log.exists() else 0
+with log.open('a') as f:
+    f.write(str(numero) + '\\n')
+print(f'20261129-1200{numero:02d}')
+''')
+        sentinela = self.raiz / 'sentinela'
+        sentinela.write_text('preservar')
+        outra_reserva = self.config / (DESTINOS[0] + '.jangada-20261129-120001.bak')
+        outra_reserva.symlink_to(sentinela)
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sentinela.read_text(), 'preservar')
+        self.assertTrue(outra_reserva.is_symlink())
+        self.assertEqual(len((self.raiz / 'datas').read_text().splitlines()), len(DESTINOS))
+        for numero, relativo in enumerate(DESTINOS):
+            copia = self.config / (relativo + f'.jangada-20261129-1200{numero:02d}.bak')
+            self.assertEqual(copia.read_bytes(), ('pessoal: ' + relativo + '\n').encode())
+
+    def test_copias_repetidas_recusam_links_e_diretorios(self):
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copia = self.config / (DESTINOS[0] + '.jangada-20261129-120000.bak')
+        original = copia.read_bytes()
+        sentinela = self.raiz / 'sentinela'
+        sentinela.write_text('preservar')
+        for tipo in ('link', 'link-ausente', 'diretorio'):
+            with self.subTest(tipo=tipo):
+                copia.unlink()
+                if tipo != 'diretorio':
+                    copia.symlink_to(sentinela if tipo == 'link' else self.raiz / 'ausente')
+                else:
+                    copia.mkdir()
+                antes = self.arvore(self.config)
+                recargas = (self.raiz / 'recargas').read_bytes()
+                r = self.executar('paleta', 'crepusculo')
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.arvore(self.config), antes)
+                self.assertEqual((self.raiz / 'recargas').read_bytes(), recargas)
+                self.assertEqual(sentinela.read_text(), 'preservar')
+                if tipo == 'diretorio':
+                    copia.rmdir()
+                else:
+                    copia.unlink()
+                copia.write_bytes(original)
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(any(p.read_bytes() == original for p in copia.parent.glob('cores.lua.jangada-*.bak')))
+
+    def test_colisao_regular_preserva_inode_e_cria_outra_copia(self):
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copia = self.config / (DESTINOS[0] + '.jangada-20261129-120000.bak')
+        sentinela = self.raiz / 'copia-ligada'
+        os.link(copia, sentinela)
+        antes = (copia.read_bytes(), copia.stat().st_ino, copia.stat().st_mtime_ns)
+        (self.config / DESTINOS[0]).write_text('conteúdo posterior')
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((copia.read_bytes(), copia.stat().st_ino, copia.stat().st_mtime_ns), antes)
+        self.assertEqual(sentinela.read_bytes(), antes[0])
+        novas = [p for p in copia.parent.glob('cores.lua.jangada-*.bak') if p != copia]
+        self.assertEqual(len(novas), 1)
+        self.assertEqual(novas[0].read_text(), 'conteúdo posterior')
+        self.assertNotEqual(novas[0].stat().st_ino, copia.stat().st_ino)
+
+    def test_publicacao_da_copia_nao_sobrescreve_colisao(self):
+        sentinela = self.raiz / 'registro-concorrente'
+        sentinela.write_text('registro anterior')
+        r = self.executar('paleta', 'crepusculo', falha='colisao-copia')
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        copia = self.config / (DESTINOS[0] + '.jangada-20261129-120000.bak')
+        self.assertEqual(copia.read_text(), 'registro anterior')
+        self.assertEqual(sentinela.read_text(), 'registro anterior')
+        for relativo in DESTINOS:
+            self.assertEqual((self.config / relativo).read_text(), 'pessoal: ' + relativo + '\n')
+        self.assertEqual(list(copia.parent.glob('cores.lua.jangada-*')), [copia])
+        self.assertFalse((self.raiz / 'recargas').exists())
+        self.conferir_limpeza()
+
+    def test_publicacao_recusa_destino_que_virou_diretorio(self):
+        r = self.executar('paleta', 'crepusculo', falha='diretorio-publicacao')
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        destino = self.config / DESTINOS[0]
+        self.assertTrue(destino.is_dir())
+        self.assertEqual(list(destino.iterdir()), [])
+        self.assertEqual(Path(str(destino) + '.anterior').read_text(), 'pessoal: ' + DESTINOS[0] + '\n')
+        for relativo in DESTINOS[1:]:
+            self.assertEqual((self.config / relativo).read_text(), 'pessoal: ' + relativo + '\n')
+        self.assertFalse((self.raiz / 'recargas').exists())
+        self.conferir_limpeza()
+
+    def test_publicacao_preserva_permissoes_existentes(self):
+        for numero, relativo in enumerate(DESTINOS):
+            (self.config / relativo).chmod(0o640 if numero % 2 else 0o644)
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for numero, relativo in enumerate(DESTINOS):
+            modo = 0o640 if numero % 2 else 0o644
+            self.assertEqual((self.config / relativo).stat().st_mode & 0o7777, modo)
+            copia = self.config / (relativo + '.jangada-20261129-120000.bak')
+            self.assertEqual(copia.stat().st_mode & 0o7777, modo)
+
     def test_padrao_claro_e_sem_imagem_valida(self):
         arquivo = self.repo / 'default/paletas/crepusculo.json'
         dados = json.loads(arquivo.read_text())
@@ -302,11 +433,13 @@ exec /usr/bin/cp "$@"
         r = self.executar('paleta', 'crepusculo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotEqual((self.config / 'fichas.json').read_bytes(), esperadas['fichas.json'])
+        copias = list((self.config / 'waybar').glob('cores.css.jangada-*.bak'))
+        self.assertTrue(any(copia.read_bytes() == b'pessoal: waybar/cores.css\n' for copia in copias))
         r = self.executar('paleta')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual({relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}, esperadas)
         copias = list((self.config / 'waybar').glob('cores.css.jangada-*.bak'))
-        self.assertTrue(any(copia.read_bytes() == b'pessoal: waybar/cores.css\n' for copia in copias))
+        self.assertTrue(any(copia.read_bytes() == esperadas['waybar/cores.css'] for copia in copias))
         self.conferir_limpeza()
 
     def test_imagem_chamada_paleta_igual_a_base(self):

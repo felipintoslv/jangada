@@ -224,24 +224,44 @@ if (( modo_paleta )); then
   while IFS= read -r arquivo; do
     mkdir -p -- "$(dirname "$JANGADA_CONFIG/$arquivo")"
   done <<<"$plano"
-  # Todas as cópias precedem a primeira substituição. A lib exige errexit ativo.
-  while IFS= read -r arquivo; do
-    destino="$JANGADA_CONFIG/$arquivo"
-    reserva="$destino.jangada-$(date +%Y%m%d-%H%M%S).bak"
+  # Só este ramo troca a função da lib: a cópia pronta nunca sobrescreve outra.
+  copia_seguranca() {
+    local arquivo="$1" reserva temporario
+    [[ -e "$arquivo" || -L "$arquivo" ]] || return 0
+    [[ ! -L "$arquivo" && -f "$arquivo" ]] || morrer "arquivo de cópia inválido: $arquivo"
+    reserva="$arquivo.jangada-$(date +%Y%m%d-%H%M%S).bak"
     if [[ -L "$reserva" || ( -e "$reserva" && ! -f "$reserva" ) ]]; then
       morrer "destino de cópia de segurança inválido: $reserva"
     fi
-    if [[ -f "$reserva" ]]; then
-      extra="$(mktemp "${reserva%.bak}-XXXXXX.bak")"
-      cp -a -- "$reserva" "$extra"
+    temporario="$(mktemp "$arquivo.jangada-XXXXXX")"
+    [[ ! -f "$reserva" ]] || reserva="$temporario.bak"
+    # ln publica o conteúdo completo no mesmo sistema de arquivos, sem substituir.
+    if ! cp -aT -- "$arquivo" "$temporario" || ! ln -T -- "$temporario" "$reserva"; then
+      rm -f -- "$temporario"
+      morrer "falha ao criar cópia de segurança de $arquivo"
     fi
-    copia_seguranca "$destino"
+    rm -f -- "$temporario"
+    info "cópia de segurança: $reserva"
+  }
+  # Todas as cópias precedem a primeira substituição, com errexit ativo.
+  while IFS= read -r arquivo; do
+    copia_seguranca "$JANGADA_CONFIG/$arquivo"
   done <<<"$plano"
   while IFS= read -r arquivo; do
     destino="$JANGADA_CONFIG/$arquivo"
     # A renomeação evita truncar um arquivo se a cópia falhar.
     novo="$(mktemp "$destino.jangada-XXXXXX")"
-    if ! cp -- "$paleta_tmp/$arquivo" "$novo" || ! mv -f -- "$novo" "$destino"; then
+    if ! cp -- "$paleta_tmp/$arquivo" "$novo"; then
+      rm -f -- "$novo"
+      morrer "falha ao preparar $arquivo; a aplicação pode estar parcial"
+    fi
+    if [[ -e "$destino" || -L "$destino" ]]; then
+      if [[ -L "$destino" || ! -f "$destino" ]] || ! chmod --reference="$destino" -- "$novo"; then
+        rm -f -- "$novo"
+        morrer "destino ou permissões inválidos: $arquivo; a aplicação pode estar parcial"
+      fi
+    fi
+    if ! mv -fT -- "$novo" "$destino"; then
       rm -f -- "$novo"
       morrer "falha ao publicar $arquivo; a aplicação pode estar parcial"
     fi
