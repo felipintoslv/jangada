@@ -1,5 +1,8 @@
 # Identidade visual
 
+A [especificação do Crepúsculo](crepusculo/especificacao.md) é normativa para o tema;
+o [atlas](crepusculo/atlas.html) é referência visual. Este arquivamento preserva as regras atuais abaixo.
+
 Guia da aparência das janelas Qt do jangada, a partir da prévia Cordel da v2
 (`docs/historico/coordenacao-central/mockup-central/v2/`). Os componentes estão
 em `menus/tarefas/aparencia.py` e não dependem da Central: outra janela importa

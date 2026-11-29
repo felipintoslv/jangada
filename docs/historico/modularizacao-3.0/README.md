@@ -1,5 +1,7 @@
 # Jangada 3.0: modularização em core, shell e monitor
 
+Este conteúdo é histórico; a documentação vigente de coordenação e contratos fica em `jangada-core/docs/`.
+
 Situação em 10/10/2026: as Fases 3 e 4 foram executadas. O conteúdo está em
 `core/`, `shell/` e `monitor/`, com links de compatibilidade nos caminhos
 antigos. A conferência dos critérios de aceitação e as pendências para

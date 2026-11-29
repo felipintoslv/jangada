@@ -1,5 +1,7 @@
 # Consolidação arquitetural e Central de Trabalho
 
+Este conteúdo é histórico; a documentação vigente de coordenação e contratos fica em `jangada-core/docs/`.
+
 A prioridade é preservar e aprimorar a coordenação atual, com um coordenador por projeto e várias conversas e tarefas.
 O coordenador ajuda o dono a construir alternativas antes de definir um pedido executável.
 A evolução aproveita sessões, comandos, revisão e Central existentes; nova infraestrutura depende de benefício demonstrado e autorização própria.
