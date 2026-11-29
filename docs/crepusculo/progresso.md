@@ -19,5 +19,5 @@
 - Essa medição foi feita com `progresso.md` como única alteração sem commit; nenhum executável diferia da base `3e43a84`. Ela é a referência atual. A medição externa anterior passou, mas perdeu o retorno no reinício do servidor e fica apenas como histórico limitado.
 - As tentativas locais no isolamento tiveram sinais de sobreposição, NUL observado e retorno gravado durante escrita. Os logs permanecem em `.jangada/`, excluídos pelo `info/exclude` local; não são tratados como execução limpa.
 - O apoio agy recebeu apenas o primeiro log local e `testes/verificar.sh`. A contribuição foi conferida contra essas fontes e ajudou a separar etapas, falhas, pulos e ausências. A integridade incerta do log foi preservada como limitação do apoio.
-- O registro integrado continua `Não`. A situação é `em revisão` até a conferência da cabeça exata pelo coordenador após este commit. `jangada-validar` aguarda o aval do coordenador.
+- O registro integrado continua `Não`. A situação é `em revisão` enquanto o coordenador confere a cabeça do ramo `agente/crepusculo-s0`. `jangada-validar` aguarda o aval do coordenador.
 - Este registro não significa integração. A integração depende de confirmação humana por `jangada-agente-fim --integrar`.

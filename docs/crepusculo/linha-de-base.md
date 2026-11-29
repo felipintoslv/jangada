@@ -9,7 +9,7 @@ Data da coleta: 28/11/2026. Esta linha de base descreve o Shell no registro indi
 - Cabeça inicial: `3e43a843b324490e1964ac2c9770aa1dad9d0c45`, igual à `main` local. A árvore estava limpa antes da tarefa.
 - Não há referência `origin/main` neste clone. A igualdade com a origem remota é a conferência informada pelo coordenador, não uma referência local verificável.
 - Estrutura consultada com `jangada-mapa`: 259 arquivos rastreados.
-- Python 3.14.10, `matugen`, `shellcheck`, `luac`, `lua`, `jq` e `hyprland` estavam disponíveis no `PATH`. A suíte registrou `bwrap`, `shellcheck`, `jq` e `zsh` disponíveis, mas a capacidade `sem-rede` indisponível.
+- Python 3.14.10, `matugen`, `shellcheck`, `luac`, `lua`, `jq` e `hyprland` estavam disponíveis no `PATH`. A primeira tentativa no isolamento registrou `bwrap`, `shellcheck`, `jq` e `zsh` disponíveis, mas `sem-rede` indisponível; a medição principal fora do isolamento registrou todas essas capacidades disponíveis (`.jangada/s0-fora-medicao.log:2-7`).
 - Não foram executados `jangada-tema` ou `matugen` para gerar arquivos. Nenhuma configuração ativa foi usada como destino.
 
 ### Arquitetura conferida
@@ -32,7 +32,7 @@ O `config.toml` usa `prefer = "saturation"`, `fallback_color = "#4f8fba"` e defi
 
 Nenhum modelo deixa de usar papel que a seção 4.2 lista para ele. As diferenças descritivas são a falta de nomes concretos dos papéis em Ghostty e a ausência das paletas ANSI fixas de Ghostty e Alacritty na seção 4.2. A seção 4.2 não afirma que essas paletas sejam derivadas do Matugen.
 
-As fichas Qt são `superficie`, `superficie_elevada`, `texto`, `texto_suave`, `primaria`, `texto_primario` e `atencao`, nos modos escuro e claro (`docs/identidade-visual.md:17-31`). A validação exige contraste mínimo de 4,5:1 para os pares descritos, usa reserva integral por modo e mantém cores e símbolos de estado fixos (`default/visual/fichas.py:11-72`; `default/visual/padrao.json:1-30`).
+As fichas Qt são `superficie`, `superficie_elevada`, `texto`, `texto_suave`, `primaria`, `texto_primario` e `atencao`, nos modos escuro e claro (`docs/identidade-visual.md:28-38`). A validação exige contraste mínimo de 4,5:1 para os pares descritos, usa reserva integral por modo e mantém cores e símbolos de estado fixos (`default/visual/fichas.py:11-17,29-44`; `default/visual/padrao.json:1-20`).
 
 ### Verificações executadas e limites dos registros
 
@@ -101,4 +101,4 @@ Na primeira tentativa local, `.jangada/s0-verificar-primeira-tentativa.log` term
 
 ## Pendências
 
-- O coordenador conferirá a cabeça exata após este commit. A validação independente aguarda o aval do coordenador.
+- O coordenador conferirá a cabeça do ramo `agente/crepusculo-s0`. A validação independente aguarda o aval do coordenador.
