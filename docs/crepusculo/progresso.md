@@ -4,7 +4,8 @@
 |---|---|---|---|---|
 | 28/11/2026 | S0, linha de base visual | integrada | `1a589c0` | Integração e encerramento informados pelo coordenador; base inicial `3e43a843b324490e1964ac2c9770aa1dad9d0c45`. |
 | 29/11/2026 | S2, arquivamento do pacote | integrada | `9bde152` | Integração informada pelo coordenador; base limpa conferida antes da S1. |
-| 29/11/2026 | S1, entrada de paleta pronta no Matugen | em revisão | Não | [Investigação](investigacao-matugen.md) com preservação dos doze papéis nos dois modos; aguarda conferência externa e aval para validar. |
+| 29/11/2026 | S1, entrada de paleta pronta no Matugen | integrada | `77b2527` | Integração informada pelo coordenador na abertura da S3; base limpa conferida. |
+| 29/11/2026 | S3, paleta e testes de contraste | em revisão | Não | Paleta da seção 8.1 e testes das sete fichas nos dois modos e da original rejeitada; aguarda aval do coordenador para validar. |
 
 ## Decisões do dono em 28/11/2026
 
@@ -33,6 +34,7 @@
 ## Decisão do dono em 29/11/2026
 
 - S1 autorizada com a resposta "Autorizado" à proposta de investigação. A escolha final do gerador permanece com o dono.
+- S3 autorizada com a resposta "autorizado para integrar s1 e iniciar s3", informada pelo coordenador na abertura da tarefa.
 
 ## Registro da S1
 
@@ -41,6 +43,19 @@
 - O formato da seção 8.1 exige transposição para `colors.PAPEL.MODO.color` e definição explícita de `default`. No controle por cor, só a sonda RGB foi comparada e divergiu em 22 dos 24 valores. O hyprlock gerado tinha `path = Null`. Recomenda-se o caminho 1 da seção 8, pendente de decisão do dono.
 - O apoio pesquisador Flash foi recebido e conferido. Sua pista de importação foi aproveitada; citações não localizadas, ano 2024 e sentido inverso da migração da wiki foram descartados.
 - Uma única suíte isolada terminou com código `1`: sete falhas de barra ligadas a escrita recusada, quatro falhas Qt de soquete/prazo e cinco falhas de atualização com NETLINK recusado. Log íntegro de 1150 linhas e retorno estão em `.jangada/s1/suite-01/`; não houve repetição ou sobreposição.
-- A S0 externa principal tinha código `0`, 1026 linhas e 242 testes Qt aprovados. O coordenador informou código `0` na suíte externa da cabeça anterior `8139703`. A conferência da cabeça corrigida está pendente.
+- A S0 externa principal tinha código `0`, 1026 linhas e 242 testes Qt aprovados. O coordenador informou código `0` na suíte externa da cabeça anterior `8139703`. Naquele registro, a conferência da cabeça corrigida ainda estava pendente.
 - O diff fica restrito aos dois documentos. Nenhum gerador, modelo, paleta, teste versionado ou ferramenta instalada foi alterado.
-- A r1 retornou `REVISAR`. O relatório registra a autorização pontual e o aceite das cópias redirecionadas, além do limite do controle por cor. A r2 aguarda aval do coordenador.
+- A r1 retornou `REVISAR`. O relatório registra a autorização pontual e o aceite das cópias redirecionadas, além do limite do controle por cor. A S1 foi integrada em `77b2527ffb175910003fe8cc77e473f670e150f4`, conforme informação do coordenador na abertura da S3.
+
+## Registro da S3
+
+- Base limpa conferida em `77b2527ffb175910003fe8cc77e473f670e150f4`, com a S1 integrada conforme informação do coordenador.
+- `default/paletas/crepusculo.json` reproduz o contrato e as 24 cores da seção 8.1, com doze papéis por modo. A igualdade com o JSON da especificação foi conferida.
+- Os testes mapeiam os sete papéis para as fichas e comparam entrada e saída com os valores aprovados de cada modo. Esses valores diferem da reserva. A original tem sete cores válidas, mas os três pares da seção 5.1 ficam abaixo de 4,5:1; o teste exige rejeição e reserva.
+- O novo teste de preservação falhou sem o JSON, conforme `.jangada/s3-sem-paleta.log` e `.jangada/s3-sem-paleta.rc` (código `1`). Com o arquivo, `python3 testes/fichas.py </dev/null` passou nos oito testes, sem pulos, com código `0`; log e retorno em `.jangada/s3-fichas.log` e `.jangada/s3-fichas.rc`. A S0 tinha seis testes e código `0`.
+- Uma única execução de `JANGADA_PATH="$PWD" bash testes/verificar.sh </dev/null` terminou com código `1`, três etapas reprovadas e 1150 linhas. Log e retorno distintos em `.jangada/s3-verificar.log` e `.jangada/s3-verificar.rc`; sem repetição ou sobreposição. Os oito testes de fichas passaram também nessa execução.
+- Falhas registradas: sete em `barra-comandos-core.sh`, após recusa de escrita; quatro dos 242 testes Qt, com soquete indisponível ou prazo vencido; cinco em `update-codigo.py`, com `NETLINK_ROUTE` recusado. O Hyprland aninhado foi pulado por falta de sessão Wayland, e a capacidade `sem-rede` estava indisponível.
+- A S0 externa principal passou com código `0`, 1026 linhas e 242 testes Qt aprovados. A S3 reproduz as contagens e mensagens de falha documentadas na S1 isolada. As restrições locais impedem afirmar aprovação da suíte completa; a execução externa da S3 permanece pendente.
+- Nenhum consumidor executável do produto, gerador, modelo ou validador foi alterado. Os métodos anteriores de teste foram comparados pela árvore sintática e permanecem iguais, incluindo as três imagens sintéticas e a chamada do Matugen. Nenhuma configuração ativa foi escrita.
+- Após os testes, o apoio verificador recebeu somente `testes/fichas.py` e `default/paletas/crepusculo.json`, com destino agy e modelo `gemini-3.8-flash-high`. A delegação terminou com código `4`: "o agy negou ações necessárias: Bash". Não gerou `.jangada/s3-apoio.md`; não houve contribuição para conferir ou aproveitar. O apoio não foi concluído, sem nova tentativa ou troca de destino ou modelo.
+- A S3 está em revisão, sem integração ou envio ao remoto. `jangada-validar` aguarda aval do coordenador.

@@ -34,6 +34,49 @@ class Fichas(unittest.TestCase):
         self.assertEqual(validar(ruim), PADRAO)
         self.assertEqual(validar({'dark': {'texto': 'url(externo)'}}), PADRAO)
 
+    def test_crepusculo_preserva_sete_fichas_nos_dois_modos(self):
+        paleta = json.loads((RAIZ / 'default/paletas/crepusculo.json').read_text())
+        self.assertEqual(set(paleta), {'versao', 'nome', 'padrao', 'dark', 'light'})
+        self.assertEqual(paleta['versao'], 1)
+        self.assertEqual(paleta['nome'], 'crepusculo')
+        self.assertEqual(paleta['padrao'], 'dark')
+        papeis = {'superficie': 'surface', 'superficie_elevada': 'surface_container',
+                  'texto': 'on_surface', 'texto_suave': 'on_surface_variant',
+                  'primaria': 'primary', 'texto_primario': 'on_primary', 'atencao': 'tertiary'}
+        esperadas = {
+            'dark': {'superficie': '#300A24', 'superficie_elevada': '#442035',
+                     'texto': '#EADBC9', 'texto_suave': '#A3A8BD', 'primaria': '#E08AA8',
+                     'texto_primario': '#180F1B', 'atencao': '#FFC857'},
+            'light': {'superficie': '#F7EEE4', 'superficie_elevada': '#EADBC9',
+                      'texto': '#300A24', 'texto_suave': '#5A4654', 'primaria': '#9C3A62',
+                      'texto_primario': '#FFFFFF', 'atencao': '#7A5400'},
+        }
+        entradas = {}
+        for modo in esperadas:
+            with self.subTest(modo=modo):
+                self.assertEqual(set(paleta[modo]), set(papeis.values()) | {
+                    'primary_container', 'on_primary_container', 'error', 'outline_variant', 'shadow'})
+                entradas[modo] = {ficha: paleta[modo][papel] for ficha, papel in papeis.items()}
+                self.assertEqual(entradas[modo], esperadas[modo])
+                self.assertNotEqual(esperadas[modo], PADRAO[modo])
+        self.conferir(entradas)
+        self.assertEqual(validar(entradas), esperadas)
+
+    def test_crepusculo_original_rejeitada_por_contraste(self):
+        original = {'superficie': '#300A24', 'superficie_elevada': '#442035',
+                    'texto': '#EADBC9', 'texto_suave': '#7F849C', 'primaria': '#C65C82',
+                    'texto_primario': '#EADBC9', 'atencao': '#FFC857'}
+        self.assertEqual(set(original), set(PADRAO['dark']))
+        for cor in original.values():
+            self.assertRegex(cor, r'^#[0-9A-F]{6}$')
+        for texto, fundo in [('primaria', 'superficie'), ('texto_primario', 'primaria'),
+                             ('texto_suave', 'superficie_elevada')]:
+            with self.subTest(par=(texto, fundo)):
+                self.assertLess(contraste(original[texto], original[fundo]), 4.5)
+        resultado = validar({'dark': original, 'light': PADRAO['light']})
+        self.assertNotEqual(resultado['dark'], original)
+        self.assertEqual(resultado, PADRAO)
+
     def test_gravacao_recupera_arquivo_ausente_e_json_invalido(self):
         with tempfile.TemporaryDirectory() as tmp:
             destino = Path(tmp) / 'fichas.json'

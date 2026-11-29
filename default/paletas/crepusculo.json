@@ -1,0 +1,21 @@
+{
+  "versao": 1,
+  "nome": "crepusculo",
+  "padrao": "dark",
+  "dark": {
+    "surface": "#300A24", "surface_container": "#442035",
+    "on_surface": "#EADBC9", "on_surface_variant": "#A3A8BD",
+    "primary": "#E08AA8", "on_primary": "#180F1B",
+    "primary_container": "#6B2D4E", "on_primary_container": "#F7D9E4",
+    "tertiary": "#FFC857", "error": "#FF7168",
+    "outline_variant": "#8A6680", "shadow": "#180F1B"
+  },
+  "light": {
+    "surface": "#F7EEE4", "surface_container": "#EADBC9",
+    "on_surface": "#300A24", "on_surface_variant": "#5A4654",
+    "primary": "#9C3A62", "on_primary": "#FFFFFF",
+    "primary_container": "#F2CFDC", "on_primary_container": "#3A0A22",
+    "tertiary": "#7A5400", "error": "#A12D2B",
+    "outline_variant": "#9A8090", "shadow": "#000000"
+  }
+}
