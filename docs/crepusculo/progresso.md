@@ -3,7 +3,8 @@
 | Data | Tarefa | Situação | Registro integrado | Observação |
 |---|---|---|---|---|
 | 28/11/2026 | S0, linha de base visual | integrada | `1a589c0` | Integração e encerramento informados pelo coordenador; base inicial `3e43a843b324490e1964ac2c9770aa1dad9d0c45`. |
-| 29/11/2026 | S2, arquivamento do pacote | em revisão | Não | Autorizada pelo dono em 28/11/2026; base limpa `1a589c0`. Validação independente aguarda aval do coordenador. |
+| 29/11/2026 | S2, arquivamento do pacote | integrada | `9bde152` | Integração informada pelo coordenador; base limpa conferida antes da S1. |
+| 29/11/2026 | S1, entrada de paleta pronta no Matugen | em revisão | Não | [Investigação](investigacao-matugen.md) com preservação dos doze papéis nos dois modos; aguarda conferência externa e aval para validar. |
 
 ## Decisões do dono em 28/11/2026
 
@@ -26,5 +27,20 @@
 
 - Arquivados somente especificação, roteiro e atlas, conforme o [índice](README.md).
 - O atlas permanece idêntico ao original. Os dois Markdown receberam apenas a nota de arquivamento autorizada.
-- Esta tarefa não autoriza as demais tarefas do roteiro. A S2 está em revisão, sem integração.
-- A validação independente depende do aval do coordenador; a integração exige confirmação humana do dono.
+- A S2 foi integrada, conforme informação do coordenador recebida na S1. A base limpa foi conferida em `9bde1520cbca55208eec23de7d23461db31285fe`.
+- O arquivamento não autoriza implementar as demais tarefas do roteiro.
+
+## Decisão do dono em 29/11/2026
+
+- S1 autorizada com a resposta "Autorizado" à proposta de investigação. A escolha final do gerador permanece com o dono.
+
+## Registro da S1
+
+- O [relatório](investigacao-matugen.md) registra fontes oficiais, comandos, entradas, retornos e reprodução independente dos registros locais.
+- `/usr/bin/matugen` 4.2.0 preservou as 24 cores com `json` e objetos `color`. Os nove modelos atuais passaram nos modos escuro e claro, sem marcadores residuais; `fichas.validar()` aceitou ambos sem reserva.
+- O formato da seção 8.1 exige transposição para `colors.PAPEL.MODO.color` e definição explícita de `default`. O controle por cor derivada divergiu em 22 dos 24 valores. Recomenda-se o caminho 1 da seção 8, pendente de decisão do dono.
+- O apoio pesquisador Flash foi recebido e conferido. Sua pista de importação foi aproveitada; citações não localizadas, ano 2024 e sentido inverso da migração da wiki foram descartados.
+- Uma única suíte isolada terminou com código `1`: sete falhas de barra ligadas a escrita recusada, quatro falhas Qt de soquete/prazo e cinco falhas de atualização com NETLINK recusado. Log íntegro de 1150 linhas e retorno estão em `.jangada/s1/suite-01/`; não houve repetição ou sobreposição.
+- A S0 externa principal tinha código `0`, 1026 linhas e 242 testes Qt aprovados. A conferência externa da cabeça candidata pelo coordenador permanece pendente; não se declara ausência de regressão apenas pela comparação com tentativas locais.
+- O diff fica restrito aos dois documentos. Nenhum gerador, modelo, paleta, teste versionado ou ferramenta instalada foi alterado.
+- S1 está pronta para conferência do coordenador. `jangada-validar` aguarda aval específico; integração e envio ao remoto não foram realizados.
