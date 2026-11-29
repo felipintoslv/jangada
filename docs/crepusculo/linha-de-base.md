@@ -36,9 +36,33 @@ As fichas Qt são `superficie`, `superficie_elevada`, `texto`, `texto_suave`, `p
 
 ### Verificações executadas e limites dos registros
 
-Comandos solicitados: `JANGADA_PATH="$PWD" bash testes/verificar.sh </dev/null` e `python3 testes/fichas.py </dev/null`. Para leitura condensada foi usado `jangada-filtrar <.jangada/s0-verificar-primeira-tentativa.log`.
+Medição principal reproduzível: `JANGADA_PATH="$PWD" bash testes/verificar.sh </dev/null`, executada pelo coordenador fora do isolamento no HEAD `6bdaa091388a234180d87d3056fee3f88da5cbc6`. O retorno `0` foi confirmado pelo processo e por `.jangada/s0-fora-medicao.rc`. O log íntegro `.jangada/s0-fora-medicao.log` tem 1026 linhas. Naquela cabeça, apenas `progresso.md` estava alterado sem commit; nenhum executável diferia da base `3e43a84`.
 
-Na primeira tentativa local, o log `.jangada/s0-verificar-primeira-tentativa.log` termina na linha 980. Os resultados observáveis por etapa são:
+| Etapa | Resultado | Linhas do log externo |
+|---|---|---|
+| Capacidades | `bwrap`, `sem-rede`, `shellcheck`, `jq` e `zsh` disponíveis | 2-7 |
+| Sintaxe Bash | Sem erros registrados | 9 |
+| ShellCheck | Sem erros registrados | 11 |
+| Sintaxe Lua | Sem erros registrados | 13 |
+| Lua com API imitada | Simulações concluídas, incluindo modo Noctalia | 15-17 |
+| Vidro fosco | Verificações de eventos, migração, contraste e geração concluídas | 19-25 |
+| JSONC e TOML | Sem erros registrados | 27 |
+| Fichas e paleta | Seis testes, `OK` | 29-34 |
+| Metadados SDDM | Sem erros registrados | 36 |
+| Interface, barra e terminal | Hyprland aninhado carregou sem erros; barra e comandos Core passaram; interface e verificações Ghostty/Alacritty terminaram sem erro | 38-167 |
+| Interface Qt | 242 testes, `OK` | 168-432 |
+| Utilitários | Rede, Bluetooth, snapshot, calendário, importar e mapear terminaram sem erro | 433-549 |
+| Diagnóstico, reversão, regras e fronteira Core | Diagnóstico, Vigia, conversa, janela, reversão, regra 1, contratos, Core, Samburá, Catamarã e teclado Waybar terminaram sem erro | 550-982 |
+| Atualização e instalação | Atualização, assinaturas e instalação terminaram sem erro; 14 testes, `OK` | 983-1026 |
+| Totalização | `todos os testes do Shell passaram` | 1026 |
+
+Não houve caso de teste pulado na medição externa. O log contém uma mensagem de migração ignorada para um caminho Alacritty inexistente, dentro dos testes do terminal (linha 193); não é indicação de suíte ou teste pulado. O ensaio de Hyprland aninhado passou (linhas 38-41).
+
+Também foram solicitados `python3 testes/fichas.py </dev/null`, que registrou seis testes e código `0` em `.jangada/s0-fichas.log` e `.jangada/s0-fichas.rc`. A tarefa não executou `jangada-tema` nem Matugen para gerar arquivos em caminhos reais.
+
+### Tentativas locais preservadas como histórico limitado
+
+Na primeira tentativa local, `.jangada/s0-verificar-primeira-tentativa.log` termina na linha 980. Os resultados visíveis antes do corte foram:
 
 | Etapa do script | Resultado observado | Referência no log |
 |---|---|---|
@@ -58,25 +82,23 @@ Na primeira tentativa local, o log `.jangada/s0-verificar-primeira-tentativa.log
 | Reversão e etapas seguintes | `reverter.sh` aparece parcialmente; o log termina no meio da etapa | linhas 950-980 |
 | Regras, fronteira com Core e atualização | Sem resultado na primeira tentativa preservada | `testes/verificar.sh:118-129` |
 
-Não há código de retorno confiável para essa tentativa. O arquivo `.jangada/s0-verificar.rc` registra `1` para outra tentativa local, mas os sinais de concorrência e o NUL observado durante a escrita impedem associá-lo com segurança a um log íntegro. Esse segundo arquivo também contém três etapas com falhas: `barra-comandos-core.sh`, `tarefas.py` e `update-codigo.py`; não é tratado como execução limpa.
-
-- O log `.jangada/s0-fichas.log` registra seis testes e `OK`; `.jangada/s0-fichas.rc` registra `0`. O coordenador também executou os seis testes de fichas na base e informou código `0`.
-- Houve tentativas da suíte no worktree com nomes e estados de log afetados por concorrência. Foram observados NUL e arquivo de retorno enquanto havia escrita, e as tentativas não são tratadas aqui como execução limpa. O primeiro registro preservado termina durante `testes/reverter.sh`; o retorno final dessa tentativa não está disponível.
-- A primeira tentativa contém falhas em `testes/barra-comandos-core.sh` ligadas a escritas recusadas em caminhos de sistema de arquivos somente leitura, e quatro falhas em 242 testes Qt com erros de prazo e soquetes. Como houve indícios de sobreposição, esses detalhes são observações do registro, não diagnóstico do código.
-- O agy recebeu somente `.jangada/s0-verificar-primeira-tentativa.log` e `testes/verificar.sh`. Seu relatório organizou etapas, falhas, pulos e ausência de fechamento. Conferi no arquivo as referências principais e aproveitei a indicação de que o log acaba na linha 980, sem totalização final. O relatório não substitui o registro primário e herda sua limitação de integridade.
-- O coordenador informou que a suíte na `main` limpa, fora do isolamento, terminou com `todos os testes do Shell passaram`. O reinício do servidor perdeu o canal de retorno; não há código de retorno disponível. Os seis testes de fichas na base terminaram com código `0`.
-- A suíte não chegou a produzir neste clone uma execução isolada com log íntegro e retorno confiável. Há ausência de isolamento sem-rede, e o teste aninhado foi pulado por falta de sessão Wayland com Hyprland. A evidência externa da `main` não substitui a verificação da cabeça final.
-- Não foram executados `jangada-tema` nem Matugen para gerar saída em caminhos reais. Não foi criado teste artificial.
+- O retorno da primeira tentativa não está disponível. Houve tentativas locais sobrepostas; foram observados NUL e arquivo de retorno enquanto havia escrita. Outro log local termina com código `1` e registra falhas em `barra-comandos-core.sh`, `tarefas.py` e `update-codigo.py`, mas esses dados não são tratados como medição limpa nem como diagnóstico do código.
+- A primeira tentativa contém observações de falhas em `barra-comandos-core.sh` ligadas a escritas recusadas e quatro falhas em 242 testes Qt com erros de prazo e soquetes. O log não íntegro e o ensaio externo posterior com código `0` impedem tomar essas observações como falhas reproduzidas.
+- O agy recebeu somente `.jangada/s0-verificar-primeira-tentativa.log` e `testes/verificar.sh`. Seu resumo foi conferido contra as fontes e ajudou a separar etapas, falhas, pulos e ausências da tentativa incompleta. A limitação dessa fonte foi preservada; o apoio não substitui a medição externa íntegra.
+- A medição externa anterior na base limpa também terminou com `todos os testes do Shell passaram`, mas seu retorno se perdeu no reinício do servidor. Ela permanece como histórico e é substituída, como referência principal, pela execução documentada acima com código `0`.
 
 ## Hipóteses
 
 - As falhas locais de soquete podem decorrer das restrições de isolamento do processo de teste; isso é compatível com as mensagens registradas, mas não foi demonstrado como causa única.
 - As falhas em `barra-comandos-core.sh` parecem associadas à execução sob sistema de arquivos somente leitura, pois o log mostra tentativas em `/cfg`, `/entrada.jsonc` e `/saida`; o resultado externo da base não prova sozinho a causa.
 
-## Pendências
+## Decisões registradas para etapas futuras
 
-- O coordenador executará a suíte na cabeça final fora do isolamento e salvará o retorno em arquivo antes de `jangada-validar`.
-- A conferência visual do tema em tela real continua pendente. A paleta aprovada pelo dono depende dessa conferência.
 - O mestre HTML de 28/11/2026 está indisponível e não será arquivado. Em S2 serão arquivados somente especificação, roteiro e atlas em `docs/crepusculo/`, sem criar `docs/historico/crepusculo/`. As citações normativas ao mestre serão preservadas na S2 com nota curta de que o mestre ficou fora do arquivamento e de que os estudos históricos restantes estão no atlas, identificados como históricos.
 - S7 mantém o rótulo "no projeto" até o dono informar o contrato da C5 como integrado.
 - O ramo `agente/mockup-coordenadores` permanece preservado, sem integração ou remoção.
+- A conferência visual da paleta em tela real pertence à futura aplicação da paleta, não foi executada nesta linha de base documental.
+
+## Pendências
+
+- O coordenador conferirá a cabeça exata após este commit. A validação independente aguarda o aval do coordenador.
