@@ -56,7 +56,7 @@ Medição principal reproduzível: `JANGADA_PATH="$PWD" bash testes/verificar.sh
 | Atualização e instalação | Atualização, assinaturas e instalação terminaram sem erro; 14 testes, `OK` | 983-1026 |
 | Totalização | `todos os testes do Shell passaram` | 1026 |
 
-Não houve caso de teste pulado na medição externa. O log contém uma mensagem de migração ignorada para um caminho Alacritty inexistente, dentro dos testes do terminal (linha 193); não é indicação de suíte ou teste pulado. O ensaio de Hyprland aninhado passou (linhas 38-41).
+Não houve caso de teste pulado na medição externa. O log contém uma mensagem de migração ignorada para um caminho Alacritty inexistente, dentro dos testes do terminal (linha 156); não é indicação de suíte ou teste pulado. O ensaio de Hyprland aninhado passou (linhas 38-41).
 
 Também foram solicitados `python3 testes/fichas.py </dev/null`, que registrou seis testes e código `0` em `.jangada/s0-fichas.log` e `.jangada/s0-fichas.rc`. A tarefa não executou `jangada-tema` nem Matugen para gerar arquivos em caminhos reais.
 
