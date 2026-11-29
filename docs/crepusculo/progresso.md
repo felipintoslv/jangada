@@ -38,9 +38,9 @@
 
 - O [relatório](investigacao-matugen.md) registra fontes oficiais, comandos, entradas, retornos e reprodução independente dos registros locais.
 - `/usr/bin/matugen` 4.2.0 preservou as 24 cores com `json` e objetos `color`. Os nove modelos atuais passaram nos modos escuro e claro, sem marcadores residuais; `fichas.validar()` aceitou ambos sem reserva.
-- O formato da seção 8.1 exige transposição para `colors.PAPEL.MODO.color` e definição explícita de `default`. O controle por cor derivada divergiu em 22 dos 24 valores. Recomenda-se o caminho 1 da seção 8, pendente de decisão do dono.
+- O formato da seção 8.1 exige transposição para `colors.PAPEL.MODO.color` e definição explícita de `default`. No controle por cor, só a sonda RGB foi comparada e divergiu em 22 dos 24 valores. O hyprlock gerado tinha `path = Null`. Recomenda-se o caminho 1 da seção 8, pendente de decisão do dono.
 - O apoio pesquisador Flash foi recebido e conferido. Sua pista de importação foi aproveitada; citações não localizadas, ano 2024 e sentido inverso da migração da wiki foram descartados.
 - Uma única suíte isolada terminou com código `1`: sete falhas de barra ligadas a escrita recusada, quatro falhas Qt de soquete/prazo e cinco falhas de atualização com NETLINK recusado. Log íntegro de 1150 linhas e retorno estão em `.jangada/s1/suite-01/`; não houve repetição ou sobreposição.
-- A S0 externa principal tinha código `0`, 1026 linhas e 242 testes Qt aprovados. A conferência externa da cabeça candidata pelo coordenador permanece pendente; não se declara ausência de regressão apenas pela comparação com tentativas locais.
+- A S0 externa principal tinha código `0`, 1026 linhas e 242 testes Qt aprovados. O coordenador informou código `0` na suíte externa da cabeça anterior `8139703`. A conferência da cabeça corrigida está pendente.
 - O diff fica restrito aos dois documentos. Nenhum gerador, modelo, paleta, teste versionado ou ferramenta instalada foi alterado.
-- S1 está pronta para conferência do coordenador. `jangada-validar` aguarda aval específico; integração e envio ao remoto não foram realizados.
+- A r1 retornou `REVISAR`. O relatório registra a autorização pontual e o aceite das cópias redirecionadas, além do limite do controle por cor. A r2 aguarda aval do coordenador.

@@ -52,9 +52,11 @@ As configurações de ensaio usam caminhos absolutos dentro do clone,
 recarga nem configuração de papel de parede. Configuração, cache, estado,
 dados, runtime e temporários usam pastas próprias por tentativa, pelas
 variáveis XDG e `TMPDIR`. Não se executou `jangada-tema`.
-Nos contextos prontos, `image` é um caminho sintético; nenhum papel de parede
-foi lido. O controle por cor usa apenas a sonda para comparar RGB e não
-fornece imagem ao modelo de bloqueio.
+Nos quatro contextos prontos, `image` é um caminho sintético; nenhum papel de
+parede foi lido. Os nove modelos foram conferidos nesses cenários. O controle
+por cor também gerou os nove modelos, mas só a sonda RGB foi comparada.
+Em `hyprlock/hyprlock.conf`, `path = Null`: o retorno zero desse controle não
+prova um tema utilizável. Nenhuma saída foi aplicada.
 O binário, a configuração original e os nove modelos conservaram seus SHA-256.
 
 ## Fontes oficiais e apoio
@@ -77,11 +79,28 @@ de lançamento a `bb27a35`. Não se instalou, compilou ou atualizou a ferramenta
 | [v4.2.0, parser/engine/replace.rs](https://github.com/InioX/matugen/blob/v4.2.0/src/parser/engine/replace.rs#L22-L75) | A lista de formatos e `format_color` incluem `hex` e `hex_stripped`. Obtido pela rota de arquivo bruto oficial após falha da página na navegação. |
 | [v4.2.0, util/config.rs](https://github.com/InioX/matugen/blob/v4.2.0/src/util/config.rs#L16-L39) e [template.rs](https://github.com/InioX/matugen/blob/v4.2.0/src/template.rs#L208-L245) | A configuração admite cache, importações e papel de parede; modelos podem executar ganchos. Esses recursos foram excluídos das configurações sintéticas. |
 
-As cópias de código em `.jangada/s1/fontes/` foram obtidas por URLs
-`https://github.com/InioX/matugen/raw/refs/tags/v4.2.0/` seguidas do caminho
-do arquivo. São dados consultados, nunca código executado. Houve falha de DNS
-na primeira consulta pelo terminal; a execução autorizada fora da proteção
-do Codex conseguiu lê-las. A tentativa de `src/parser.rs` retornou HTTP 404;
+Após a falha de DNS na primeira consulta pelo terminal, o dono aprovou em
+29/11/2026, na janela do Codex, a execução pontual fora da proteção do Codex
+do comando abaixo, com saída em `.jangada/s1/fontes/main.rs`.
+
+```sh
+curl --fail --silent --show-error --location --max-time 30 https://github.com/InioX/matugen/raw/refs/tags/v4.2.0/src/main.rs -o .jangada/s1/fontes/main.rs
+```
+
+O pedido foi registrado às 10:24:23 -03. O horário da aprovação é
+desconhecido. As demais leituras pelo terminal tiveram pedidos pontuais na
+mesma tag.
+
+A lista inicial não mencionava `raw.githubusercontent.com`. O coordenador
+conferiu que a URL em `github.com` redireciona para
+`https://raw.githubusercontent.com/InioX/matugen/refs/tags/v4.2.0/src/main.rs`.
+Em 29/11/2026, aceitou as cópias em `.jangada/s1/fontes/` como fontes do
+repositório oficial `InioX/matugen` na tag `v4.2.0`, obtidas pelo comando de
+leitura com redirecionamento aprovado pelo dono. O aceite se limita a essas
+cópias. O escopo de futuras pesquisas e as proteções da sessão permanecem
+os mesmos. O código copiado foi apenas lido.
+
+A tentativa de `src/parser.rs` retornou HTTP 404;
 o módulo está em `src/parser/mod.rs`. Algumas páginas de árvore e de código
 retornaram `Cache miss` na navegação; não foram consideradas fontes lidas
 por esse acesso.
@@ -197,10 +216,11 @@ Saídas relevantes do modelo real `hypr.lua`:
 | `borda_agente` | `rgba(ffc857ee)` | `rgba(7a5400ee)` |
 | `sombra` | `rgba(180f1bee)` | `rgba(000000ee)` |
 
-No controle por cor, `primary.dark` foi `#ffb0ca`, `surface.dark` foi
-`#181213` e `tertiary.dark` foi `#9ad596`. Os únicos valores coincidentes
-foram `on_primary.light = #ffffff` e `shadow.light = #000000`.
-Portanto, sucesso do comando por cor não significa reprodução da paleta.
+No controle por cor, a sonda mostrou `primary.dark = #ffb0ca`,
+`surface.dark = #181213` e `tertiary.dark = #9ad596`. Só dois valores
+coincidiram com a paleta pronta: `on_primary.light = #ffffff` e
+`shadow.light = #000000`. O coordenador conferiu `path = Null` na saída
+`hyprlock/hyprlock.conf` do ensaio original e da reprodução independente.
 
 ## Reprodução independente dos registros locais
 
@@ -398,12 +418,13 @@ S0 não demonstra sozinha a causa única de cada falha.
 As mensagens de escrita recusada e NETLINK mostram restrições do ambiente.
 Como nenhum executável mudou, não se atribuem essas falhas à investigação;
 também não se declara ausência de regressão sem a conferência externa.
-O coordenador executará a suíte fora do isolamento na cabeça candidata exata.
+O coordenador informou que a suíte externa da cabeça anterior `8139703`
+terminou com código 0. A conferência externa da cabeça corrigida está pendente.
 
 O trecho de reprodução acima também foi executado, em pasta nova:
 retornos `1, 1, 0, 0, 0, 0, 0`, 36 cores e 62 ocorrências conferidas nas
 quatro execuções com objetos, com 22 diferenças no controle por cor.
 
-S1 fica em revisão. `jangada-validar` ainda não foi executado e depende
-de aval específico do coordenador, após conferência da cabeça exata.
+S1 fica em revisão. A r1 retornou `REVISAR`. As duas correções documentais
+aguardam o aval do coordenador para a r2.
 Nenhuma integração ou publicação foi realizada.
