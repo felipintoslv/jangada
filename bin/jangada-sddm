@@ -28,12 +28,14 @@ CONF="/etc/sddm.conf.d/zz-jangada.conf"
 # default/matugen/modelos/sddm.conf a cada jangada-tema.
 CORES="$JANGADA_CONFIG/sddm/theme.conf.user"
 
+# Exec sem aspas: o SDDM repassa a linha inteira ao wayland-session, que faz
+# "exec $@" e trata as aspas como parte do caminho (o login volta à tela).
 conteudo_sessao() {
   printf '%s\n' \
     "[Desktop Entry]" \
     "Name=jangada" \
     "Comment=Hyprland com a configuração jangada" \
-    "Exec=\"$JANGADA_PATH/bin/jangada-sessao\"" \
+    "Exec=$JANGADA_PATH/bin/jangada-sessao" \
     "Type=Application" \
     "DesktopNames=Hyprland"
 }

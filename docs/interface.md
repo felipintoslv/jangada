@@ -94,6 +94,35 @@ O tema imita o menu do `SUPER + Esc`: caixa centralizada com as mesmas medidas d
 
 A instalação pergunta se deve aplicar a exclusividade; a resposta padrão é não.
 
+### O login volta à tela depois da senha
+
+Se `~/.local/share/sddm/wayland-session.log` mostrar um caminho com aspas e
+`Arquivo ou diretório inexistente`, o `Exec` da sessão está entre aspas. O SDDM
+repassa a linha ao `/usr/share/sddm/scripts/wayland-session`, cujo `exec $@`
+trata as aspas como parte do caminho. Pela mesma razão, `JANGADA_PATH` não pode
+conter espaços para o login funcionar.
+
+1. Numa TTY (`Ctrl + Alt + F4`), abra a sessão à mão, se precisar dela:
+   `~/.local/share/jangada/bin/jangada-sessao`.
+2. Veja qual arquivo o SDDM lê: o último `SessionDir` de `/etc/sddm.conf.d`
+   vence. Com a exclusividade ativa, é
+   `/usr/local/share/jangada/sessoes/jangada.desktop`; editar o de
+   `/usr/share/wayland-sessions` não tem efeito.
+3. Faça a cópia:
+   `sudo cp -a /usr/local/share/jangada/sessoes/jangada.desktop{,.bak}`.
+4. Tire as aspas:
+   `sudo sed -i '/^Exec=/s/"//g' /usr/local/share/jangada/sessoes/jangada.desktop`.
+5. Salve o trabalho, saia da sessão, vá à tela de login e entre. Se falhar,
+   reinicie o computador e confira a data do registro antes de ler o erro: ele
+   pode ser de uma tentativa anterior.
+
+Uma cópia instalada anterior a esta correção grava as aspas de novo no
+`jangada-sddm aplicar`; atualize-a antes de usar esse comando.
+
+A sessão jangada usa `~/.config/jangada/hypr/hyprland.lua` (ou o modelo do
+repositório, se ele faltar). As sessões `hyprland` e `hyprland-uwsm` não recebem
+`--config` e seguem a configuração padrão, `~/.config/hypr/hyprland.lua`.
+
 ## Atalhos principais
 
 | Atalho | Ação |
