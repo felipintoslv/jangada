@@ -457,6 +457,237 @@ class Interface(unittest.TestCase):
         self.assertIn('Ação recusada', op.status.text())
         self.assertEqual(op.acao.state(), QProcess.ProcessState.NotRunning)
 
+    def fila_sintetica(self, tarefas_a, tarefas_b=(), erros=()):
+        """Dois projetos de mesmo nome, com as tarefas informadas por status."""
+        projetos = [dict(id='a' * 64, nome='Mesmo nome', caminho='/tmp/horta'),
+                    dict(id='b' * 64, nome='Mesmo nome', caminho='/projeto-b')]
+        tarefas = [dict(id=f'T{i}', projeto=p['id'], status=status)
+                   for p, lote in zip(projetos, (tarefas_a, tarefas_b)) for i, status in enumerate(lote)]
+        return dict(projetos=projetos, atividades=[], sessoes=[], execucoes=[], revisoes=[], eventos=[],
+                    erros=list(erros), tarefas=tarefas)
+
+    def op_pronto(self):
+        """Espera a consulta inicial (a falsa não devolve fila) para que ela não sobrescreva os dados do teste."""
+        op = self.janela.operacional
+        aguardar(lambda: op.consulta.state() == QProcess.ProcessState.NotRunning)
+        return op
+
+    def selecionar_projeto(self, op, indice):
+        op.lista.setCurrentItem(op.lista.topLevelItem(indice))
+        return op.contagem.text()
+
+    def test_contagem_no_projeto_acompanha_a_selecao_e_exclui_encerradas(self):
+        op = self.op_pronto()
+        op.mostrar(self.fila_sintetica(['QUEUED', 'PAUSED', 'COMPLETED', 'REVIEW_REQUIRED', 'WAITING_QUOTA'],
+                                       ['QUEUED', 'COMPLETED']))
+        a = self.selecionar_projeto(op, 0)
+        self.assertIn('Tarefas abertas no projeto: 4\n', a + '\n')
+        self.assertIn('Projeto selecionado: Mesmo nome (/tmp/horta)', a)
+        b = self.selecionar_projeto(op, 1)
+        self.assertIn('Tarefas abertas no projeto: 1\n', b + '\n')
+        self.assertIn('(/projeto-b)', b)
+        op.lista.setCurrentItem(op.lista.topLevelItem(0).child(1))
+        self.assertIn('Tarefas abertas no projeto: 4', op.contagem.text())
+        op.lista.setCurrentItem(op.lista.topLevelItem(1).child(0))
+        self.assertIn('Tarefas abertas no projeto: 1', op.contagem.text())
+        self.assertNotIn('atuação', op.contagem.text())
+
+    def test_contagem_zero_exige_consulta_valida_e_sem_tarefa_aberta(self):
+        op = self.op_pronto()
+        op.mostrar(self.fila_sintetica(['COMPLETED', 'COMPLETED'], []))
+        self.assertIn('Tarefas abertas no projeto: 0', self.selecionar_projeto(op, 0))
+        self.assertIn('Tarefas abertas no projeto: 0', self.selecionar_projeto(op, 1))
+
+    def test_contagem_indisponivel_sem_consulta_ou_com_falha_e_volta_na_proxima(self):
+        op = self.op_pronto()
+        self.assertIn('indisponível', '\n'.join(op.contagem_do_projeto('a' * 64)))
+        self.assertIn('Selecione', op.contagem.text())
+        op.mostrar(self.fila_sintetica(['QUEUED']))
+        self.assertIn('abertas no projeto: 1', self.selecionar_projeto(op, 0))
+        op.falhar('Consulta inválida.')
+        texto = op.contagem.text()
+        self.assertIn('Tarefas abertas no projeto: indisponível', texto)
+        self.assertIn('desatualizados', texto)
+        self.assertNotIn('abertas no projeto: 1', texto)
+        op.mostrar(self.fila_sintetica(['QUEUED', 'PAUSED']))
+        self.assertIn('abertas no projeto: 2', op.contagem.text())
+
+    def test_contagem_antes_da_primeira_consulta_e_indisponivel(self):
+        from operacional import SEM_CONSULTA
+        op = self.op_pronto()
+        op.dados, op.situacao = self.fila_sintetica(['QUEUED']), SEM_CONSULTA
+        texto = '\n'.join(op.contagem_do_projeto('a' * 64))
+        self.assertIn('ainda não foi consultada', texto)
+        self.assertNotIn('abertas no projeto: 1', texto)
+
+    def test_contagem_indisponivel_com_erros_e_cobertura_parcial(self):
+        op = self.op_pronto()
+        op.mostrar(self.fila_sintetica(['QUEUED'], ['QUEUED'], erros=['banco ilegível']))
+        for indice in (0, 1):
+            texto = self.selecionar_projeto(op, indice)
+            self.assertIn('Tarefas abertas no projeto: indisponível', texto)
+            self.assertIn('1 erro', texto)
+            self.assertIn('parcial', texto)
+
+    def test_contagem_indisponivel_com_estado_sem_prova_so_no_projeto_afetado(self):
+        op = self.op_pronto()
+        for estranho in ('CANCELLED', 'BLOCKED', 'FAILED', 'queued', '', None, ['QUEUED'], 7):
+            with self.subTest(estado=estranho):
+                op.mostrar(self.fila_sintetica(['QUEUED', estranho], ['QUEUED', 'COMPLETED']))
+                afetado = self.selecionar_projeto(op, 0)
+                self.assertIn('Tarefas abertas no projeto: indisponível', afetado)
+                self.assertIn('sem prova', afetado)
+                self.assertIn('Tarefas abertas no projeto: 1', self.selecionar_projeto(op, 1))
+
+    def test_contagem_indisponivel_com_identificadores_repetidos(self):
+        op = self.op_pronto()
+        dados = self.fila_sintetica(['QUEUED', 'QUEUED'])
+        dados['tarefas'][1]['id'] = 'T0'
+        op.mostrar(dados)
+        self.assertIn('repetidos', self.selecionar_projeto(op, 0))
+
+    def test_aguardando_autorizacao_nunca_vira_numero(self):
+        op = self.op_pronto()
+        estados = ['QUEUED', 'PAUSED', 'WAITING_PROVIDER', 'WAITING_QUOTA', 'WAITING_REVIEWER',
+                   'REVIEW_REQUIRED', 'REVISION_REQUIRED', 'COMPLETED']
+        dados = self.fila_sintetica(estados)
+        dados['sessoes'] = [dict(projeto='a' * 64, sessao='horta--tarefa', estado='aguardando')]
+        dados['tarefas'][0]['mensagem'] = 'aguardando autorização do dono'
+        op.mostrar(dados)
+        texto = self.selecionar_projeto(op, 0)
+        self.assertIn('Tarefas abertas no projeto: 7', texto)
+        self.assertIn('Aguardando autorização no projeto: indisponível. A fila não registra espera', texto)
+        self.assertNotRegex(texto, r'Aguardando autorização no projeto: \d')
+        op.mostrar(self.fila_sintetica([]))
+        self.assertIn('Aguardando autorização no projeto: indisponível', self.selecionar_projeto(op, 0))
+
+    def test_contagem_na_simulacao_e_indisponivel(self):
+        simulada = Janela(False, self.raiz, self.estado)
+        self.addCleanup(simulada.close)
+        op = simulada.operacional
+        op.mostrar(self.fila_sintetica(['QUEUED']))
+        texto = self.selecionar_projeto(op, 0)
+        self.assertIn('Simulação', texto)
+        self.assertNotIn('abertas no projeto: 1', texto)
+
+    def test_contagem_acompanha_a_consulta_real_da_fila(self):
+        op = self.op_pronto()
+        self.projeto_comando.write_text(
+            "#!/usr/bin/env python3\nimport pathlib, sys\n"
+            "pasta = pathlib.Path(__file__).resolve().parent.parent\n"
+            "if sys.argv[1] == 'consultar':\n    f = pasta / 'fila.json'\n"
+            "    sys.stdout.write(f.read_text() if f.exists() else '')\n")
+        fila = self.raiz / 'fila.json'
+        for conteudo, esperado in ((json.dumps(self.fila_sintetica(['QUEUED', 'PAUSED'])), 'abertas no projeto: 2'),
+                                   ('{inválido', 'indisponível'),
+                                   (json.dumps(self.fila_sintetica(['QUEUED'], erros=['falha'])), 'parcial'),
+                                   (json.dumps(self.fila_sintetica(['QUEUED', 'COMPLETED'])), 'abertas no projeto: 1')):
+            with self.subTest(esperado=esperado):
+                fila.write_text(conteudo)
+                op.atualizar()
+                aguardar(lambda: op.consulta.state() == QProcess.ProcessState.NotRunning)
+                aguardar(lambda: esperado in op.contagem.text() or op.lista.currentItem() is None)
+                if op.lista.currentItem() is None:
+                    op.lista.setCurrentItem(op.lista.topLevelItem(0))
+                self.assertIn(esperado, op.contagem.text())
+
+    def test_painel_do_coordenador_mostra_contagem_do_projeto_dele(self):
+        coluna = self.carregar_coordenadores_sem_erro()
+        op = self.op_pronto()
+        op.mostrar(self.fila_sintetica(['QUEUED', 'COMPLETED', 'PAUSED'], ['QUEUED']))
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.assertIn('Tarefas abertas no projeto: 2', coluna.contagem.text())
+        self.assertIn('Aguardando autorização no projeto: indisponível', coluna.contagem.text())
+        op.mostrar(self.fila_sintetica(['QUEUED']))
+        self.assertIn('Tarefas abertas no projeto: 1', coluna.contagem.text())
+        self.escolher_coordenador(coluna, 'caderno--coordenador')
+        self.assertIn('não consta na fila', coluna.contagem.text())
+        self.assertNotIn('Tarefas abertas no projeto: 1', coluna.contagem.text())
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        op.falhar('Consulta inválida.')
+        self.assertIn('Tarefas abertas no projeto: indisponível', coluna.contagem.text())
+        op.mostrar(dict(self.fila_sintetica(['QUEUED'], erros=['x'])))
+        self.assertIn('parcial', coluna.contagem.text())
+
+    def test_painel_do_coordenador_recusa_pasta_ambigua_ou_sem_projeto(self):
+        coluna = self.carregar_coordenadores_sem_erro()
+        op = self.op_pronto()
+        dados = self.fila_sintetica(['QUEUED'], ['QUEUED'])
+        dados['projetos'][1]['caminho'] = '/tmp/horta'
+        op.mostrar(dados)
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.assertIn('Mais de um projeto', coluna.contagem.text())
+        self.assertNotIn('abertas no projeto: 1', coluna.contagem.text())
+        self.coordenadores_falsos(projeto=None)
+        self.carregar_coordenadores()
+        self.op_pronto().mostrar(dados)
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.assertIn('absoluto e válido', coluna.contagem.text())
+
+    def carregar_coordenadores_sem_erro(self):
+        self.coordenador_falso()
+        self.coordenadores_falsos()
+        coluna = self.carregar_coordenadores()
+        self.op_pronto()
+        return coluna
+
+    def test_contagem_recusa_identificador_de_projeto_repetido_mesmo_com_caminhos_distintos(self):
+        coluna = self.carregar_coordenadores_sem_erro()
+        op = self.op_pronto()
+        dados = self.fila_sintetica(['QUEUED'], ['PAUSED'])
+        dados['projetos'][1]['id'] = dados['projetos'][0]['id']
+        for i, tarefa in enumerate(dados['tarefas']):
+            tarefa.update(projeto=dados['projetos'][0]['id'], id=f'T{i}')
+        op.mostrar(dados)
+        self.assertIn('único projeto', self.selecionar_projeto(op, 0))
+        self.assertNotRegex(op.contagem.text(), r'abertas no projeto: \d')
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.assertIn('Tarefas abertas no projeto: indisponível', coluna.contagem.text())
+        self.assertNotRegex(coluna.contagem.text(), r'abertas no projeto: \d')
+
+    def test_painel_exige_caminho_absoluto_valido_e_tolera_retratos_legados(self):
+        coluna = self.carregar_coordenadores_sem_erro()
+        op = self.op_pronto()
+        for caminho in ('horta', '', None, 7, '/tmp/horta\nx', '/tmp/ho\x00rta'):
+            with self.subTest(caminho=caminho):
+                dados = self.fila_sintetica(['QUEUED'])
+                dados['projetos'][0]['caminho'] = caminho
+                op.mostrar(dados)
+                self.escolher_coordenador(coluna, 'horta--coordenador')
+                self.assertIn('não consta na fila', coluna.contagem.text())
+                self.assertNotRegex(coluna.contagem.text(), r'abertas no projeto: \d')
+        self.coordenadores_falsos(projeto=None)
+        self.carregar_coordenadores()
+        self.op_pronto().mostrar(self.fila_sintetica(['QUEUED']))
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.assertIn('absoluto e válido', coluna.contagem.text())
+        for legado in ({}, {'projetos': [{'nome': 'horta', 'caminho': '/tmp/horta'}, 'lixo', {}]},
+                       {'projetos': [{'id': 'x', 'caminho': '/tmp/horta'}], 'tarefas': ['lixo', {}]}):
+            with self.subTest(legado=legado):
+                self.coordenadores_falsos()
+                self.carregar_coordenadores()
+                self.op_pronto()
+                op.dados, op.situacao = legado, ''
+                op.selecionar()
+                coluna.mostrar_painel()
+                self.assertIn('indisponível', coluna.contagem.text())
+
+    def test_entrega_mostra_nivel_desconhecido_sem_campo_contratual(self):
+        base = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='arquivo.py | +2 -1',
+                    marca={'reviewer': 'claude', 'independent': True, 'base_sha': 'a' * 40},
+                    marca_atual=True, parecer='STATUS: APROVADO', validacao_local='verificação completa: aprovada')
+        variantes = [base, dict(base, nivel='alto', nivel_validacao='alto', validacao='alto'),
+                     dict(base, marca=dict(base['marca'], nivel='alto')), dict(base, nivel=None)]
+        for dados in variantes:
+            with self.subTest(campos=sorted(dados)):
+                with patch.object(janela.QMessageBox, 'exec', return_value=janela.QMessageBox.StandardButton.No):
+                    self.assertFalse(self.janela.confirmar_entrega(dados))
+                texto = self.janela.entrega.toPlainText()
+                self.assertIn('Nível de validação: desconhecido', texto)
+                self.assertIn('Validação local: verificação completa: aprovada', texto)
+                self.assertIn('Revisor da marca: claude', texto)
+                self.assertNotIn('Nível de validação: alto', texto)
+
     def test_eventos_reiniciam_espera_e_consulta_operacional_dispensa_catalogos(self):
         op = self.janela.operacional
         aguardar(lambda: op.consulta.state() == QProcess.ProcessState.NotRunning)

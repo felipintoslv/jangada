@@ -9,7 +9,49 @@ from PyQt6.QtWidgets import (QFileDialog, QGridLayout, QInputDialog, QLabel, QMe
                             QVBoxLayout, QWidget)
 from aparencia import definir_tipo
 from dados import resolver_comando
+from rodadas import CONTROLE
 from visual.fichas import ICONES
+
+# Estados de tarefa da fila provados no Shell. As sete abertas são as que o
+# Cancelar aceita em `selecionar`; COMPLETED é o único fim documentado para
+# tarefas (docs/subagentes-e-delegacao.md). CANCELLED só aparece ali como estado
+# de execução, BLOCKED não diz se a tarefa segue aberta e falha não tem nome no
+# Shell: com qualquer um deles a contagem fica indisponível.
+ABERTAS = frozenset({'QUEUED', 'PAUSED', 'WAITING_PROVIDER', 'WAITING_QUOTA', 'WAITING_REVIEWER',
+                     'REVIEW_REQUIRED', 'REVISION_REQUIRED'})
+ENCERRADAS = frozenset({'COMPLETED'})
+SEM_AUTORIZACAO = 'A fila não registra espera por autorização; nenhum estado de tarefa a indica.'
+SEM_CONSULTA = 'A fila ainda não foi consultada.'
+FALHA_CONSULTA = 'A última consulta da fila falhou ou voltou inválida; os dados anteriores estão desatualizados.'
+
+
+def contar_abertas(dados, projeto):
+    """(contagem, motivo): tarefas abertas do projeto, ou None com o motivo de faltar evidência."""
+    if sum(isinstance(p, dict) and p.get('id') == projeto for p in dados.get('projetos', [])) != 1:
+        return None, 'A consulta não tem um único projeto com este identificador; as tarefas não são atribuíveis.'
+    tarefas = [t for t in dados.get('tarefas', []) if isinstance(t, dict) and t.get('projeto') == projeto]
+    identificadores = [t.get('id') for t in tarefas]
+    if len(set(identificadores)) != len(identificadores):
+        return None, 'O projeto tem identificadores de tarefa repetidos.'
+    if any(not isinstance(t.get('status'), str) or t['status'] not in ABERTAS | ENCERRADAS for t in tarefas):
+        return None, 'Há tarefa com estado ausente ou sem prova no Shell.'
+    return sum(t['status'] in ABERTAS for t in tarefas), ''
+
+
+def linhas_contagem(abertas, motivo):
+    """As duas contagens no projeto. Autorização não tem prova no Shell e nunca vira número."""
+    primeira = ('Tarefas abertas no projeto: ' + str(abertas) if abertas is not None
+                else f'Tarefas abertas no projeto: indisponível. {motivo}')
+    return [primeira, f'Aguardando autorização no projeto: indisponível. {SEM_AUTORIZACAO}']
+
+
+def caminho_absoluto(valor):
+    """Mesmo critério do seletor de projetos dos coordenadores."""
+    return isinstance(valor, str) and valor.startswith('/') and not any(c in valor for c in ('\n', '\x00'))
+
+
+def linha_limpa(valor):
+    return ' '.join(CONTROLE.sub('', valor).split()) if isinstance(valor, str) else ''
 
 
 def comando(shell, acao, argumentos, confirmar=False):
@@ -35,6 +77,7 @@ class Operacional(QWidget):
         self.dados = {}
         self.registros = {}
         self.validos = False
+        self.situacao = SEM_CONSULTA
         self.fechando = False
         externo = QVBoxLayout(self)
         rolagem = QScrollArea()
@@ -54,6 +97,11 @@ class Operacional(QWidget):
             self.botoes_projeto[titulo] = botao
             topo.addWidget(self.com_motivo(titulo, botao), i // 2, i % 2)
         layout.addLayout(topo)
+        self.contagem = QLabel()
+        self.contagem.setObjectName('contagem_projeto')
+        self.contagem.setTextFormat(Qt.TextFormat.PlainText)
+        self.contagem.setWordWrap(True)
+        layout.addWidget(self.contagem)
         divisor = QSplitter()
         self.lista = QTreeWidget()
         self.lista.setMinimumHeight(150)
@@ -142,10 +190,12 @@ class Operacional(QWidget):
 
     def falhar(self, mensagem):
         self.validos = False
+        self.situacao = FALHA_CONSULTA
         self.ver_erros.hide()
         self.dialogo_erros.hide()
         self.status.setText(mensagem)
         self.selecionar()
+        self.atualizar_painel_coordenador()
 
     def consulta_fim(self, codigo, tipo):
         self.prazo.stop()
@@ -199,6 +249,9 @@ class Operacional(QWidget):
                     atividades[(projeto, identificador)] = item
         self.dados, self.registros = dados, registros
         self.validos = not dados['erros']
+        self.situacao = '' if self.validos else (
+            f'A consulta da fila trouxe {len(dados["erros"])} ' + ('erro' if len(dados['erros']) == 1 else 'erros')
+            + '; a cobertura dos projetos é parcial.')
         self.lista.expandAll()
         if anterior in itens:
             self.lista.setCurrentItem(itens[anterior])
@@ -216,6 +269,40 @@ class Operacional(QWidget):
         else:
             self.dialogo_erros.hide()
         self.selecionar()
+        self.atualizar_painel_coordenador()
+
+    def atualizar_painel_coordenador(self):
+        coluna = getattr(self.janela, 'coordenadores', None)
+        if coluna is not None:
+            coluna.mostrar_painel()
+
+    def contagem_do_projeto(self, projeto, motivo=''):
+        """Linhas das contagens no projeto de identificador `projeto`; sem ele, `motivo` explica."""
+        if not self.janela.real:
+            return linhas_contagem(None, 'Simulação: a fila não é consultada.')
+        if self.situacao:
+            return linhas_contagem(None, self.situacao)
+        if projeto is None:
+            return linhas_contagem(None, motivo)
+        return linhas_contagem(*contar_abertas(self.dados, projeto))
+
+    def contagem_do_caminho(self, caminho):
+        """Contagens do projeto da fila que ocupa a pasta `caminho`, se houver um só."""
+        if not caminho_absoluto(caminho):
+            return self.contagem_do_projeto(None, 'O coordenador não informa um caminho de projeto absoluto e válido.')
+        def resolvido(valor):
+            try:
+                return Path(valor).resolve()
+            except (OSError, RuntimeError):
+                return Path(valor)
+        alvo = resolvido(caminho)
+        ids = [p['id'] for p in self.dados.get('projetos', [])
+               if isinstance(p, dict) and isinstance(p.get('id'), str) and caminho_absoluto(p.get('caminho'))
+               and resolvido(p['caminho']) == alvo]
+        if len(ids) != 1:
+            return self.contagem_do_projeto(None, 'O projeto do coordenador não consta na fila.' if not ids
+                                            else 'Mais de um projeto da fila usa esta pasta.')
+        return self.contagem_do_projeto(ids[0])
 
     def mostrar_erros(self):
         erros = self.dados.get('erros', [])
@@ -257,6 +344,7 @@ class Operacional(QWidget):
             self.motivos[nome].setText(motivo)
             self.motivos[nome].setVisible(bool(motivo))
             botao.setAccessibleDescription(motivo)
+        self.mostrar_contagem(chave)
         if r:
             tipo, projeto, identificador = chave
             relacionados = {campo: [e for e in self.dados[campo] if e.get('projeto') == projeto
@@ -266,6 +354,16 @@ class Operacional(QWidget):
             self.detalhes.setPlainText(json.dumps({'item': r, **relacionados}, ensure_ascii=False, indent=2))
         else:
             self.detalhes.clear()
+
+    def mostrar_contagem(self, chave):
+        if not chave:
+            self.contagem.setText('Selecione um projeto, atividade ou tarefa para ver as contagens no projeto.')
+            return
+        projeto = next((p for p in self.dados.get('projetos', []) if isinstance(p, dict) and p.get('id') == chave[1]), {})
+        nome = linha_limpa(projeto.get('nome')) or 'Projeto sem nome'
+        caminho = linha_limpa(projeto.get('caminho'))
+        self.contagem.setText('\n'.join([f'Projeto selecionado: {nome}' + (f' ({caminho})' if caminho else ''),
+                                         *self.contagem_do_projeto(chave[1])]))
 
     def projeto(self):
         chave = self.chave()

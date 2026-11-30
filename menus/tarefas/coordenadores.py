@@ -433,6 +433,8 @@ class Coordenadores(QWidget):
         painel.addWidget(self.atualizado)
         self.consultada = self.rotulo('coord_hora')
         painel.addWidget(self.consultada)
+        self.contagem = self.rotulo('coord_contagem')
+        painel.addWidget(self.contagem)
         self.aviso = self.rotulo('coord_aviso')
         painel.addWidget(self.aviso)
         self.atualizar_dados = QPushButton('Atualizar')
@@ -744,7 +746,7 @@ class Coordenadores(QWidget):
             self.avisar(self.resultado, '')
         if c is None:
             self.nome.setText('Escolha um coordenador na lista.')
-            for rotulo in (self.situacao, self.ultima, self.atualizado, self.consultada, self.aviso):
+            for rotulo in (self.situacao, self.ultima, self.atualizado, self.consultada, self.contagem, self.aviso):
                 rotulo.clear()
             self.botao_atualizar()
             self.caixa.setEnabled(False)
@@ -763,6 +765,8 @@ class Coordenadores(QWidget):
         self.atualizado.setText('Atualizado em ' + data(c.get('atualizado')))
         self.consultada.setText('Última consulta válida: ' + self.ultima_valida.strftime(HORA)
                                 if self.ultima_valida else SEM_CONSULTA)
+        operacional = getattr(self.janela, 'operacional', None)
+        self.contagem.setText('\n'.join(operacional.contagem_do_caminho(c.get('projeto'))) if operacional else '')
         base = DESATUALIZADO if antigo else SEM_SINAL.format(idade=sinal) if sinal else AVISOS[chave]
         self.avisar(self.aviso, base)
         self.caixa.setEnabled(True)

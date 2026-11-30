@@ -97,6 +97,10 @@ def criar_arquivo_de_erros(nome):
 # jangada-agente --capacidades-json, que também é quem valida a escolha.
 AGENTES = ("claude", "codex")
 
+# A prévia da entrega não tem campo de nível no Shell: marca, texto de validação
+# e parecer não o determinam. Um campo contratual futuro entra aqui.
+NIVEL_VALIDACAO = ('Nível de validação: desconhecido. A prévia da entrega não traz campo de nível; '
+                   'marca, validação local e parecer não o determinam.')
 GRUPOS = {'aguardando': 'Precisa da sua resposta', 'interrompido': 'Interrompidas',
           'trabalhando': 'Em execução', 'concluido': 'Pronto para conferir'}
 PAPEL_GRUPO = Qt.ItemDataRole.UserRole + 1
@@ -1553,6 +1557,7 @@ class Janela(QMainWindow):
         texto = (f"Base: {dados['base_sha']}\nCandidato: {dados['candidate_sha']}\n\n"
                  f"Arquivos e linhas (+/-)\n{dados['arquivos']}\n\n"
                  f"Validação local: {dados['validacao_local']}\n"
+                 f"{NIVEL_VALIDACAO}\n"
                  f"Revisor da marca: {marca.get('reviewer', 'Não informado')}\n"
                  f"Independência declarada na marca: {independencia}\n"
                  f"Marca corresponde aos SHA exibidos: {correspondencia}\n"

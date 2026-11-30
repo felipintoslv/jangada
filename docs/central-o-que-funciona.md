@@ -22,11 +22,11 @@ Legenda:
 | Sessões > Saída do agente | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Prévia de `jangada-agentes --previa`; na simulação, a mensagem fictícia |
 | Sessões > Detalhes | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Estado, autor, revisor, tarefa, ramo e pasta. Sessão encerrada: dados de `jangada-indicadores --json` |
 | Sessões > Rodadas | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/rodadas.py:165` | Leitura; simulação não consulta | Contagem de rodadas, último resultado, lista de rodadas de `jangada-agentes --rodadas-json` (rodada, origem, resultado, revisor, modelo, data, tempo e apontamentos) e último parecer, como dado. Com Core sem a consulta, avisa que a lista ainda não está disponível |
-| Sessões > Entrega | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Prévia de `--integracao-json` antes da confirmação |
-| Projetos e fila | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/operacional.py, Operacional.__init__` | Real; simulação não consulta | Projetos, atividades e tarefas da fila persistente |
+| Sessões > Entrega | `menus/tarefas/janela.py, Janela.__init__`, `NIVEL_VALIDACAO` | Leitura | Prévia de `--integracao-json` antes da confirmação. Mantém o texto de validação local e as ações. Mostra "Nível de validação: desconhecido": a prévia não traz campo de nível e o Shell não tem contrato que o mapeie |
+| Projetos e fila | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/operacional.py, Operacional.__init__` | Real; simulação não consulta | Projetos, atividades e tarefas da fila persistente. Acima da lista, as contagens "no projeto" do projeto selecionado (`contar_abertas`, `mostrar_contagem`), descritas em "Contagens no projeto" |
 | Indicadores | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/indicadores.py, Indicadores.__init__` | Leitura; simulação não consulta | Custo por tarefa, procedência dos revisores, local contra agy e cotas |
 | Coluna de coordenadores | `menus/tarefas/coordenadores.py`, `ler_coordenadores`, `estado_coordenador` e `mostrar_lista` | Leitura; simulação não consulta | Consulta versão 1 de `jangada-agentes --coordenadores-json`. Distingue trabalhando, esperando você, resposta pronta, aguardando retomada e atuação encerrada. Sessão viva em trabalhando com último sinal de 15 min ou mais mostra "sem sinal há N min" (`idade_sem_sinal`). Preserva as tarefas recebidas, inclusive após interrupção ou hook concluído. A ausência dos campos de ciclo é indicada só no registro afetado; ações anteriores continuam úteis |
-| Painel do coordenador | `menus/tarefas/coordenadores.py`, `mostrar_painel` | Leitura | Última linha como texto puro, sem caracteres de controle, hora da atualização do registro, hora da última consulta válida e aviso pelo estado. Ciclo da atuação e sessão runtime são independentes. Se a consulta falha ou volta inválida, a lista fica e o detalhe passa a "Última situação conhecida", sem afirmar o estado como atual, com o botão Atualizar (a consulta única da aba, sem consultas concorrentes e sem perder a seleção). O horário da última consulta válida só muda numa consulta ou reconferência válida; sem nenhuma desde a abertura da Central, o painel diz isso. Consulta válida tira a marca. Retomar e Finalizar atuação continuam reconferindo antes de agir |
+| Painel do coordenador | `menus/tarefas/coordenadores.py`, `mostrar_painel` | Leitura | Última linha como texto puro, sem caracteres de controle, hora da atualização do registro, hora da última consulta válida e aviso pelo estado. Ciclo da atuação e sessão runtime são independentes. Se a consulta falha ou volta inválida, a lista fica e o detalhe passa a "Última situação conhecida", sem afirmar o estado como atual, com o botão Atualizar (a consulta única da aba, sem consultas concorrentes e sem perder a seleção). O horário da última consulta válida só muda numa consulta ou reconferência válida; sem nenhuma desde a abertura da Central, o painel diz isso. Consulta válida tira a marca. Retomar e Finalizar atuação continuam reconferindo antes de agir. Mostra também as contagens "no projeto" do projeto cuja pasta é a do coordenador (`contagem_do_caminho`) |
 | Faixa "Só você faz" | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/coordenadores.py:27` | Leitura | Mostra "sem dado": o Core não informa os commits não enviados |
 | Indicadores > Custo por tarefa | `menus/tarefas/indicadores.py, abrir_tarefa` | Leitura | Enter ou clique duplo leva à sessão na aba Sessões |
 
@@ -101,6 +101,51 @@ do processo, troca da atuação ou encerramento do ciclo. Falhas de consulta
 preservam a orientação. Outros resultados de ações continuam disponíveis.
 O aviso de ciclo ausente fica apenas no painel do registro sem esses campos;
 ele não pede atualização do Core para os demais registros.
+
+## Contagens no projeto
+
+Origem: `jangada-projeto consultar --todos --sem-catalogos`, a mesma consulta
+da aba Projetos e fila (`menus/tarefas/operacional.py, atualizar`). As tarefas
+são ligadas ao projeto só pelo campo `projeto`, e a contagem usa o campo
+`status` da tarefa, nunca o rótulo `estado`. O rótulo diz "no projeto"; a
+contagem por atuação do coordenador depende do contrato C5, ainda não
+informado, e fica para etapa posterior.
+
+| Contagem | O que conta | Prova no Shell |
+|---|---|---|
+| Tarefas abertas no projeto | `QUEUED`, `PAUSED`, `WAITING_PROVIDER`, `WAITING_QUOTA`, `WAITING_REVIEWER`, `REVIEW_REQUIRED` e `REVISION_REQUIRED`. `COMPLETED` fica fora | `ABERTAS` e `ENCERRADAS` em `operacional.py`; `docs/subagentes-e-delegacao.md` descreve a fila e a conclusão; o botão Cancelar já trata os sete como abertos |
+| Aguardando autorização no projeto | Sempre indisponível | Nenhum estado de tarefa do Shell diz que a espera é por autorização. `REVIEW_REQUIRED` é espera de revisão, que não autoriza integração. "Aguardando" é estado de sessão (pedido de resposta ou permissão) e não vira estado de tarefa; mensagem livre e ausência de sessão também não |
+
+Indisponível, com o motivo na tela, quando falta evidência:
+
+- ainda não houve consulta, a última falhou ou voltou inválida (os dados
+  anteriores ficam desatualizados), ou a janela é simulada;
+- a consulta trouxe erros, ou seja, cobertura parcial dos projetos;
+- o identificador do projeto se repete na consulta, inclusive com caminhos
+  distintos: as tarefas só carregam o identificador e não podem ser
+  atribuídas a um dos registros;
+- o projeto tem identificadores de tarefa repetidos;
+- alguma tarefa do projeto tem `status` ausente ou fora dos oito acima.
+  `CANCELLED` aparece só como estado de execução, `BLOCKED` não diz se a
+  tarefa segue aberta e falha não tem nome no Shell;
+- no painel do coordenador, a pasta dele não é um caminho absoluto válido
+  (mesmo critério do seletor de projetos), não consta na fila ou é usada por
+  mais de um projeto.
+
+Zero só aparece com consulta válida, sem erros, sem estado desconhecido e sem
+tarefa aberta no projeto. A contagem é recalculada ao selecionar outro item e
+a cada consulta, bem-sucedida ou não. Registros legados sem `id`, `caminho`,
+`status` ou lista de tarefas não geram exceção: só tornam a contagem
+indisponível.
+
+## Nível de validação na Entrega
+
+`jangada-agentes --integracao-json` traz `validacao_local` como texto livre e
+a marca de aprovação com revisor e SHA. Nenhum campo é um nível de validação.
+A aba mostra "Nível de validação: desconhecido" em toda entrega. Marca de
+aprovação, texto livre, parecer e status de turno não determinam nível. Se o
+Core passar a informar um campo explícito, o mapeamento entra em
+`NIVEL_VALIDACAO` com teste; hoje não há contrato no Shell que o sustente.
 
 ## Uso em janela reduzida
 
