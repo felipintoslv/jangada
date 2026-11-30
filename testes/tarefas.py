@@ -500,7 +500,7 @@ class Interface(unittest.TestCase):
 
     def test_contagem_indisponivel_sem_consulta_ou_com_falha_e_volta_na_proxima(self):
         op = self.op_pronto()
-        self.assertIn('indisponível', '\n'.join(op.contagem_do_projeto('a' * 64)))
+        self.assertIn('Tarefas abertas no projeto: indisponível', '\n'.join(op.contagem_do_projeto('a' * 64)))
         self.assertIn('Selecione', op.contagem.text())
         op.mostrar(self.fila_sintetica(['QUEUED']))
         self.assertIn('abertas no projeto: 1', self.selecionar_projeto(op, 0))
@@ -546,6 +546,63 @@ class Interface(unittest.TestCase):
         op.mostrar(dados)
         self.assertIn('repetidos', self.selecionar_projeto(op, 0))
 
+    def contagem_apos_alterar(self, op, alterar):
+        """Aplica `alterar` aos dados válidos de dois projetos e devolve as linhas de cada projeto."""
+        dados = self.fila_sintetica(['QUEUED', 'PAUSED'], ['QUEUED'])
+        op.mostrar(dados)
+        alterar(op.dados)
+        op.situacao = ''
+        return ['\n'.join(op.contagem_do_projeto(p['id'])) for p in op.dados['projetos']]
+
+    def test_contagem_nao_vira_zero_com_cobertura_de_tarefas_invalida(self):
+        op = self.op_pronto()
+        def sem_lista(dados):
+            del dados['tarefas']
+        casos = {'lista ausente': sem_lista,
+                 'lista nula': lambda d: d.update(tarefas=None),
+                 'lista como objeto': lambda d: d.update(tarefas={'T0': {}}),
+                 'lista como texto': lambda d: d.update(tarefas='lixo'),
+                 'registro texto': lambda d: d['tarefas'].append('lixo'),
+                 'registro nulo': lambda d: d['tarefas'].append(None),
+                 'registro lista': lambda d: d['tarefas'].append([]),
+                 'registro vazio': lambda d: d['tarefas'].append({}),
+                 'projeto ausente': lambda d: d['tarefas'].append(dict(id='X', status='QUEUED')),
+                 'projeto desconhecido': lambda d: d['tarefas'].append(dict(id='X', projeto='z' * 64, status='QUEUED')),
+                 'projeto lista': lambda d: d['tarefas'].append(dict(id='X', projeto=['a'], status='QUEUED')),
+                 'projeto objeto': lambda d: d['tarefas'].append(dict(id='X', projeto={}, status='QUEUED'))}
+        for nome, alterar in casos.items():
+            with self.subTest(caso=nome):
+                for texto in self.contagem_apos_alterar(op, alterar):
+                    self.assertIn('Tarefas abertas no projeto: indisponível', texto)
+                    self.assertNotRegex(texto, r'Tarefas abertas no projeto: \d')
+
+    def test_contagem_com_id_de_tarefa_invalido_afeta_so_o_projeto_da_tarefa(self):
+        op = self.op_pronto()
+        def ausente(dados):
+            del dados['tarefas'][0]['id']
+        casos = {'ausente': ausente, 'nulo': lambda d: d['tarefas'][0].update(id=None),
+                 'vazio': lambda d: d['tarefas'][0].update(id=''), 'número': lambda d: d['tarefas'][0].update(id=7),
+                 'lista': lambda d: d['tarefas'][0].update(id=['T0']),
+                 'objeto': lambda d: d['tarefas'][0].update(id={'x': 1})}
+        for nome, alterar in casos.items():
+            with self.subTest(id=nome):
+                afetado, outro = self.contagem_apos_alterar(op, alterar)
+                self.assertIn('Tarefas abertas no projeto: indisponível', afetado)
+                self.assertIn('identificador ausente ou inválido', afetado)
+                self.assertNotRegex(afetado, r'Tarefas abertas no projeto: \d')
+                self.assertIn('Tarefas abertas no projeto: 1\n', outro + '\n')
+
+    def test_contagem_com_id_invalido_em_tarefa_unica_nao_passa(self):
+        op = self.op_pronto()
+        for invalido in (None, '', ['T0'], {'x': 1}):
+            with self.subTest(id=invalido):
+                dados = self.fila_sintetica(['QUEUED'])
+                op.mostrar(dados)
+                op.dados['tarefas'][0]['id'] = invalido
+                op.situacao = ''
+                self.assertIn('Tarefas abertas no projeto: indisponível',
+                              '\n'.join(op.contagem_do_projeto('a' * 64)))
+
     def test_aguardando_autorizacao_nunca_vira_numero(self):
         op = self.op_pronto()
         estados = ['QUEUED', 'PAUSED', 'WAITING_PROVIDER', 'WAITING_QUOTA', 'WAITING_REVIEWER',
@@ -579,7 +636,7 @@ class Interface(unittest.TestCase):
             "    sys.stdout.write(f.read_text() if f.exists() else '')\n")
         fila = self.raiz / 'fila.json'
         for conteudo, esperado in ((json.dumps(self.fila_sintetica(['QUEUED', 'PAUSED'])), 'abertas no projeto: 2'),
-                                   ('{inválido', 'indisponível'),
+                                   ('{inválido', 'Tarefas abertas no projeto: indisponível'),
                                    (json.dumps(self.fila_sintetica(['QUEUED'], erros=['falha'])), 'parcial'),
                                    (json.dumps(self.fila_sintetica(['QUEUED', 'COMPLETED'])), 'abertas no projeto: 1')):
             with self.subTest(esperado=esperado):
@@ -670,7 +727,8 @@ class Interface(unittest.TestCase):
                 op.dados, op.situacao = legado, ''
                 op.selecionar()
                 coluna.mostrar_painel()
-                self.assertIn('indisponível', coluna.contagem.text())
+                self.assertIn('Tarefas abertas no projeto: indisponível', coluna.contagem.text())
+                self.assertNotRegex(coluna.contagem.text(), r'abertas no projeto: \d')
 
     def test_entrega_mostra_nivel_desconhecido_sem_campo_contratual(self):
         base = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='arquivo.py | +2 -1',

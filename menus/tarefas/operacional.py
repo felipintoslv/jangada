@@ -27,10 +27,21 @@ FALHA_CONSULTA = 'A última consulta da fila falhou ou voltou inválida; os dado
 
 def contar_abertas(dados, projeto):
     """(contagem, motivo): tarefas abertas do projeto, ou None com o motivo de faltar evidência."""
-    if sum(isinstance(p, dict) and p.get('id') == projeto for p in dados.get('projetos', [])) != 1:
+    projetos = dados.get('projetos')
+    if not isinstance(projetos, list) or sum(isinstance(p, dict) and p.get('id') == projeto for p in projetos) != 1:
         return None, 'A consulta não tem um único projeto com este identificador; as tarefas não são atribuíveis.'
-    tarefas = [t for t in dados.get('tarefas', []) if isinstance(t, dict) and t.get('projeto') == projeto]
+    conhecidos = {p['id'] for p in projetos if isinstance(p, dict) and isinstance(p.get('id'), str)}
+    registros = dados.get('tarefas')
+    if not isinstance(registros, list):
+        return None, 'A consulta não trouxe a lista de tarefas.'
+    # Registro que não dá para atribuir a um projeto pode ser deste: invalida todas as contagens.
+    if any(not isinstance(t, dict) or not isinstance(t.get('projeto'), str) or t['projeto'] not in conhecidos
+           for t in registros):
+        return None, 'Há tarefa sem vínculo identificável com um projeto da consulta.'
+    tarefas = [t for t in registros if t['projeto'] == projeto]
     identificadores = [t.get('id') for t in tarefas]
+    if any(not isinstance(i, str) or not i for i in identificadores):
+        return None, 'Há tarefa do projeto com identificador ausente ou inválido.'
     if len(set(identificadores)) != len(identificadores):
         return None, 'O projeto tem identificadores de tarefa repetidos.'
     if any(not isinstance(t.get('status'), str) or t['status'] not in ABERTAS | ENCERRADAS for t in tarefas):

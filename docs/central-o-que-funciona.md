@@ -124,6 +124,11 @@ Indisponível, com o motivo na tela, quando falta evidência:
 - o identificador do projeto se repete na consulta, inclusive com caminhos
   distintos: as tarefas só carregam o identificador e não podem ser
   atribuídas a um dos registros;
+- a lista de tarefas falta ou não é lista, algum registro não é objeto ou
+  algum registro não tem `projeto` textual de um projeto da consulta: como não
+  dá para saber a que projeto pertence, vale para todos os projetos;
+- uma tarefa do projeto tem `id` ausente, vazio ou que não é texto (só esse
+  projeto fica indisponível);
 - o projeto tem identificadores de tarefa repetidos;
 - alguma tarefa do projeto tem `status` ausente ou fora dos oito acima.
   `CANCELLED` aparece só como estado de execução, `BLOCKED` não diz se a
