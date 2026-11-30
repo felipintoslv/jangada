@@ -49,6 +49,13 @@ publicação depois dessas verificações pode deixar aplicação parcial; as
 cópias permitem recuperar os arquivos anteriores. Evite alterar os destinos
 por outro processo durante a aplicação.
 
+Na interface `componentes`, os fundos de Mako e Fuzzel recebem o alfa de
+`JANGADA_VIDRO` e `JANGADA_VIDRO_ALPHA` ainda na preparação, antes da
+conferência final e das cópias. A semântica é a de `jangada-vidro`: vidro `0`
+usa `ff`; vidro `1` usa `round(alfa * 255)`, com alfa entre 0 e 1.
+Preferências inválidas ou fundos não reconhecidos recusam a aplicação.
+O estilo pessoal da Waybar é preservado; a paleta publica só as nove saídas.
+
 A recarga da paleta usa os mesmos procedimentos para Waybar, mako e Hyprland.
 Não executa o gancho por imagem. A tela de login exige que o dono rode
 `jangada-sddm aplicar`; a paleta somente prepara seu arquivo de cores e avisa.

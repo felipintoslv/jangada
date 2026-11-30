@@ -206,7 +206,8 @@ escolher() {
 if (( modo_paleta )); then
   [[ $# -eq 2 ]] || morrer "uso: jangada-tema paleta NOME"
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
-  plano="$(python3 "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO")"
+  plano="$(python3 "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+    "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
   if simulando; then
     info "[simulação] jangada-tema paleta $2: prepararia e conferiria nove arquivos com Matugen em $JANGADA_ESTADO/tema"
     while IFS= read -r arquivo; do
@@ -219,7 +220,8 @@ if (( modo_paleta )); then
   command -v matugen >/dev/null 2>&1 || morrer "matugen não instalado"
   paleta_tmp="$(python3 "$gerador" temporario "$JANGADA_ESTADO")"
   trap 'rm -rf -- "$paleta_tmp"' EXIT
-  python3 "$gerador" gerar "$2" "$paleta_tmp" "$JANGADA_PAPEL"
+  python3 "$gerador" gerar "$2" "$paleta_tmp" "$JANGADA_PAPEL" \
+    "$JANGADA_INTERFACE" "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA"
   python3 "$gerador" destinos "$JANGADA_CONFIG" "$JANGADA_ESTADO"
   while IFS= read -r arquivo; do
     mkdir -p -- "$(dirname "$JANGADA_CONFIG/$arquivo")"

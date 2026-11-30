@@ -112,7 +112,29 @@ def imagem_contexto(papel, pasta):
     return str(imagem), True
 
 
-def gerar(nome, pasta, papel):
+def alfa_vidro(ligado, valor):
+    if ligado not in ('0', '1'):
+        raise ValueError('JANGADA_VIDRO deve ser 0 ou 1')
+    if not re.fullmatch(r'(0([.][0-9]+)?|1([.]0+)?)', valor):
+        raise ValueError('JANGADA_VIDRO_ALPHA deve estar entre 0 e 1')
+    alfa = float(valor) if ligado == '1' else 1.0
+    return f'{round(alfa * 255):02x}'
+
+
+def aplicar_vidro(pasta, interface, alfa):
+    if interface != 'componentes':
+        return
+    for relativo, chave in (('mako/config', 'background-color'), ('fuzzel/fuzzel.ini', 'background')):
+        arquivo = pasta / relativo
+        padrao = rf'(?m)^({chave}=#?)([0-9a-fA-F]{{6}})(?:[0-9a-fA-F]{{2}})?$'
+        texto, n = re.subn(padrao, lambda m: m[1] + m[2] + alfa, arquivo.read_text())
+        if not n:
+            raise ValueError(f'fundo não reconhecido em {relativo}; use cor hexadecimal')
+        arquivo.write_text(texto)
+
+
+def gerar(nome, pasta, papel, interface, ligado, valor):
+    alfa = alfa_vidro(ligado, valor)
     dados, entradas = paleta(nome), modelos()
     imagem, sem_papel = imagem_contexto(papel, pasta)
     contexto = {'image': imagem, 'colors': {
@@ -136,6 +158,9 @@ def gerar(nome, pasta, papel):
         arquivo = pasta / relativo
         if arquivo.is_symlink() or not arquivo.is_file() or not arquivo.stat().st_size:
             raise ValueError(f'{relativo}: saída ausente ou inválida do Matugen')
+    aplicar_vidro(pasta, interface, alfa)
+    for relativo in DESTINOS.values():
+        arquivo = pasta / relativo
         texto = arquivo.read_text()
         if '{{' in texto or '}}' in texto:
             expressao = re.search(r'{{[^\n]*|[^\n]*}}', texto)
@@ -157,7 +182,8 @@ def gerar(nome, pasta, papel):
 def main():
     acao, *args = sys.argv[1:]
     if acao == 'plano':
-        nome, config, estado = args
+        nome, config, estado, ligado, valor = args
+        alfa_vidro(ligado, valor)
         paleta(nome)
         modelos()
         destinos(config, estado)
@@ -169,8 +195,8 @@ def main():
         tema.mkdir(parents=True, exist_ok=True)
         print(tempfile.mkdtemp(prefix='paleta-', dir=tema))
     elif acao == 'gerar':
-        nome, pasta, papel = args
-        gerar(nome, Path(pasta), papel)
+        nome, pasta, papel, interface, ligado, valor = args
+        gerar(nome, Path(pasta), papel, interface, ligado, valor)
     else:
         raise ValueError('ação inválida')
 

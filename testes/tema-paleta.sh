@@ -96,6 +96,9 @@ for nome, modelo in config['templates'].items():
         destino.write_text(destino.read_text() + '{{colors.ausente.default.hex}}')
     if fase == 'ausente' and nome == 'sddm':
         destino.unlink()
+    if fase == 'fundo-' + nome:
+        chave = 'background-color=' if nome == 'mako' else 'background='
+        destino.write_text(destino.read_text().replace(chave, 'fundo-invalido='))
 sys.exit(0)
 ''')
         self.comando('hyprctl', '''#!/bin/sh
@@ -409,6 +412,69 @@ print(f'20261129-1200{numero:02d}')
             self.assertEqual((self.config / relativo).stat().st_mode & 0o7777, modo)
             copia = self.config / (relativo + '.jangada-20261129-120000.bak')
             self.assertEqual(copia.stat().st_mode & 0o7777, modo)
+
+    def test_vidro_aplicado_na_preparacao_preserva_estilo_pessoal(self):
+        estilo = self.config / 'waybar/style.css'
+        estilo.write_text('/* estilo pessoal */\nwindow { background: red; }\n')
+        cfg = self.config / 'jangada.conf'
+        original = cfg.read_text()
+        casos = [('componentes', '0', '0.5', 'ff'),
+                 ('componentes', '1', '0.5', '80'),
+                 ('componentes', '1', '0', '00'),
+                 ('componentes', '1', '1.000', 'ff'),
+                 ('componentes', '1', '0.3', '4c'),
+                 ('noctalia', '1', '0.5', 'e0')]
+        for interface, ligado, alfa, sufixo in casos:
+            with self.subTest(interface=interface, ligado=ligado, alfa=alfa):
+                cfg.write_text(original + f'JANGADA_INTERFACE={interface}\nJANGADA_VIDRO={ligado}\n'
+                               + f'JANGADA_VIDRO_ALPHA={alfa}\n')
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', 'crepusculo')
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                for relativo, chave, prefixo in [('mako/config', 'background-color', '#'),
+                                                  ('fuzzel/fuzzel.ini', 'background', '')]:
+                    texto = (self.config / relativo).read_text()
+                    self.assertIn(f'{chave}={prefixo}442035{sufixo}\n', texto)
+                for relativo in ('jangada.conf', 'hyprlock/papeis.conf', 'waybar/style.css'):
+                    self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+                self.assertFalse(list(estilo.parent.glob('style.css.jangada-*')))
+                novos = set(self.arvore(self.config)) - set(antes)
+                self.assertEqual(len(novos), len(DESTINOS))
+                self.assertTrue(all(nome.endswith('.bak') for nome in novos))
+                self.conferir_limpeza()
+
+    def test_vidro_invalido_recusado_sem_publicar(self):
+        cfg = self.config / 'jangada.conf'
+        original = cfg.read_text()
+        casos = [('componentes', '2', '0.5', 'JANGADA_VIDRO deve ser 0 ou 1'),
+                 ('componentes', '1', '1.01', 'JANGADA_VIDRO_ALPHA'),
+                 ('componentes', '0', '-0.1', 'JANGADA_VIDRO_ALPHA'),
+                 ('componentes', '1', 'nan', 'JANGADA_VIDRO_ALPHA'),
+                 ('componentes', '1', '.5', 'JANGADA_VIDRO_ALPHA'),
+                 ('noctalia', '1', '1.1', 'JANGADA_VIDRO_ALPHA')]
+        for interface, ligado, alfa, mensagem in casos:
+            with self.subTest(interface=interface, ligado=ligado, alfa=alfa):
+                cfg.write_text(original + f'JANGADA_INTERFACE={interface}\nJANGADA_VIDRO={ligado}\n'
+                               + f'JANGADA_VIDRO_ALPHA={alfa}\n')
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', 'crepusculo')
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(mensagem, r.stderr)
+                self.assertEqual(self.arvore(self.config), antes)
+                self.assertFalse((self.raiz / 'chamadas').exists())
+                self.assertFalse((self.raiz / 'recargas').exists())
+                self.assertFalse(self.estado.exists())
+
+    def test_fundo_nao_reconhecido_recusado_sem_publicar(self):
+        for nome, relativo in [('mako', 'mako/config'), ('fuzzel', 'fuzzel/fuzzel.ini')]:
+            with self.subTest(nome=nome):
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', 'crepusculo', falha='fundo-' + nome)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('fundo não reconhecido em ' + relativo, r.stderr)
+                self.assertEqual(self.arvore(self.config), antes)
+                self.assertFalse((self.raiz / 'recargas').exists())
+                self.conferir_limpeza()
 
     def test_padrao_claro_e_sem_imagem_valida(self):
         arquivo = self.repo / 'default/paletas/crepusculo.json'
