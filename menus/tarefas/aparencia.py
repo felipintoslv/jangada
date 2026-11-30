@@ -15,6 +15,8 @@ from visual.fichas import ESTADOS, ICONES, contraste
 
 TIPOS = ('principal', 'secundario', 'perigo')
 LADO_MARCA = 40
+SIMBOLO_RESERVA = '⚠'
+NOMES_MODO = {'dark': 'escuro', 'light': 'claro'}
 
 
 def misturar(fundo, tinta, proporcao):
@@ -134,6 +136,9 @@ def folha_de_estilo(c, modo):
         QPushButton#resumo_estado QLabel#resumo_numero {{ font-size: 20px; font-weight: 500; }}
         QPushButton#resumo_estado QLabel#resumo_simbolo {{ font-weight: 600; }}
         QLabel#rotulo_estado {{ font-size: 13px; font-weight: 500; }}
+        QLabel#aviso_reserva {{ background: {c['superficie_elevada']}; color: {c['texto']};
+            border: 1px solid {i['contorno']}; border-left: 4px solid {c['atencao']};
+            border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; }}
     """
 
 
@@ -273,6 +278,34 @@ class Cabecalho(QWidget):
             self.marca.setAccessibleName('Jangada')
             self.marca.show()
         return imagem
+
+
+class AvisoReserva(QLabel):
+    """Faixa do topo: a paleta de reserva está em uso no modo ativo, e por quê.
+
+    Só mostra o que `fichas.carregar_com_diagnostico` informou para o modo; com as
+    fichas do modo aceitas, fica oculta. Texto e símbolo carregam o sentido, a cor só reforça.
+    """
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('aviso_reserva')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.hide()
+
+    def atualizar(self, diagnostico, modo):
+        """`diagnostico` é o dicionário por modo; `modo` é 'dark' ou 'light'."""
+        achado = (diagnostico or {}).get(modo)
+        if achado is None:
+            self.setText('')
+            self.setAccessibleName('')
+            self.hide()
+            return
+        texto = (f'{SIMBOLO_RESERVA} Paleta de reserva em uso no modo {NOMES_MODO.get(modo, modo)}: '
+                 f'{achado["texto"]}.')
+        self.setText(texto)
+        self.setAccessibleName(texto)
+        self.show()
 
 
 class CartaoResumo(QPushButton):

@@ -9,12 +9,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 sys.dont_write_bytecode = True
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / 'default'))
-from visual.fichas import PADRAO, ESTADOS, contraste, diagnosticar, validar
+from visual.fichas import (PADRAO, ESTADOS, carregar, carregar_com_diagnostico, contraste, diagnosticar,
+                           diagnosticar_modos, validar)
 
 
 class Fichas(unittest.TestCase):
@@ -37,6 +39,136 @@ class Fichas(unittest.TestCase):
                             and 'contraste 1.000:1' in erro for erro in erros))
         self.assertTrue(all(erro.startswith('dark:') for erro in erros))
         self.assertEqual(validar(ruim), PADRAO)
+
+    def copia_padrao(self):
+        return {modo: dict(cores) for modo, cores in PADRAO.items()}
+
+    def test_diagnostico_legado_mantem_textos_e_ordem(self):
+        ruim = self.copia_padrao()
+        ruim['light']['texto_suave'] = ruim['light']['superficie_elevada']
+        ruim['dark']['primaria'] = 'azul'
+        self.assertEqual(diagnosticar(ruim), [
+            'dark: formato de cores inválido',
+            'light: texto_suave (#ebeef3) / superficie (#f7f9ff): contraste 1.105:1, mínimo 4.5:1',
+            'light: texto_suave (#ebeef3) / superficie_elevada (#ebeef3): contraste 1.000:1, mínimo 4.5:1'])
+        self.assertEqual(diagnosticar({}), ['dark: formato de cores inválido', 'light: formato de cores inválido'])
+        self.assertEqual(diagnosticar([]), ['dark: formato de cores inválido', 'light: formato de cores inválido'])
+
+    def test_diagnostico_por_modo_aceita_valido_e_igual_a_reserva(self):
+        self.assertEqual(diagnosticar_modos(PADRAO), {'dark': None, 'light': None})
+        outra = self.copia_padrao()
+        outra['dark']['primaria'] = '#A0D0F8'
+        self.assertEqual(diagnosticar_modos(outra), {'dark': None, 'light': None})
+        self.assertEqual(validar(outra)['dark']['primaria'], '#A0D0F8')
+
+    def test_diagnostico_por_modo_afeta_so_o_modo_ruim(self):
+        ruim = self.copia_padrao()
+        ruim['dark']['texto_suave'] = ruim['dark']['superficie_elevada']
+        resultado = diagnosticar_modos(ruim)
+        self.assertIsNone(resultado['light'])
+        self.assertEqual(resultado['dark']['causa'], 'contraste')
+        self.assertIn('texto_suave (#1c2024) e superficie (#101417)', resultado['dark']['texto'])
+        self.assertIn('1,12:1, mínimo 4,5:1', resultado['dark']['texto'])
+        self.assertIn('mais 1 par reprovado', resultado['dark']['texto'])
+        self.assertEqual(validar(ruim)['dark'], PADRAO['dark'])
+
+    def test_diagnostico_por_modo_nunca_arredonda_para_o_minimo(self):
+        # Razão logo abaixo de 4,5 não pode aparecer como "4,50:1, mínimo 4,5:1".
+        with patch('visual.fichas.contraste', return_value=4.4999):
+            texto = diagnosticar_modos(PADRAO)['dark']['texto']
+        self.assertIn('4,49:1, mínimo 4,5:1', texto)
+
+    def test_diagnostico_por_modo_distingue_formato(self):
+        sem_modo = {'dark': dict(PADRAO['dark'])}
+        self.assertEqual(diagnosticar_modos(sem_modo)['light'], {
+            'causa': 'formato', 'texto': 'o arquivo não tem o objeto de cores deste modo'})
+        self.assertIsNone(diagnosticar_modos(sem_modo)['dark'])
+        campos = self.copia_padrao()
+        del campos['light']['texto']
+        campos['light']['primaria'] = 'url(externo)'
+        campos['light']['atencao'] = 7
+        self.assertEqual(diagnosticar_modos(campos)['light'], {
+            'causa': 'formato', 'texto': 'campos ausentes ou fora do formato #RRGGBB: texto, primaria, atencao'})
+        for raiz in ([], 'texto', 3, None):
+            with self.subTest(raiz=raiz):
+                for achado in diagnosticar_modos(raiz).values():
+                    self.assertEqual(achado['causa'], 'formato')
+                    self.assertIn('não é um objeto JSON', achado['texto'])
+
+    def test_carregar_com_diagnostico_distingue_as_quatro_causas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            ruim = self.copia_padrao()
+            ruim['light']['texto'] = ruim['light']['superficie']
+            casos = [
+                ('ausente', None, {'dark': 'ausente', 'light': 'ausente'}),
+                ('invalido', '{inválido', {'dark': 'leitura', 'light': 'leitura'}),
+                ('bytes', b'\xff\xfe\x00', {'dark': 'leitura', 'light': 'leitura'}),
+                ('raiz', '[]', {'dark': 'formato', 'light': 'formato'}),
+                ('um_modo', json.dumps({'dark': PADRAO['dark']}), {'dark': None, 'light': 'formato'}),
+                ('contraste', json.dumps(ruim), {'dark': None, 'light': 'contraste'}),
+                ('aceito', json.dumps(self.copia_padrao()), {'dark': None, 'light': None}),
+            ]
+            for nome, conteudo, esperado in casos:
+                with self.subTest(nome):
+                    arquivo = pasta / (nome + '.json')
+                    if isinstance(conteudo, bytes):
+                        arquivo.write_bytes(conteudo)
+                    elif conteudo is not None:
+                        arquivo.write_text(conteudo)
+                    cores, diagnostico = carregar_com_diagnostico(arquivo)
+                    self.assertEqual({m: d and d['causa'] for m, d in diagnostico.items()}, esperado)
+                    self.assertEqual(cores, carregar(arquivo))
+                    self.assertEqual(set(cores), {'dark', 'light'})
+                    for achado in diagnostico.values():
+                        self.assertTrue(achado is None or achado['texto'])
+            self.assertIn(' não existe', carregar_com_diagnostico(pasta / 'ausente.json')[1]['dark']['texto'])
+            self.assertIn('JSON válido', carregar_com_diagnostico(pasta / 'invalido.json')[1]['dark']['texto'])
+            self.assertEqual(carregar_com_diagnostico(pasta / 'um_modo.json')[0]['light'], PADRAO['light'])
+            texto = carregar_com_diagnostico(pasta / 'contraste.json')[1]['light']['texto']
+            self.assertIn('texto (#f7f9ff) e superficie (#f7f9ff)', texto)
+
+    def test_arquivo_ilegivel_por_permissao_ou_diretorio_e_causa_de_leitura(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            (pasta / 'fichas.json').mkdir()
+            for modo, achado in carregar_com_diagnostico(pasta / 'fichas.json')[1].items():
+                self.assertEqual(achado['causa'], 'leitura', modo)
+                self.assertIn('não foi possível ler', achado['texto'])
+
+    def test_arquivo_padrao_vem_de_xdg_config_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            antigo = os.environ.get('XDG_CONFIG_HOME')
+            os.environ['XDG_CONFIG_HOME'] = tmp
+            try:
+                self.assertEqual(carregar_com_diagnostico()[1]['dark']['causa'], 'ausente')
+                (Path(tmp) / 'jangada').mkdir()
+                (Path(tmp) / 'jangada/fichas.json').write_text(json.dumps(self.copia_padrao()))
+                self.assertEqual(carregar_com_diagnostico()[1], {'dark': None, 'light': None})
+            finally:
+                if antigo is None:
+                    os.environ.pop('XDG_CONFIG_HOME')
+                else:
+                    os.environ['XDG_CONFIG_HOME'] = antigo
+
+    def test_saida_json_da_linha_de_comando_nao_muda_com_diagnostico(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruim = self.copia_padrao()
+            ruim['dark']['texto'] = ruim['dark']['superficie']
+            for nome, conteudo in (('ausente', None), ('invalido', '{x'), ('ruim', json.dumps(ruim)),
+                                   ('aceito', json.dumps(self.copia_padrao()))):
+                with self.subTest(nome):
+                    config = Path(tmp) / nome
+                    (config / 'jangada').mkdir(parents=True)
+                    if conteudo is not None:
+                        (config / 'jangada/fichas.json').write_text(conteudo)
+                    resposta = subprocess.run([sys.executable, str(RAIZ / 'default/visual/fichas.py'), '--json'],
+                                              capture_output=True, text=True, timeout=10,
+                                              env=dict(os.environ, XDG_CONFIG_HOME=str(config)))
+                    self.assertEqual(resposta.returncode, 0, resposta.stderr)
+                    self.assertEqual(resposta.stderr, '')
+                    self.assertEqual(json.loads(resposta.stdout), PADRAO)
+                    self.assertEqual(resposta.stdout, json.dumps(PADRAO) + '\n')
 
     def test_reserva_e_paleta_sem_contraste(self):
         self.conferir(PADRAO)

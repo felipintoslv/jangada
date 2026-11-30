@@ -248,6 +248,87 @@ with tempfile.TemporaryDirectory() as pasta:
     conferir('Fechar apaga a pasta temporária', not os.path.exists(pasta_conversa) and conversa_vazia())
     conferir('Fechar fecha a janela', not j.isVisible())
 
+    # Aviso de paleta de reserva: aparece só no modo cuja ficha não foi aceita
+    from visual.fichas import PADRAO, contraste
+    config_fichas = tmp / 'config/jangada'
+    config_fichas.mkdir(parents=True, exist_ok=True)
+    arquivo_fichas = config_fichas / 'fichas.json'
+
+    def vigia_com_fichas(conteudo):
+        arquivo_fichas.unlink(missing_ok=True)
+        if conteudo is not None:
+            arquivo_fichas.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo))
+        janela = nova()
+        janela.resize(1100, 720)
+        return janela
+
+    def aviso_do_modo(janela, indice):
+        janela.modo.setCurrentIndex(indice)
+        APP.processEvents()
+        return janela.aviso_reserva
+
+    def copia_padrao():
+        return {modo: dict(cores) for modo, cores in PADRAO.items()}
+
+    j = vigia_com_fichas(copia_padrao())
+    conferir('fichas aceitas: sem aviso de reserva nos dois modos',
+             aviso_do_modo(j, 0).isHidden() and aviso_do_modo(j, 1).isHidden())
+    conferir('fichas aceitas: a paleta é a do arquivo e o diagnóstico está limpo',
+             j.fichas == PADRAO and j.diagnostico_fichas == {'dark': None, 'light': None})
+    j.close()
+    valida = copia_padrao()
+    valida['dark']['primaria'] = '#a0d0f8'
+    j = vigia_com_fichas(valida)
+    conferir('paleta válida diferente da reserva: sem aviso', aviso_do_modo(j, 0).isHidden()
+             and j.fichas['dark']['primaria'] == '#a0d0f8')
+    j.close()
+
+    j = vigia_com_fichas(None)
+    aviso = aviso_do_modo(j, 0)
+    conferir('arquivo ausente: aviso no topo, com símbolo, texto e modo',
+             not aviso.isHidden() and aviso.text().startswith('⚠ Paleta de reserva em uso no modo escuro:')
+             and 'não existe' in aviso.text() and aviso.accessibleName() == aviso.text())
+    conferir('aviso fica logo abaixo do cabeçalho, antes do aviso de saída',
+             j.layout_principal.indexOf(j.aviso_reserva) == j.layout_principal.indexOf(j.cabecalho) + 1
+             and j.layout_principal.indexOf(j.aviso) == j.layout_principal.indexOf(j.aviso_reserva) + 1)
+    aviso = aviso_do_modo(j, 1)
+    conferir('arquivo ausente: a troca de modo mantém o aviso, agora no modo claro',
+             not aviso.isHidden() and 'no modo claro:' in aviso.text())
+    conferir('o aviso usa as cores da reserva do modo e passa no contraste',
+             j.fichas == PADRAO and contraste(PADRAO['light']['texto'], PADRAO['light']['superficie_elevada']) >= 4.5
+             and PADRAO['light']['atencao'] in j.styleSheet())
+    j.close()
+
+    j = vigia_com_fichas('{inválido')
+    conferir('JSON inválido: aviso diz que o conteúdo não é JSON válido',
+             'JSON válido' in aviso_do_modo(j, 0).text() and not aviso_do_modo(j, 0).isHidden())
+    j.close()
+    j = vigia_com_fichas('[]')
+    conferir('modos ausentes: aviso de formato nos dois modos',
+             'não é um objeto JSON' in aviso_do_modo(j, 0).text() and 'não é um objeto JSON' in aviso_do_modo(j, 1).text())
+    j.close()
+
+    so_escuro = copia_padrao()
+    so_escuro['dark']['texto_suave'] = so_escuro['dark']['superficie_elevada']
+    j = vigia_com_fichas(so_escuro)
+    aviso = aviso_do_modo(j, 0)
+    conferir('contraste em um modo: aviso aponta o par e os valores',
+             not aviso.isHidden() and 'texto_suave (#1c2024) e superficie (#101417)' in aviso.text()
+             and '1,12:1, mínimo 4,5:1' in aviso.text())
+    conferir('contraste em um modo: o outro modo fica sem aviso', aviso_do_modo(j, 1).isHidden())
+    conferir('voltar ao modo afetado mostra o aviso de novo', not aviso_do_modo(j, 0).isHidden())
+    conferir('contraste: o modo afetado usa a reserva e o outro mantém o arquivo',
+             j.fichas['dark'] == PADRAO['dark'] and j.fichas['light'] == PADRAO['light'])
+    j.close()
+
+    campos = copia_padrao()
+    del campos['light']['texto']
+    j = vigia_com_fichas(campos)
+    conferir('campo ausente em um modo: aviso de formato só no modo claro',
+             aviso_do_modo(j, 0).isHidden() and 'campos ausentes ou fora do formato #RRGGBB: texto' in aviso_do_modo(j, 1).text())
+    j.close()
+    arquivo_fichas.unlink(missing_ok=True)
+
     # A interface responde enquanto o agy demora; Cancelar mata o agy e apaga a pasta
     j = nova('ok,lento')
     aguardar(lambda: 'resposta 1' in texto(j))

@@ -13,6 +13,35 @@ tema atual, lidas de `~/.config/jangada/fichas.json` e conferidas por
 `default/visual/fichas.py`. Quando um par não alcança contraste 4,5:1, o modo
 inteiro volta para a reserva de `default/visual/padrao.json`.
 
+## Aviso de paleta de reserva
+
+A Central e o Vigia abrem mesmo com `fichas.json` ausente ou corrompido, usando
+a reserva. Quando isso acontece, uma faixa logo abaixo do cabeçalho diz, com o
+símbolo ⚠ e texto, que a paleta de reserva está em uso no modo ativo e por quê.
+A informação nasce em `fichas.py`:
+`carregar_com_diagnostico()` devolve as cores de `carregar()` e, por modo,
+`None` (fichas aceitas) ou `{'causa', 'texto'}`; `diagnosticar_modos(dados)`
+dá o mesmo diagnóstico sobre dados já lidos.
+
+| Causa | Quando | Exemplo de texto |
+| --- | --- | --- |
+| `ausente` | O arquivo não existe. | o arquivo fichas.json não existe |
+| `leitura` | O arquivo não pôde ser lido ou não é JSON. | o arquivo fichas.json não contém JSON válido |
+| `formato` | O conteúdo não é um objeto, falta o modo ou há campo fora de `#RRGGBB`. | campos ausentes ou fora do formato #RRGGBB: primaria |
+| `contraste` | Um par fica abaixo de 4,5:1. | contraste insuficiente entre texto_suave (#1c2024) e superficie (#101417): 1,12:1, mínimo 4,5:1 |
+
+- O aviso vale só para o modo afetado, acompanha a troca de Escuro e Claro e
+  some quando as fichas do modo são aceitas.
+- Com mais de um par reprovado, o texto cita o primeiro e a quantidade dos
+  outros. Os pares são os de `diagnosticar()`.
+- Uma paleta válida igual à reserva não gera aviso: o aviso descreve o estado
+  do arquivo lido agora, não uma falha anterior. Nada é gravado para lembrar
+  a causa, e `jangada-tema` que já trocou uma paleta inválida por uma válida
+  não deixa histórico.
+- O texto da faixa usa `texto` sobre `superficie_elevada` (par já validado) e a
+  borda esquerda de 4 px em `atencao`. A cor só reforça o símbolo e o texto.
+- `carregar()`, `validar()`, `diagnosticar()` e `fichas.py --json` não mudaram.
+
 ## Logo
 
 Os três arquivos de `default/logo/` são a logo oficial e não mudam.

@@ -25,9 +25,9 @@ from PyQt6.QtCore import QObject, QTimer, QUrl, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QPlainTextEdit,  # noqa: E402
                              QSizePolicy, QVBoxLayout, QWidget)
-from aparencia import BotaoComMotivo, Cabecalho, botao, folha_de_estilo  # noqa: E402
+from aparencia import AvisoReserva, BotaoComMotivo, Cabecalho, botao, folha_de_estilo  # noqa: E402
 from conversa import Conversa, ErroConversa, filtrar  # noqa: E402
-from visual.fichas import carregar as carregar_fichas  # noqa: E402
+from visual.fichas import carregar_com_diagnostico  # noqa: E402
 
 LOGO = RAIZ / 'default/logo/jangada-symbolic.svg'
 RISCOS = RAIZ / 'docs/vigia/riscos.md'
@@ -168,7 +168,7 @@ class Janela(QWidget):
         self.geracao = 0
         self.segundos = 0
         self.espera = ''
-        self.fichas = carregar_fichas()
+        self.fichas, self.diagnostico_fichas = carregar_com_diagnostico()
         self.ponte = Ponte()
         self.ponte.terminou.connect(self.receber)
         self.setWindowTitle('Jangada · Vigia')
@@ -186,6 +186,8 @@ class Janela(QWidget):
         self.modo.currentIndexChanged.connect(self.aplicar_tema)
         self.cabecalho.linha.addWidget(self.modo)
         layout.addWidget(self.cabecalho)
+        self.aviso_reserva = AvisoReserva()
+        layout.addWidget(self.aviso_reserva)
 
         # Único texto rico da janela, e é fixo: nada do agy nem do retrato passa por aqui.
         self.aviso = QLabel(f'{html.escape(AVISO_SAIDA)} <a href="riscos">Riscos e contenção</a>')
@@ -267,6 +269,7 @@ class Janela(QWidget):
     def aplicar_tema(self):
         modo = 'light' if self.modo.currentIndex() == 1 else 'dark'
         c = self.fichas[modo]
+        self.aviso_reserva.atualizar(self.diagnostico_fichas, modo)
         self.setStyleSheet(folha_de_estilo(c, modo) + f"""
             QPlainTextEdit#historico, QPlainTextEdit#pergunta {{ font-family: Inter; font-size: 14px; }}
             QLabel#aviso_saida {{ background: {c['superficie_elevada']}; padding: 8px 12px;

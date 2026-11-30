@@ -27,13 +27,13 @@ sys.dont_write_bytecode = True
 # visual e logo ficam nos caminhos legados sob JANGADA_PATH.
 RAIZ = Path(os.environ.get('JANGADA_PATH') or Path(__file__).absolute().parents[2])
 sys.path.insert(0, str(RAIZ / 'default'))
-from visual.fichas import carregar as carregar_fichas, ESTADOS, ICONES
+from visual.fichas import carregar_com_diagnostico, ESTADOS, ICONES
 from operacional import Operacional
 from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa
 from rodadas import Rodadas
 from coordenadores import FAIXA, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
-from aparencia import (BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, InspetorRolavel, LinhaTempo,
+from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, InspetorRolavel, LinhaTempo,
                        cores_interacao, definir_tipo, folha_de_estilo, marca, misturar, separador, texto_estado)
 from projeto import (SEM_ERRO, AvisoGit, Conferencia, NovoProjeto, e_git, pasta_base, ultimas_linhas,
                      validar_nome)
@@ -436,7 +436,7 @@ class Janela(QMainWindow):
         self.layout_principal = layout
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
-        self.fichas = carregar_fichas()
+        self.fichas, self.diagnostico_fichas = carregar_com_diagnostico()
         self.cabecalho = Cabecalho(nome_central, RAIZ / 'default/logo/jangada-symbolic.svg')
         self.marca = self.cabecalho.marca
         self.topo = self.cabecalho.linha
@@ -461,6 +461,8 @@ class Janela(QMainWindow):
         self.vigia.clicked.connect(self.abrir_vigia)
         self.topo.addWidget(self.modo)
         layout.addWidget(self.cabecalho)
+        self.aviso_reserva = AvisoReserva()
+        layout.addWidget(self.aviso_reserva)
         self.comandos = QWidget()
         self.comandos.setObjectName('comandos')
         comandos = QHBoxLayout(self.comandos)
@@ -772,7 +774,7 @@ class Janela(QMainWindow):
             self.topo.insertWidget(self.topo.indexOf(self.modo), self.comandos)
         elif self.width() < 1080 and self.layout_principal.indexOf(self.comandos) < 0:
             self.topo.removeWidget(self.comandos)
-            self.layout_principal.insertWidget(1, self.comandos)
+            self.layout_principal.insertWidget(self.layout_principal.indexOf(self.aviso_reserva), self.comandos)
         estreita = self.width() < 1360
         indice = self.centrais.indexOf(self.coordenadores)
         if estreita and indice < 0:
@@ -1226,6 +1228,7 @@ class Janela(QMainWindow):
     def aplicar_tema(self):
         modo = 'light' if self.modo.currentIndex() == 1 else 'dark'
         c = self.fichas[modo]
+        self.aviso_reserva.atualizar(self.diagnostico_fichas, modo)
         interacao = cores_interacao(c, modo)
         barra_antiga = misturar(c['superficie_elevada'], c['texto_suave'], .7)
         self.cores_estado = {estado: ESTADOS[modo][ficha] for estado, ficha in FICHA_SESSAO.items()}

@@ -85,7 +85,14 @@ class Interface(unittest.TestCase):
         os.environ['XDG_RUNTIME_DIR'] = str(self.raiz)
         self.estado = self.raiz / 'estado'
         self.estado.mkdir()
-        ambiente = patch.dict(os.environ, JANGADA_SESSOES=str(self.estado), JANGADA_CORE_PATH=str(self.raiz))
+        # Configuração de ensaio: nenhuma Central lê ~/.config/jangada/fichas.json do usuário.
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
+        self.config_fichas = Path(config.name) / 'jangada'
+        self.config_fichas.mkdir()
+        self.escrever_fichas(json.dumps(self.fichas_padrao()))
+        ambiente = patch.dict(os.environ, JANGADA_SESSOES=str(self.estado), JANGADA_CORE_PATH=str(self.raiz),
+                              XDG_CONFIG_HOME=config.name)
         ambiente.start()
         self.addCleanup(ambiente.stop)
         self.bin = self.raiz / 'bin'
@@ -319,6 +326,35 @@ class Interface(unittest.TestCase):
     def esperar_projeto(self, dialogo):
         aguardar(lambda: dialogo.caminho is not None or dialogo.criar.isEnabled())
 
+    @staticmethod
+    def fichas_padrao():
+        from visual.fichas import PADRAO
+        return {modo: dict(cores) for modo, cores in PADRAO.items()}
+
+    def escrever_fichas(self, conteudo):
+        arquivo = self.config_fichas / 'fichas.json'
+        arquivo.unlink(missing_ok=True)
+        if conteudo is not None:
+            arquivo.write_text(conteudo)
+
+    def central_com_fichas(self, conteudo):
+        self.escrever_fichas(conteudo if conteudo is None or isinstance(conteudo, str) else json.dumps(conteudo))
+        central = Janela(True, self.raiz, self.estado)
+        central.timer.stop()
+        central.cotas.parar_repeticao()
+        self.addCleanup(central.close)
+        aguardar(lambda: central.consulta.state() == QProcess.ProcessState.NotRunning)
+        central.resize(1200, 780)
+        central.show()
+        APP.processEvents()
+        return central
+
+    @staticmethod
+    def aviso_no_modo(central, indice):
+        central.modo.setCurrentIndex(indice)
+        APP.processEvents()
+        return central.aviso_reserva
+
     def esperar_consulta(self):
         aguardar(lambda: self.janela.consulta.state() == QProcess.ProcessState.NotRunning)
         aguardar(lambda: self.janela.consulta_observacao.state() == QProcess.ProcessState.NotRunning)
@@ -461,6 +497,79 @@ class Interface(unittest.TestCase):
         self.assertIsNot(APP.focusWidget(), self.janela.modo)
         self.janela.modo.setCurrentText('Escuro')
         self.assertIn(self.janela.fichas['dark']['superficie'], self.janela.styleSheet())
+
+    def test_aviso_de_reserva_oculto_com_fichas_aceitas_e_com_paleta_igual_a_reserva(self):
+        from visual.fichas import PADRAO
+        central = self.janela
+        central.show()
+        self.assertEqual(central.fichas, PADRAO)
+        self.assertEqual(central.diagnostico_fichas, {'dark': None, 'light': None})
+        for indice in (0, 1, 0):
+            self.assertTrue(self.aviso_no_modo(central, indice).isHidden())
+            self.assertEqual(central.aviso_reserva.text(), '')
+        valida = self.fichas_padrao()
+        valida['light']['primaria'] = '#276588'
+        outra = self.central_com_fichas(valida)
+        self.assertTrue(self.aviso_no_modo(outra, 1).isHidden())
+        self.assertEqual(outra.fichas['light']['primaria'], '#276588')
+
+    def test_aviso_de_reserva_para_arquivo_ausente_e_invalido(self):
+        casos = [(None, 'não existe'), ('{inválido', 'não contém JSON válido'),
+                 ('[]', 'não é um objeto JSON com os modos dark e light')]
+        for conteudo, trecho in casos:
+            with self.subTest(trecho=trecho):
+                central = self.central_com_fichas(conteudo)
+                for indice, nome in ((0, 'escuro'), (1, 'claro')):
+                    aviso = self.aviso_no_modo(central, indice)
+                    self.assertFalse(aviso.isHidden())
+                    self.assertTrue(aviso.text().startswith(f'⚠ Paleta de reserva em uso no modo {nome}: '))
+                    self.assertIn(trecho, aviso.text())
+                    self.assertEqual(aviso.accessibleName(), aviso.text())
+                from visual.fichas import PADRAO
+                self.assertEqual(central.fichas, PADRAO)
+
+    def test_aviso_de_reserva_acompanha_a_troca_de_modo_e_aponta_o_par(self):
+        from visual.fichas import PADRAO, contraste
+        ruim = self.fichas_padrao()
+        ruim['dark']['texto_suave'] = ruim['dark']['superficie_elevada']
+        central = self.central_com_fichas(ruim)
+        aviso = self.aviso_no_modo(central, 0)
+        self.assertFalse(aviso.isHidden())
+        self.assertIn('no modo escuro: contraste insuficiente entre texto_suave (#1c2024) e superficie (#101417)',
+                      aviso.text())
+        self.assertIn('1,12:1, mínimo 4,5:1', aviso.text())
+        self.assertTrue(self.aviso_no_modo(central, 1).isHidden())
+        self.assertFalse(self.aviso_no_modo(central, 0).isHidden())
+        self.assertEqual(central.fichas['dark'], PADRAO['dark'])
+        modo = 'dark'
+        self.assertGreaterEqual(contraste(central.fichas[modo]['texto'], central.fichas[modo]['superficie_elevada']), 4.5)
+        self.assertIn(central.fichas[modo]['atencao'], central.styleSheet())
+
+    def test_aviso_de_reserva_para_campos_invalidos_so_no_modo_afetado(self):
+        campos = self.fichas_padrao()
+        campos['light']['primaria'] = 'url(externo)'
+        central = self.central_com_fichas(campos)
+        self.assertTrue(self.aviso_no_modo(central, 0).isHidden())
+        aviso = self.aviso_no_modo(central, 1)
+        self.assertFalse(aviso.isHidden())
+        self.assertIn('campos ausentes ou fora do formato #RRGGBB: primaria', aviso.text())
+        self.assertNotIn('url(externo)', aviso.text())
+
+    def test_aviso_de_reserva_fica_no_topo_com_janela_larga_e_estreita(self):
+        central = self.central_com_fichas(None)
+        camada = central.layout_principal
+        central.resize(1440, 900)
+        APP.processEvents()
+        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
+        central.resize(700, 460)
+        APP.processEvents()
+        self.assertLess(camada.indexOf(central.cabecalho), camada.indexOf(central.comandos))
+        self.assertLess(camada.indexOf(central.comandos), camada.indexOf(central.aviso_reserva))
+        self.assertLess(camada.indexOf(central.aviso_reserva), camada.indexOf(central.faixa_cotas))
+        central.resize(1440, 900)
+        APP.processEvents()
+        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
+        self.assertFalse(central.aviso_reserva.isHidden())
 
     def test_central_de_tarefas_acompanha_mudancas_sem_enviar_respostas(self):
         central = Janela(True, self.raiz, self.estado)
