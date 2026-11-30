@@ -14,6 +14,66 @@ A especificação e o roteiro são da versão 2, de 28/11/2026; o atlas é a ver
 
 O arquivamento não autoriza as demais tarefas descritas no pacote.
 
+## Papéis de parede do Atlas
+
+Os três papéis de parede da seção 03 / Wallpapers do Atlas V3 estão em
+`temas/papeis-de-parede/crepusculo/`. São PNGs de 1600 × 900, extraídos sem
+conversão nem recompressão dos dados incorporados em [atlas.html](atlas.html).
+Cada um é uma opção para você escolher; nenhum é instalado nem aplicado sozinho.
+
+| Imagem | Arquivo | SHA-256 |
+|---|---|---|
+| Estratos | [estratos.png](../../temas/papeis-de-parede/crepusculo/estratos.png) | `b26bd38d775ad32822ccce7e224aec8408f2fbb6343cb0435078e0c5c11f0fa2` |
+| Horizonte mineral | [horizonte-mineral.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) | `20c2a9d5f309b08e96fe37f33f10bcece7d50fe2a059f16f94fc03d6d4e8403b` |
+| Prisma noturno | [prisma-noturno.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | `34eb97a4d4424c1b8af2083284fbb16644fc28856918f6831aa06ca06a0faba3` |
+
+Os acentos do tema estão na seção 7 da [especificação](especificacao.md#7-turquesa-e-coral).
+As imagens não definem versões diferentes da paleta: qualquer uma delas pode
+ser combinada com a mesma paleta fixa `crepusculo`.
+
+### Como usar
+
+1. Abra o link da imagem no GitHub e baixe o PNG (botão de download do arquivo).
+2. Salve o arquivo numa pasta pessoal, por exemplo `~/Imagens/Papeis`.
+3. Troque o papel de parede com o caminho salvo e aplique a paleta fixa. O
+   caminho baixado deve ficar entre aspas:
+
+```sh
+jangada-tema "$HOME/Imagens/Papeis/estratos.png"
+jangada-tema paleta crepusculo
+```
+
+O primeiro comando usa a imagem como papel de parede e gera as cores a partir
+dela. O segundo aplica a paleta fixa por cima, sem trocar o papel de parede.
+Para voltar às cores geradas pela imagem, rode de novo `jangada-tema` com o
+caminho do arquivo.
+
+### Horizonte mineral na tela de login
+
+O dono escolheu o [Horizonte mineral](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png)
+para a tela de login. A combinação com a paleta `crepusculo` se reproduz assim:
+
+1. Baixe `horizonte-mineral.png` pelo link acima e salve em `~/Imagens/Papeis`.
+2. Aplique a imagem, a paleta e confira o login numa janela, sem alterar o sistema:
+
+```sh
+jangada-tema "$HOME/Imagens/Papeis/horizonte-mineral.png"
+jangada-tema paleta crepusculo
+jangada-sddm testar
+```
+
+3. Se a prévia estiver como esperado, aplique no login:
+
+```sh
+jangada-sddm aplicar
+```
+
+O `aplicar` copia o papel de parede atual para o tema de login, instala o tema
+`jangada` e deixa só a sessão jangada visível no seletor do SDDM. As sessões
+dos outros pacotes não são apagadas, e `jangada-sddm restaurar` mostra todas
+de novo. Detalhes em [interface](../interface.md#tela-de-login-sddm). Depois de
+trocar o papel de parede ou a paleta, rode `jangada-sddm aplicar` outra vez.
+
 ## Origem e integridade
 
 Os nomes entregues foram mapeados para os destinos abaixo em `docs/crepusculo/`.
