@@ -677,7 +677,20 @@ PROPOSTAS = {'a': PreviaA, 'b': PreviaB}
 MODOS = {'claro': 'light', 'escuro': 'dark'}
 
 
+def neutralizar_entrada():
+    """Impede que o Qt carregue o método de entrada (fcitx, ibus) e use o barramento de sessão.
+
+    O plugin do fcitx grava a própria configuração em XDG_CONFIG_HOME; a caixa de
+    mensagem da prévia é só de exibição e não precisa dele.
+    """
+    for variavel in ('QT_IM_MODULE', 'XMODIFIERS', 'GTK_IM_MODULE'):
+        os.environ.pop(variavel, None)
+    os.environ['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/inexistente'
+
+
 def criar_app():
+    if QApplication.instance() is None:
+        neutralizar_entrada()
     return QApplication.instance() or QApplication(sys.argv[:1])
 
 

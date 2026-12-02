@@ -22,11 +22,13 @@ agora=2026-12-02T10:00:00-03:00
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/casa" "$tmp/config" "$tmp/cache" "$tmp/estado" "$tmp/dados" "$tmp/saida"
+# Ambiente de fora do isolamento: método de entrada do Qt e barramento de sessão herdados.
+# A prévia precisa neutralizá-los sozinha; o teste não os retira.
 export QT_QPA_PLATFORM=offscreen HOME="$tmp/casa" XDG_CONFIG_HOME="$tmp/config" \
   XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/estado" XDG_DATA_HOME="$tmp/dados" \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/inexistente
-# Fora do isolamento, o plugin de entrada do Qt (fcitx) grava na XDG_CONFIG_HOME.
-unset XDG_RUNTIME_DIR QT_IM_MODULE XMODIFIERS GTK_IM_MODULE
+  QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx GTK_IM_MODULE=fcitx \
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$UID/bus}"
+unset XDG_RUNTIME_DIR
 marca="$tmp/marca"; : >"$marca"
 
 rodar() { python3 -B "$previa" --agora "$agora" "$@"; }

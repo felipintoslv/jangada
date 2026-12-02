@@ -48,7 +48,7 @@ estado do jangada nem usa o tmux. A única escrita é o PNG de `--captura`
 paleta de reserva das fichas nos dois temas; as fichas pessoais do dono não entram. Os botões e a caixa de
 mensagem são de exibição: não copiam, não focam janela e não chamam nada.
 
-Fora do isolamento, o próprio Qt pode gravar a configuração do método de entrada (fcitx) em `XDG_CONFIG_HOME`; o teste retira essas variáveis do ambiente.
+Fora do isolamento, o plugin de entrada do Qt (fcitx) grava a própria configuração em `XDG_CONFIG_HOME`; por isso a prévia retira `QT_IM_MODULE`, `XMODIFIERS` e `GTK_IM_MODULE` e não usa o barramento de sessão, e o teste a roda com esse ambiente herdado.
 
 ## Com dados reais
 
