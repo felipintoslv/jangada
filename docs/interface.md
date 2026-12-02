@@ -286,6 +286,20 @@ sinal tem 15 minutos ou mais, a Central mostra **trabalhando · sem sinal há N
 min** (ou horas, ou dias) e avisa que o cliente pode ter parado sem avisar. Ela
 não troca o estado: só a janela do coordenador confirma se ainda há trabalho.
 
+**Onde parou.** A lista põe primeiro as atuações abertas, da mais recente para
+a mais antiga pelo `atualizado`, e depois as demais na mesma ordem; sem
+escolha anterior, a primeira fica selecionada. Logo abaixo da situação, o
+painel mostra o campo `onde_parou` do registro (a seção "O que falta" da
+última resposta, gravada pelo Core) como texto puro, sem caracteres de
+controle nem troca de direção, com as quebras de linha, rolagem própria a
+partir de 200 pixels e a data "Registrado em" quando `onde_parou_em` é uma
+data com fuso. Sem o campo, mostra "Onde parou: sem registro"; no agy, que
+não envia a resposta final, diz isso. No alto da aba Sessões, uma faixa
+mostra o coordenador de atuação aberta mais recente ("Último coordenador:
+PROJETO (PROVEDOR), há N") e **Ver onde parou**, que o seleciona na coluna de
+coordenadores. A faixa some sem atuação aberta e quando a consulta falha, e
+não abre, retoma nem finaliza nada.
+
 **Retomar** usa projeto e provedor registrados. Em **Novo coordenador**, um
 projeto com atuação aberta oferece retomada, com escolha explícita do provedor.
 Ambos chamam `jangada-coordenador --projeto CAMINHO --provedor P --janela`;
