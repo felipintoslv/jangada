@@ -534,6 +534,8 @@ class Coordenadores(QWidget):
         self.itens = {}
         self.rascunhos = {}
         self.atual = None
+        # Depois da primeira escolha, a lista nunca seleciona sozinha: uma escolha perdida fica vazia.
+        self.ja_escolheu = False
         self.disponivel = False
         self.pendente = False
         self.fechando = False
@@ -807,7 +809,7 @@ class Coordenadores(QWidget):
         self.pintar()
         if anterior in self.itens:
             self.arvore.setCurrentItem(self.itens[anterior])
-        elif anterior is None and self.arvore.topLevelItemCount():
+        elif not self.ja_escolheu and self.arvore.topLevelItemCount():
             # Escolha que sumiu não pula para outro coordenador: a caixa e o envio iriam junto.
             self.arvore.setCurrentItem(self.arvore.topLevelItem(0))
         self.arvore.blockSignals(False)
@@ -880,6 +882,7 @@ class Coordenadores(QWidget):
     def escolher(self, *_):
         chave = self.chave()
         if chave is not None:
+            self.ja_escolheu = True
             sessao = chave[1] if chave[0] == 'coord' else chave[2]
             if sessao != self.atual:
                 self.atual = sessao

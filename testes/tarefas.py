@@ -2221,6 +2221,20 @@ while not (pasta / 'parar-clientes').exists():
         self.assertTrue(coluna.atualizar_dados.isHidden())
         self.assertEqual(coluna.arvore.topLevelItemCount(), 1)
         self.assertFalse(coluna.status.property('falha'))
+        # A consulta seguinte também não escolhe outro coordenador no lugar do que sumiu.
+        self.carregar_coordenadores()
+        self.assertIsNone(coluna.chave())
+        self.assertIsNone(coluna.atual)
+        self.assertTrue(coluna.painel.isHidden())
+
+    def test_lista_vazia_seleciona_o_primeiro_que_chegar(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou()
+        coluna = self.carregar_coordenadores()
+        self.assertIsNone(coluna.chave())
+        self.coordenadores_onde_parou(self.registro_coordenador('core'))
+        self.carregar_coordenadores()
+        self.assertEqual(coluna.chave(), ('coord', 'core--coordenador'))
 
     def test_ux02_reconferencia_valida_conta_como_consulta_valida_e_falha_nao(self):
         coluna = self.atuacao_aberta()
