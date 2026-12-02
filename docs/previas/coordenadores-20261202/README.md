@@ -48,6 +48,8 @@ estado do jangada nem usa o tmux. A única escrita é o PNG de `--captura`
 paleta de reserva das fichas nos dois temas; as fichas pessoais do dono não entram. Os botões e a caixa de
 mensagem são de exibição: não copiam, não focam janela e não chamam nada.
 
+Fora do isolamento, o próprio Qt pode gravar a configuração do método de entrada (fcitx) em `XDG_CONFIG_HOME`; o teste retira essas variáveis do ambiente.
+
 ## Com dados reais
 
 ```

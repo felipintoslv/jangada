@@ -23,8 +23,10 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/casa" "$tmp/config" "$tmp/cache" "$tmp/estado" "$tmp/dados" "$tmp/saida"
 export QT_QPA_PLATFORM=offscreen HOME="$tmp/casa" XDG_CONFIG_HOME="$tmp/config" \
-  XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/estado" XDG_DATA_HOME="$tmp/dados"
-unset XDG_RUNTIME_DIR
+  XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/estado" XDG_DATA_HOME="$tmp/dados" \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/inexistente
+# Fora do isolamento, o plugin de entrada do Qt (fcitx) grava na XDG_CONFIG_HOME.
+unset XDG_RUNTIME_DIR QT_IM_MODULE XMODIFIERS GTK_IM_MODULE
 marca="$tmp/marca"; : >"$marca"
 
 rodar() { python3 -B "$previa" --agora "$agora" "$@"; }
