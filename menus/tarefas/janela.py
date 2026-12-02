@@ -657,7 +657,9 @@ class Janela(QMainWindow):
         divisor.setSizes([500, 600])
         self.centrais = QTabWidget()
         sessoes = QWidget()
-        QVBoxLayout(sessoes).addWidget(divisor)
+        sessoes_layout = QVBoxLayout(sessoes)
+        sessoes_layout.addWidget(self.coordenadores.faixa_ultimo)
+        sessoes_layout.addWidget(divisor, 1)
         self.centrais.addTab(sessoes, 'Sessões')
         atalho_encerrar = QShortcut(QKeySequence('Ctrl+Shift+E'), sessoes)
         atalho_encerrar.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1279,7 +1281,12 @@ class Janela(QMainWindow):
             QLabel#coord_linha {{ font-family: 'JetBrains Mono'; background: {c['superficie_elevada']};
                 border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 8px; }}
             QLabel#coord_linha:focus {{ border: 2px solid {c['primaria']}; }}
-            QLabel#coord_aviso {{ font-weight: 600; }}
+            QLabel#coord_aviso, QLabel#coord_secao {{ font-weight: 600; }}
+            QPlainTextEdit#coord_onde {{ font-family: Inter; font-size: 14px; background: {c['superficie_elevada']};
+                border: 1px solid {c['texto_suave']}; border-radius: 8px; }}
+            QPlainTextEdit#coord_onde:focus {{ border: 2px solid {c['primaria']}; }}
+            QFrame#faixa_ultimo {{ background: {c['superficie_elevada']};
+                border-left: 4px solid {c['primaria']}; border-radius: 8px; }}
             QLabel#coord_status[falha="true"], QLabel#coord_copia[falha="true"] {{
                 color: {c['atencao']}; font-weight: 600; }}
             QLabel#aviso_encerrada {{ background: {c['superficie_elevada']}; color: {c['texto']};

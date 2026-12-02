@@ -35,6 +35,7 @@ import dados
 import janela
 import aparencia
 import projeto
+import rodadas
 from aparencia import misturar
 from janela import Janela
 import central
@@ -5180,6 +5181,249 @@ while not (pasta / 'parar-clientes').exists():
             except subprocess.TimeoutExpired:
                 processo.kill()
                 processo.wait(timeout=4)
+
+
+    # Onde parou e faixa do último coordenador -------------------------------
+
+    def coordenadores_onde_parou(self, *registros):
+        (self.raiz / 'coordenadores.json').write_text(json.dumps(dict(versao=1, coordenadores=list(registros))))
+
+    @staticmethod
+    def registro_coordenador(nome, **campos):
+        base = dict(sessao=f'{nome}--coordenador', projeto=f'/tmp/{nome}', provedor='claude', estado='encerrado',
+                    ultima_linha='Claude encerrado (prompt_input_exit)', atualizado='2026-11-30T10:00:00-03:00',
+                    viva=False, ciclo='aberta', atuacao_id=f'{nome}-1', retomavel=True, tarefas=[])
+        base.update(campos)
+        return base
+
+    def test_onde_parou_campos_validos_e_invalidos(self):
+        from coordenadores import ler_coordenadores
+        def consulta(**campos):
+            return json.dumps(dict(versao=1, coordenadores=[self.registro_coordenador('core', **campos)]))
+        lista = ler_coordenadores(consulta(onde_parou='## O que falta\n- etapa 3', onde_parou_em='2026-12-01T09:30:00-03:00'))
+        self.assertEqual(lista[0]['onde_parou'], '## O que falta\n- etapa 3')
+        self.assertEqual(lista[0]['onde_parou_em'], '2026-12-01T09:30:00-03:00')
+        self.assertNotIn('onde_parou', ler_coordenadores(consulta())[0])
+        ler_coordenadores(consulta(onde_parou='x' * 2000, onde_parou_em='y' * 64))
+        for campo, valor in (('onde_parou', 'x' * 2001), ('onde_parou', 7), ('onde_parou', ['texto']),
+                             ('onde_parou_em', 'y' * 65), ('onde_parou_em', 20261201), ('onde_parou_em', {'a': 1})):
+            with self.subTest(campo=campo, valor=str(valor)[:20]):
+                with self.assertRaisesRegex(ValueError, f'Campo {campo} '):
+                    ler_coordenadores(consulta(**{campo: valor}))
+
+    def test_onde_parou_limpo_em_texto_puro_e_com_data(self):
+        from coordenadores import texto_limpo
+        bruto = '## O que falta\r\n- <b>etapa</b> \x1b[31m3\x07\n\t- revisar ‮abc⁦def⁩ fim'
+        esperado = '## O que falta\n- <b>etapa</b> [31m3\n    - revisar abcdef\nfim'
+        self.assertEqual(texto_limpo(bruto), esperado)
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou=bruto,
+                                                                onde_parou_em='2026-12-01T09:30:00-03:00'))
+        coluna = self.carregar_coordenadores()
+        self.assertEqual(coluna.atual, 'core--coordenador')
+        bloco = coluna.onde_texto
+        self.assertIsInstance(bloco, QPlainTextEdit)
+        self.assertTrue(bloco.isReadOnly())
+        self.assertEqual(bloco.toPlainText(), esperado)
+        self.assertIn('<b>etapa</b>', bloco.toPlainText())
+        self.assertIn('&lt;b&gt;etapa&lt;/b&gt;', bloco.document().toHtml())
+        self.assertEqual(bloco.accessibleName(), 'Onde parou do coordenador')
+        flags = bloco.textInteractionFlags()
+        self.assertTrue(flags & Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.assertTrue(flags & Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.assertFalse(flags & Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.assertEqual(coluna.onde_titulo.text(), 'Onde parou')
+        self.assertEqual(coluna.onde_em.text(), 'Registrado em ' + rodadas.data('2026-12-01T09:30:00-03:00'))
+        self.assertFalse(coluna.onde_em.isHidden())
+        # Ordem do painel: situação, onde parou, última linha.
+        painel = coluna.painel.layout()
+        self.assertLess(painel.indexOf(coluna.situacao), painel.indexOf(coluna.onde_titulo))
+        self.assertLess(painel.indexOf(coluna.onde_titulo), painel.indexOf(bloco))
+        self.assertLess(painel.indexOf(coluna.onde_em), painel.indexOf(coluna.ultima))
+        for quando in ('ontem', '2026-12-01T09:30:00', 'z' * 64):
+            with self.subTest(quando=quando):
+                self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3',
+                                                                        onde_parou_em=quando))
+                self.carregar_coordenadores()
+                self.assertEqual(bloco.toPlainText(), 'Falta a etapa 3')
+                self.assertTrue(coluna.onde_em.isHidden())
+                self.assertNotIn('Registrado', coluna.onde_em.text())
+
+    def test_onde_parou_longo_rola_sem_esticar_o_painel(self):
+        self.coordenador_falso()
+        texto = '## O que falta\n' + '\n'.join(f'- etapa {i}' for i in range(60))
+        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou=texto))
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1440, 900)
+        self.janela.show()
+        APP.processEvents()
+        from coordenadores import ONDE_ALTURA_MAX
+        self.assertLessEqual(coluna.onde_texto.height(), ONDE_ALTURA_MAX)
+        self.assertGreater(coluna.onde_texto.verticalScrollBar().maximum(), 0)
+        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3'))
+        self.carregar_coordenadores()
+        APP.processEvents()
+        self.assertLess(coluna.onde_texto.height(), ONDE_ALTURA_MAX)
+
+    def test_onde_parou_sem_registro_e_agy(self):
+        self.coordenador_falso()
+        for provedor, campos, esperado in (
+                ('claude', {}, 'Onde parou: sem registro'),
+                ('claude', dict(onde_parou=''), 'Onde parou: sem registro'),
+                ('codex', dict(onde_parou=' \x1b‮\n\t\x07 '), 'Onde parou: sem registro'),
+                ('agy', {}, 'Onde parou: sem registro (o agy não envia a resposta final)')):
+            with self.subTest(provedor=provedor, campos=campos):
+                self.coordenadores_onde_parou(self.registro_coordenador('core', provedor=provedor,
+                                                                        onde_parou_em='2026-12-01T09:30:00-03:00',
+                                                                        **campos))
+                coluna = self.carregar_coordenadores()
+                self.assertEqual(coluna.onde_titulo.text(), esperado)
+                self.assertTrue(coluna.onde_texto.isHidden())
+                self.assertTrue(coluna.onde_em.isHidden())
+
+    def test_sem_campos_novos_painel_igual_ao_de_antes(self):
+        from coordenadores import ESTADOS_COORD
+        self.coordenador_falso()
+        self.coordenadores_falsos()
+        coluna = self.carregar_coordenadores()
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        glifo = ESTADOS_COORD['aguardando'][1]
+        self.assertEqual(coluna.situacao.text(), f'{glifo} esperando você · sessão horta--coordenador\nProjeto: /tmp/horta')
+        self.assertEqual(coluna.ultima.text(), 'Última linha: Pedido de permissão aberto')
+        self.assertEqual(coluna.atualizado.text(), 'Atualizado em ' + rodadas.data('2026-10-17T10:00:00-03:00'))
+        self.assertEqual(coluna.contagem.text(),
+                         '\n'.join(self.janela.operacional.contagem_do_caminho('/tmp/horta')))
+        self.assertEqual(coluna.aviso.text().split(' Este registro')[0], 'O coordenador espera resposta no terminal.')
+        self.assertEqual(coluna.onde_titulo.text(), 'Onde parou: sem registro')
+        self.assertTrue(coluna.onde_texto.isHidden() and coluna.onde_em.isHidden())
+        self.assertEqual(coluna.itens[('coord', 'horta--coordenador')].text(0), 'horta · Claude')
+        self.assertEqual(coluna.itens[('coord', 'horta--coordenador')].text(1), f'{glifo} esperando você')
+        # Sem campos de ciclo, nenhuma atuação aberta: a faixa não aparece.
+        self.assertTrue(coluna.faixa_ultimo.isHidden())
+
+    def test_ordem_abertas_mais_recentes_primeiro_e_selecao_inicial(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(
+            self.registro_coordenador('antiga', atualizado='2026-11-28T10:00:00-03:00'),
+            self.registro_coordenador('fechada', ciclo='encerrada', retomavel=False,
+                                      atualizado='2026-12-01T11:00:00-03:00'),
+            self.registro_coordenador('sem-hora', atualizado=None),
+            self.registro_coordenador('recente', atualizado='2026-11-30T23:00:00-03:00'))
+        coluna = self.carregar_coordenadores()
+        ordem = [coluna.arvore.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)[1]
+                 for i in range(coluna.arvore.topLevelItemCount())]
+        self.assertEqual(ordem, ['recente--coordenador', 'antiga--coordenador', 'sem-hora--coordenador',
+                                 'fechada--coordenador'])
+        self.assertEqual(coluna.chave(), ('coord', 'recente--coordenador'))
+        self.assertFalse(coluna.painel.isHidden())
+        self.escolher_coordenador(coluna, 'fechada--coordenador')
+        self.carregar_coordenadores()
+        self.assertEqual(coluna.chave(), ('coord', 'fechada--coordenador'))
+
+    def test_ordem_empate_segue_a_consulta(self):
+        from coordenadores import ordenar
+        mesma = '2026-11-30T10:00:00-03:00'
+        lista = [self.registro_coordenador(n, atualizado=mesma) for n in ('b', 'a', 'c')]
+        self.assertEqual([c['sessao'] for c in ordenar(lista)], ['b--coordenador', 'a--coordenador', 'c--coordenador'])
+
+    def test_faixa_mostra_o_ultimo_aberto_e_leva_a_ele(self):
+        from coordenadores import quando_curto
+        self.coordenador_falso()
+        for largura in (1440, 1200):
+            with self.subTest(largura=largura):
+                registros = (self.registro_coordenador('caderno', provedor='agy',
+                                                       atualizado='2026-11-29T10:00:00-03:00'),
+                             self.registro_coordenador('core', onde_parou='## O que falta\n- etapa 3'),
+                             self.registro_coordenador('horta', provedor='codex', ciclo='encerrada',
+                                                       atualizado='2026-12-01T11:00:00-03:00'))
+                self.coordenadores_onde_parou(*registros)
+                self.janela.resize(largura, 900)
+                self.janela.show()
+                self.janela.activateWindow()
+                coluna = self.carregar_coordenadores()
+                faixa = coluna.faixa_ultimo
+                self.janela.centrais.setCurrentIndex(0)
+                self.escolher_coordenador(coluna, 'caderno--coordenador')
+                APP.processEvents()
+                sessoes = self.janela.centrais.widget(0)
+                self.assertIs(sessoes.layout().itemAt(0).widget(), faixa)
+                self.assertFalse(faixa.isHidden())
+                self.assertTrue(faixa.isVisible())
+                esperado = f'Último coordenador: core (Claude), {quando_curto(registros[1])}'
+                self.assertEqual(faixa.rotulo.accessibleName(), esperado)
+                self.assertEqual(faixa.rotulo.text(), esperado)
+                self.assertEqual(faixa.rotulo.textFormat(), Qt.TextFormat.PlainText)
+                self.assertEqual(faixa.sessao, 'core--coordenador')
+                acoes = self.acoes_coordenador()
+                faixa.botao.click()
+                APP.processEvents()
+                self.assertEqual(coluna.chave(), ('coord', 'core--coordenador'))
+                self.assertEqual(coluna.onde_texto.toPlainText(), '## O que falta\n- etapa 3')
+                self.assertTrue(coluna.isVisible())
+                if largura < 1360:
+                    self.assertIs(self.janela.centrais.currentWidget(), coluna)
+                else:
+                    self.assertIs(self.janela.area.widget(0), coluna)
+                    self.assertEqual(self.janela.centrais.currentIndex(), 0)
+                self.assertIs(APP.focusWidget(), coluna.onde_texto)
+                # Só lê: nada foi aberto, retomado nem finalizado.
+                self.assertEqual(self.acoes_coordenador(), acoes)
+
+    def test_faixa_com_agy_e_texto_cortado(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(self.registro_coordenador('um-projeto-de-nome-muito-comprido-mesmo' * 3,
+                                                               provedor='agy', atualizado=None))
+        self.janela.resize(1440, 900)
+        self.janela.show()
+        coluna = self.carregar_coordenadores()
+        faixa = coluna.faixa_ultimo
+        self.assertEqual(faixa.rotulo.accessibleName(),
+                         'Último coordenador: ' + 'um-projeto-de-nome-muito-comprido-mesmo' * 3 + ' (agy)')
+        faixa.rotulo.resize(260, faixa.rotulo.height())
+        APP.processEvents()
+        texto = faixa.rotulo.text()
+        self.assertIn('…', texto)
+        self.assertTrue(texto.startswith('Último coordenador: '))
+        self.assertLessEqual(faixa.rotulo.fontMetrics().horizontalAdvance(texto), faixa.rotulo.contentsRect().width())
+
+    def test_faixa_some_sem_aberta_com_falha_e_depois_de_finalizar(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(self.registro_coordenador('core'))
+        coluna = self.carregar_coordenadores()
+        faixa = coluna.faixa_ultimo
+        self.assertFalse(faixa.isHidden())
+        self.falhar_coordenadores()
+        self.carregar_coordenadores()
+        self.assertTrue(coluna.desatualizado)
+        self.assertTrue(faixa.isHidden())
+        self.assertTrue(coluna.status.property('falha'))
+        (self.raiz / 'coordenadores-erro').unlink()
+        self.carregar_coordenadores()
+        self.assertFalse(faixa.isHidden())
+        self.falhar_coordenadores('invalida')
+        self.carregar_coordenadores()
+        self.assertTrue(faixa.isHidden())
+        self.coordenadores_onde_parou(self.registro_coordenador('core'))
+        self.carregar_coordenadores()
+        self.assertFalse(faixa.isHidden())
+        with patch.object(QMessageBox, 'exec', return_value=QMessageBox.StandardButton.Yes):
+            coluna.finalizar_atuacao()
+        aguardar(lambda: not coluna.ocupada() and not coluna.consulta.ocupada())
+        aguardar(lambda: coluna.coordenador('core--coordenador')['ciclo'] == 'encerrada')
+        self.assertTrue(faixa.isHidden())
+        self.assertIsNone(faixa.sessao)
+
+    def test_faixa_nao_aparece_sem_core_nem_na_simulacao(self):
+        self.coordenadores_onde_parou(self.registro_coordenador('core'))
+        coluna = self.carregar_coordenadores()
+        self.assertTrue(coluna.faixa_ultimo.isHidden())
+        simulada = Janela()
+        try:
+            from coordenadores import ler_coordenadores
+            simulada.coordenadores.mostrar_lista(ler_coordenadores((self.raiz / 'coordenadores.json').read_text()))
+            self.assertTrue(simulada.coordenadores.faixa_ultimo.isHidden())
+        finally:
+            simulada.close()
 
 
 class Aparencia(unittest.TestCase):

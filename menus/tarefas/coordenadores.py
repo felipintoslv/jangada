@@ -9,10 +9,11 @@ import shlex
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QTimer, Qt
+from PyQt6.QtCore import QProcess, QSize, QTimer, Qt
 from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QPlainTextEdit,
-                             QMessageBox, QPushButton, QScrollArea, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
+                             QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout, QWidget)
 from aparencia import definir_tipo
 from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_argon, texto_percentual
 from dados import LIMITE, NOME, ROTULOS, comando_disponivel, estado_exibido, idade
@@ -69,6 +70,11 @@ SEM_SINAL_MIN = 15
 SEM_SINAL = ('O último sinal do coordenador foi {idade}. O cliente pode ter parado sem avisar '
              '(Esc ou erro do provedor); confira a janela.')
 HORA = '%d/%m/%Y %H:%M'
+ONDE_PAROU_MAX = 2000
+ONDE_ALTURA_MAX = 200
+SEM_ONDE = 'Onde parou: sem registro'
+SEM_ONDE_AGY = 'Onde parou: sem registro (o agy não envia a resposta final)'
+NOMES_PROVEDOR = {'claude': 'Claude', 'codex': 'Codex', 'agy': 'agy'}
 
 
 def linha_limpa(valor, maximo=LINHA_MAX):
@@ -76,6 +82,14 @@ def linha_limpa(valor, maximo=LINHA_MAX):
     if not isinstance(valor, str):
         return ''
     return ' '.join(CONTROLE.sub('', valor.replace('\t', ' ').replace('\n', ' ')).split())[:maximo]
+
+
+def texto_limpo(valor, maximo=ONDE_PAROU_MAX):
+    """Texto de várias linhas, sem caracteres de controle nem troca de direção; mantém as quebras."""
+    if not isinstance(valor, str):
+        return ''
+    valor = valor.replace('\r\n', '\n').replace('\r', '\n').replace('\u2028', '\n').replace('\u2029', '\n')
+    return CONTROLE.sub('', valor.replace('\t', '    ')).strip()[:maximo]
 
 
 def texto_curto(valor, maximo):
@@ -111,7 +125,8 @@ def ler_coordenadores(bruto):
             raise ValueError('Projeto do coordenador em formato inesperado.')
         if c.get('provedor') is not None and not texto_curto(c['provedor'], 64):
             raise ValueError('Provedor do coordenador em formato inesperado.')
-        for campo, maximo in (('estado', 64), ('ultima_linha', 16000), ('atualizado', 64)):
+        for campo, maximo in (('estado', 64), ('ultima_linha', 16000), ('atualizado', 64),
+                              ('onde_parou', ONDE_PAROU_MAX), ('onde_parou_em', 64)):
             if c.get(campo) is not None and not texto_curto(c[campo], maximo):
                 raise ValueError(f'Campo {campo} do coordenador em formato inesperado.')
         if type(c.get('viva')) is not bool:
@@ -133,6 +148,35 @@ def ler_coordenadores(bruto):
 
 def tem_ciclo(c):
     return all(campo in c for campo in ('ciclo', 'atuacao_id', 'retomavel'))
+
+
+def ciclo_aberto(c):
+    return tem_ciclo(c) and c['ciclo'] == 'aberta'
+
+
+def instante(c):
+    """Segundos do `atualizado` com fuso; None quando ausente ou inválido."""
+    valor = c.get('atualizado')
+    if not isinstance(valor, str):
+        return None
+    try:
+        quando = datetime.fromisoformat(valor)
+        return quando.timestamp() if quando.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def ordenar(lista):
+    """Ciclo aberto primeiro, do mais recente ao mais antigo; sem horário e empates na ordem da consulta."""
+    def chave(c):
+        segundos = instante(c)
+        return (not ciclo_aberto(c), segundos is None, -(segundos or 0))
+    return sorted(lista, key=chave)
+
+
+def ultimo_aberto(lista):
+    ordenada = ordenar(lista)
+    return ordenada[0] if ordenada and ciclo_aberto(ordenada[0]) else None
 
 
 def estado_coordenador(c):
@@ -193,6 +237,120 @@ def provedor(c):
     if c.get('provedor') == 'agy':
         return ROTULOS_PROVEDOR['agy']
     return c['provedor'].capitalize() if c.get('provedor') else 'provedor sem dado'
+
+
+def provedor_curto(c):
+    """Nome do provedor sem o modelo, para a faixa da aba Sessões."""
+    if provedor_desconhecido(c):
+        return 'provedor não reconhecido'
+    return NOMES_PROVEDOR.get(c.get('provedor'), 'provedor sem dado')
+
+
+def quando_curto(c):
+    """"há N" do `atualizado`; None quando a idade não diz nada útil."""
+    if instante(c) is None:
+        return None
+    texto = idade(c['atualizado'])
+    return texto.lower() if texto == 'Agora' or texto.startswith('Há ') else None
+
+
+class TextoOndeParou(QPlainTextEdit):
+    """Texto puro, só de leitura; cresce com o conteúdo até ONDE_ALTURA_MAX e depois rola."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('coord_onde')
+        self.setReadOnly(True)
+        # Depois de setReadOnly, que deixa só a seleção por mouse.
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                     | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.setTabChangesFocus(True)
+        self.setAccessibleName('Onde parou do coordenador')
+        self.setMaximumHeight(ONDE_ALTURA_MAX)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.document().documentLayout().documentSizeChanged.connect(lambda *_: self.updateGeometry())
+
+    def sizeHint(self):
+        # No QPlainTextDocumentLayout, a altura do documento é contada em linhas.
+        linhas = max(1, int(self.document().size().height()))
+        margens = self.contentsMargins()
+        altura = (linhas * self.fontMetrics().lineSpacing() + int(2 * self.document().documentMargin())
+                  + margens.top() + margens.bottom() + 4)
+        return QSize(super().sizeHint().width(), min(ONDE_ALTURA_MAX, altura))
+
+    def minimumSizeHint(self):
+        return QSize(super().minimumSizeHint().width(), self.sizeHint().height())
+
+
+class RotuloCortado(QLabel):
+    """Uma linha; corta projeto e provedor com reticências quando não cabem."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('faixa_ultimo_texto')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(False)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.partes = None
+
+    @staticmethod
+    def montar(projeto, provedor, quando):
+        return f'Último coordenador: {projeto} ({provedor})' + (f', {quando}' if quando else '')
+
+    def definir(self, projeto, provedor, quando):
+        self.partes = (projeto, provedor, quando)
+        inteiro = self.montar(projeto, provedor, quando)
+        self.setToolTip(inteiro)
+        self.setAccessibleName(inteiro)
+        self.cortar()
+
+    def cortar(self):
+        if self.partes is None:
+            return
+        projeto, provedor, quando = self.partes
+        metrica = self.fontMetrics()
+        sobra = self.contentsRect().width() - metrica.horizontalAdvance(self.montar('', '', quando))
+        largura_projeto = metrica.horizontalAdvance(projeto)
+        largura_provedor = metrica.horizontalAdvance(provedor)
+        if largura_projeto + largura_provedor > sobra:
+            parte_provedor = min(largura_provedor, max(0, sobra) // 2)
+            projeto = metrica.elidedText(projeto, Qt.TextElideMode.ElideRight, max(0, sobra - parte_provedor))
+            provedor = metrica.elidedText(provedor, Qt.TextElideMode.ElideRight,
+                                          max(0, sobra - metrica.horizontalAdvance(projeto)))
+        self.setText(self.montar(projeto, provedor, quando))
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self.cortar()
+
+
+class FaixaUltimo(QFrame):
+    """Faixa da aba Sessões com o coordenador de ciclo aberto mais recente. Só lê."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('faixa_ultimo')
+        self.setAccessibleName('Último coordenador')
+        self.sessao = None
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 4, 8, 4)
+        layout.setSpacing(8)
+        self.rotulo = RotuloCortado()
+        layout.addWidget(self.rotulo, 1)
+        self.botao = QPushButton('Ver onde parou')
+        self.botao.setToolTip('Abre os coordenadores com este selecionado. Não abre nem retoma nada.')
+        layout.addWidget(self.botao)
+
+    def mostrar(self, c):
+        self.sessao = c['sessao'] if c else None
+        if c is None:
+            self.rotulo.partes = None
+            self.rotulo.clear()
+            self.hide()
+            return
+        self.rotulo.definir(nome_projeto(c), provedor_curto(c), quando_curto(c))
+        self.botao.setAccessibleName(f'Ver onde parou: {nome_projeto(c)}')
+        self.show()
 
 
 def aviso_sem_abertura(provedor, caminho, conferida=True):
@@ -390,6 +548,10 @@ class Coordenadores(QWidget):
         self.abertura = None
         self.prazo_abertura_ms = 20000
         self.cota = CotaArgon(janela, self.cota_mudou)
+        # A janela põe a faixa no alto da aba Sessões.
+        self.faixa_ultimo = FaixaUltimo()
+        self.faixa_ultimo.hide()
+        self.faixa_ultimo.botao.clicked.connect(self.ver_ultimo)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 12, 0)
         topo = QHBoxLayout()
@@ -422,6 +584,12 @@ class Coordenadores(QWidget):
         painel.addWidget(self.nome)
         self.situacao = self.rotulo()
         painel.addWidget(self.situacao)
+        self.onde_titulo = self.rotulo('coord_secao')
+        painel.addWidget(self.onde_titulo)
+        self.onde_texto = TextoOndeParou()
+        painel.addWidget(self.onde_texto)
+        self.onde_em = self.rotulo('coord_hora')
+        painel.addWidget(self.onde_em)
         self.ultima = self.rotulo('coord_linha')
         self.ultima.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                             | Qt.TextInteractionFlag.TextSelectableByKeyboard)
@@ -482,7 +650,8 @@ class Coordenadores(QWidget):
         self.rolagem_painel = rolagem
         layout.addWidget(rolagem, 2)
         QWidget.setTabOrder(self.novo, self.arvore)
-        QWidget.setTabOrder(self.arvore, self.ultima)
+        QWidget.setTabOrder(self.arvore, self.onde_texto)
+        QWidget.setTabOrder(self.onde_texto, self.ultima)
         QWidget.setTabOrder(self.ultima, self.atualizar_dados)
         QWidget.setTabOrder(self.atualizar_dados, self.caixa)
         QWidget.setTabOrder(self.caixa, self.copiar)
@@ -619,6 +788,7 @@ class Coordenadores(QWidget):
 
     def mostrar_lista(self, lista):
         anterior = self.chave()
+        lista = ordenar(lista)
         self.lista = lista
         self.arvore.blockSignals(True)
         self.arvore.clear()
@@ -637,6 +807,9 @@ class Coordenadores(QWidget):
         self.pintar()
         if anterior in self.itens:
             self.arvore.setCurrentItem(self.itens[anterior])
+        elif anterior is None and self.arvore.topLevelItemCount():
+            # Escolha que sumiu não pula para outro coordenador: a caixa e o envio iriam junto.
+            self.arvore.setCurrentItem(self.arvore.topLevelItem(0))
         self.arvore.blockSignals(False)
         self.escolher()
 
@@ -746,9 +919,12 @@ class Coordenadores(QWidget):
             self.avisar(self.resultado, '')
         if c is None:
             self.nome.setText('Escolha um coordenador na lista.')
-            for rotulo in (self.situacao, self.ultima, self.atualizado, self.consultada, self.contagem, self.aviso):
+            for rotulo in (self.situacao, self.onde_titulo, self.onde_em, self.ultima, self.atualizado,
+                           self.consultada, self.contagem, self.aviso):
                 rotulo.clear()
+            self.onde_texto.clear()
             self.botao_atualizar()
+            self.atualizar_faixa()
             self.caixa.setEnabled(False)
             self.copiar.setEnabled(False)
             self.ir.setEnabled(False)
@@ -761,6 +937,7 @@ class Coordenadores(QWidget):
         antigo = self.desatualizado
         self.situacao.setText(('Última situação conhecida: ' if antigo else '')
                               + f'{glifo} {rotulo} · sessão {c["sessao"]}\nProjeto: {projeto}')
+        self.mostrar_onde_parou(c)
         self.ultima.setText('Última linha: ' + (linha_limpa(c.get('ultima_linha')) or SEM_DADO))
         self.atualizado.setText('Atualizado em ' + data(c.get('atualizado')))
         self.consultada.setText('Última consulta válida: ' + self.ultima_valida.strftime(HORA)
@@ -786,6 +963,40 @@ class Coordenadores(QWidget):
                                 and bool(c.get('projeto')) and provedor_conhecido(c))
         self.finalizar.setEnabled(permitido and aberta and not desconhecido)
         self.botao_atualizar()
+        self.atualizar_faixa()
+
+    def mostrar_onde_parou(self, c):
+        texto = texto_limpo(c.get('onde_parou'))
+        self.onde_texto.setVisible(bool(texto))
+        if not texto:
+            self.onde_titulo.setText(SEM_ONDE_AGY if c.get('provedor') == 'agy' else SEM_ONDE)
+            self.onde_texto.clear()
+            self.onde_em.clear()
+            self.onde_em.hide()
+            return
+        self.onde_titulo.setText('Onde parou')
+        # Refazer o mesmo texto a cada consulta perderia a seleção e a rolagem.
+        if self.onde_texto.toPlainText() != texto:
+            self.onde_texto.setPlainText(texto)
+        quando = data(c.get('onde_parou_em'))
+        self.onde_em.setText('Registrado em ' + quando if quando != SEM_DADO else '')
+        self.onde_em.setVisible(quando != SEM_DADO)
+
+    def atualizar_faixa(self):
+        """Só com a última consulta válida: com falha, o erro já aparece na coluna."""
+        valida = self.ultima_valida is not None and not self.desatualizado
+        self.faixa_ultimo.mostrar(ultimo_aberto(self.lista) if valida else None)
+
+    def ver_ultimo(self):
+        item = self.itens.get(('coord', self.faixa_ultimo.sessao))
+        if item is None:
+            return
+        self.janela.mostrar_coordenadores()
+        self.selecionar(self.faixa_ultimo.sessao)
+        self.arvore.scrollToItem(item)
+        alvo = self.onde_texto if not self.onde_texto.isHidden() else self.arvore
+        self.rolagem_painel.ensureWidgetVisible(self.onde_titulo)
+        alvo.setFocus()
 
     def editar(self):
         if self.atual:
