@@ -101,6 +101,7 @@ testes/terminal.sh || falha "testes/terminal.sh"
 passo "testes de interface: tarefas (Qt)"
 python3 testes/tarefas.py || falha "testes/tarefas.py"
 testes/tarefas.sh || falha "testes/tarefas.sh"
+testes/previa-coordenadores.sh || falha "testes/previa-coordenadores.sh"
 
 passo "testes de interface: utilitários (rede, bluetooth, snapshot, calendário, importar, mapear)"
 testes/rede.sh || falha "testes/rede.sh"
