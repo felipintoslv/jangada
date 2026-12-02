@@ -66,6 +66,16 @@ for proposta in a b; do
   done
 done
 
+# Com escala do Qt maior que 1, o PNG continua no tamanho pedido.
+for tamanho in 700x460 1200x780; do
+  if saida="$(QT_SCALE_FACTOR=2 rodar --tamanho "$tamanho" --captura "$tmp/saida/escala-$tamanho.png" 2>&1)" \
+     && erro="$(python3 -B "$tmp/png.py" "$tmp/saida/escala-$tamanho.png" "$tamanho" 2>&1)"; then
+    ok "captura com QT_SCALE_FACTOR=2 em $tamanho"
+  else
+    falha "captura com QT_SCALE_FACTOR=2 em $tamanho: ${saida:-}${erro:-}"
+  fi
+done
+
 # A captura não sobrescreve arquivo existente nem segue link simbólico.
 printf 'original' >"$tmp/saida/existe.png"
 if rodar --captura "$tmp/saida/existe.png" >/dev/null 2>&1; then falha "captura sobre arquivo existente saiu com 0"

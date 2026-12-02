@@ -727,11 +727,20 @@ def recusar_captura(caminho):
     return None
 
 
-def gravar_png(janela, caminho):
-    """Grava a janela em PNG com criação exclusiva, sem seguir link simbólico."""
+def gravar_png(janela, caminho, largura, altura):
+    """Grava a janela em PNG de largura x altura, com criação exclusiva e sem seguir link simbólico.
+
+    Com escala do Qt maior que 1 (QT_SCALE_FACTOR, tela de alta densidade), o grab() sai maior
+    que a janela; a imagem volta ao tamanho pedido para a captura não variar de máquina.
+    """
+    imagem = janela.grab().toImage()
+    if (imagem.width(), imagem.height()) != (largura, altura):
+        imagem = imagem.scaled(largura, altura, Qt.AspectRatioMode.IgnoreAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+    imagem.setDevicePixelRatio(1.0)
     memoria = QBuffer()
     memoria.open(QIODevice.OpenModeFlag.WriteOnly)
-    if not janela.grab().save(memoria, 'PNG'):
+    if not imagem.save(memoria, 'PNG'):
         raise OSError('o Qt não conseguiu gerar o PNG')
     dados = bytes(memoria.data())
     descritor = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
@@ -780,7 +789,7 @@ def principal(argv=None):
     if (janela.width(), janela.height()) != pedido:
         sys.exit(f'previa: a janela não coube em {args.tamanho}: ficou {janela.width()}x{janela.height()}.')
     try:
-        gravar_png(janela, args.captura)
+        gravar_png(janela, args.captura, *pedido)
     except OSError as erro:
         sys.exit(f'previa: não foi possível gravar {args.captura}: {getattr(erro, "strerror", None) or erro}.')
     return 0
