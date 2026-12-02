@@ -62,6 +62,7 @@ entrar aqui do mesmo jeito.
 | Repositórios em `JANGADA_PROJETOS` | `jangada-agente`, `jangada-agente-fim` | ramos `agente/*`, registro dos worktrees e a integração que o usuário confirma |
 | `JANGADA_PROJETOS` | `menus/tarefas/janela.py` | pasta vazia de um projeto novo, quando o usuário pede pelo botão Nova pasta |
 | Pasta atual, com `--saida` | `jangada-avaliar-ollama` | fontes sintéticas e registros da avaliação local, em uma pasta nova por execução |
+| Caminho de `--captura` (um `.png` novo) | `docs/previas/coordenadores-20261202/previa.py` | captura da prévia comparativa, gravada só se o arquivo ainda não existir (criação exclusiva, sem seguir link simbólico); a prévia não é instalada nem chamada pelo jangada |
 | `$XDG_RUNTIME_DIR/jangada-tarefas` | `menus/tarefas/central.py`, `menus/tarefas/janela.py` | soquete privado para reutilizar a janela e avisos privados para acompanhar ações, fora do runtime visível ao agente isolado |
 | `~/Imagens/Capturas` ou `~/Pictures/Screenshots` | `jangada-captura` | capturas de tela |
 | `/usr/share/wayland-sessions/jangada.desktop` | `install/40-interface.sh` | sessão no gerenciador de login |
