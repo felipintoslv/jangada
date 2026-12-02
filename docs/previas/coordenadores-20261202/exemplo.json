@@ -1,0 +1,142 @@
+{
+  "versao": 1,
+  "coordenadores": [
+    {
+      "sessao": "horta-comunitaria--coordenador",
+      "projeto": "/srv/exemplo/horta-comunitaria",
+      "provedor": "claude",
+      "estado": "trabalhando",
+      "viva": true,
+      "ciclo": "aberta",
+      "atuacao_id": "atuacao-horta-comunitaria-1",
+      "retomavel": false,
+      "atualizado": "2026-12-02T09:57:00-03:00",
+      "tarefas": [
+        {
+          "sessao": "horta-comunitaria-canteiros",
+          "viva": true
+        },
+        {
+          "sessao": "horta-comunitaria-irrigacao",
+          "viva": true
+        }
+      ],
+      "ultima_linha": "Conferindo o plano de irrigação por gotejamento do canteiro 6.",
+      "onde_parou": "Resumo da rodada: o plano de irrigação por gotejamento da horta está desenhado e falta validar a vazão dos canteiros.\n\nFeito até aqui:\n- Medidas dos seis canteiros conferidas com a planta (canteiros.csv).\n- Reservatório de 500 litros posicionado na cota mais alta, com folga de 1,2 m.\n- Tabela de vazão por linha de gotejadores calculada, com 2 l/h por gotejador.\n- Lista de mudas por canteiro cruzada com a época de plantio da região.\n- Mutirão de sábado marcado com a associação de moradores, com 12 vagas.\n\nPendente:\n- Conferir a pressão na última linha do canteiro 6.\n- Decidir entre válvula manual e temporizador (pedido enviado à tarefa horta-comunitaria-irrigacao).\n- Atualizar a lista de compras com os conectores que faltam.\n- Pedir ao grupo de voluntários que confirme quem leva as ferramentas.\n\nTrecho do cálculo que ainda precisa de revisão:\n\n```\ndef vazao_total(linhas, por_gotejador=2.0):\n    # litros por hora de todas as linhas ligadas ao mesmo registro\n    return sum(l.gotejadores * por_gotejador for l in linhas)\n\nassert vazao_total(LINHAS_CANTEIRO_6) <= LIMITE_REGISTRO\n```\n\nPróximo passo: rodar o cálculo com os dados do canteiro 6 e anotar o resultado em notas/irrigacao.md antes de abrir a tarefa de compras. Nenhuma decisão do dono está pendente nesta rodada.\n\nRiscos conhecidos: a chuva prevista para quinta pode atrasar o mutirão, e o reservatório só chega na sexta. Se o cálculo do canteiro 6 passar do limite do registro, a linha final será dividida em duas, e a lista de compras ganha mais um registro.",
+      "onde_parou_em": "2026-12-02T09:41:00-03:00"
+    },
+    {
+      "sessao": "oficina-de-bicicletas--coordenador",
+      "projeto": "/srv/exemplo/oficina-de-bicicletas",
+      "provedor": "codex",
+      "estado": "aguardando",
+      "viva": true,
+      "ciclo": "aberta",
+      "atuacao_id": "atuacao-oficina-de-bicicletas-1",
+      "retomavel": false,
+      "atualizado": "2026-12-02T09:35:00-03:00",
+      "tarefas": [
+        {
+          "sessao": "oficina-de-bicicletas-estoque",
+          "viva": false
+        }
+      ],
+      "ultima_linha": "Aguardando a escolha do fornecedor de câmaras de ar.",
+      "onde_parou": "A lista de peças do estoque está pronta e a tarefa de conferência terminou.\n\nFalta uma decisão sua: manter os dois fornecedores de câmaras de ar ou ficar só com o mais barato. O coordenador espera a resposta no terminal antes de abrir a tarefa de pedidos.",
+      "onde_parou_em": "2026-12-02T09:34:00-03:00"
+    },
+    {
+      "sessao": "biblioteca-de-sementes--coordenador",
+      "projeto": "/srv/exemplo/biblioteca-de-sementes",
+      "provedor": "agy",
+      "estado": "concluido",
+      "viva": false,
+      "ciclo": "aberta",
+      "atuacao_id": "atuacao-biblioteca-de-sementes-1",
+      "retomavel": true,
+      "atualizado": "2026-11-14T16:20:00-03:00",
+      "tarefas": [
+        {
+          "sessao": "biblioteca-de-sementes-catalogo",
+          "viva": false
+        }
+      ],
+      "onde_parou": "Catálogo de 48 variedades revisado. Falta o índice por época de plantio.",
+      "onde_parou_em": "2026-11-14T16:18:00-03:00"
+    },
+    {
+      "sessao": "mapa-de-feiras--coordenador",
+      "projeto": "/srv/exemplo/mapa-de-feiras",
+      "provedor": "claude",
+      "estado": "trabalhando",
+      "viva": false,
+      "ciclo": "aberta",
+      "atuacao_id": "atuacao-mapa-de-feiras-1",
+      "retomavel": true,
+      "atualizado": "2026-11-10T11:05:00-03:00",
+      "tarefas": [],
+      "onde_parou": "Mapa das feiras de sábado montado; os horários de duas feiras estão por confirmar.",
+      "onde_parou_em": "2026-11-10T11:00:00-03:00"
+    },
+    {
+      "sessao": "caderno-de-receitas--coordenador",
+      "projeto": "/srv/exemplo/caderno-de-receitas",
+      "provedor": "codex",
+      "estado": "concluido",
+      "viva": false,
+      "ciclo": "aberta",
+      "atuacao_id": "atuacao-caderno-de-receitas-1",
+      "retomavel": true,
+      "atualizado": "2026-11-03T19:40:00-03:00",
+      "tarefas": []
+    },
+    {
+      "sessao": "radio-de-bairro--coordenador",
+      "projeto": "/srv/exemplo/radio-de-bairro",
+      "provedor": "claude",
+      "estado": "encerrado",
+      "viva": false,
+      "ciclo": "encerrada",
+      "atuacao_id": "atuacao-radio-de-bairro-2",
+      "retomavel": false,
+      "atualizado": "2026-11-28T18:00:00-03:00",
+      "tarefas": []
+    },
+    {
+      "sessao": "calendario-de-mares--coordenador",
+      "projeto": "/srv/exemplo/calendario-de-mares",
+      "provedor": "codex",
+      "estado": "encerrado",
+      "viva": false,
+      "ciclo": "encerrada",
+      "atuacao_id": "atuacao-calendario-de-mares-1",
+      "retomavel": false,
+      "atualizado": "2026-11-19T08:15:00-03:00",
+      "tarefas": []
+    },
+    {
+      "sessao": "jogo-da-velha-3d--coordenador",
+      "projeto": "/srv/exemplo/jogo-da-velha-3d",
+      "provedor": "agy",
+      "estado": "encerrado",
+      "viva": false,
+      "ciclo": "encerrada",
+      "atuacao_id": "atuacao-jogo-da-velha-3d-3",
+      "retomavel": false,
+      "atualizado": "2026-11-02T21:30:00-03:00",
+      "tarefas": []
+    },
+    {
+      "sessao": "painel-de-chuvas--coordenador",
+      "projeto": "/srv/exemplo/painel-de-chuvas",
+      "provedor": "claude",
+      "estado": "encerrado",
+      "viva": false,
+      "ciclo": "encerrada",
+      "atuacao_id": "atuacao-painel-de-chuvas-1",
+      "retomavel": false,
+      "atualizado": "2026-10-21T14:05:00-03:00",
+      "tarefas": []
+    }
+  ]
+}
