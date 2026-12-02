@@ -5400,6 +5400,19 @@ while not (pasta / 'parar-clientes').exists():
         self.assertTrue(texto.startswith('Último coordenador: '))
         self.assertLessEqual(faixa.rotulo.fontMetrics().horizontalAdvance(texto), faixa.rotulo.contentsRect().width())
 
+    def test_faixa_trata_marcacao_do_projeto_como_texto(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(self.registro_coordenador('core', projeto='/tmp/<b>teste &amp; <i>'))
+        coluna = self.carregar_coordenadores()
+        rotulo = coluna.faixa_ultimo.rotulo
+        esperado = 'Último coordenador: <b>teste &amp; <i> (Claude)'
+        documento = QTextDocument()
+        documento.setHtml(rotulo.toolTip())
+        self.assertTrue(documento.toPlainText().startswith(esperado))
+        self.assertTrue(rotulo.accessibleName().startswith(esperado))
+        self.assertTrue(rotulo.text().startswith(esperado))
+        self.assertEqual(rotulo.textFormat(), Qt.TextFormat.PlainText)
+
     def test_faixa_some_sem_aberta_com_falha_e_depois_de_finalizar(self):
         self.coordenador_falso()
         self.coordenadores_onde_parou(self.registro_coordenador('core'))

@@ -4,6 +4,7 @@ A caixa não envia nada ao coordenador: copia o texto para a área de
 transferência e foca a janela, e o dono cola no terminal. Um envio pelo tmux
 podia responder uma permissão aberta no lugar dele.
 """
+import html
 import json
 import shlex
 from datetime import datetime
@@ -300,7 +301,8 @@ class RotuloCortado(QLabel):
     def definir(self, projeto, provedor, quando):
         self.partes = (projeto, provedor, quando)
         inteiro = self.montar(projeto, provedor, quando)
-        self.setToolTip(inteiro)
+        # A dica do Qt interpreta marcação; o nome vem do registro e vai como dado.
+        self.setToolTip('<qt>' + html.escape(inteiro) + '</qt>')
         self.setAccessibleName(inteiro)
         self.cortar()
 
