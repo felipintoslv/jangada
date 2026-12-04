@@ -74,6 +74,7 @@ HORA = '%d/%m/%Y %H:%M'
 ONDE_PAROU_MAX = 2000
 # Linhas de "Onde parou" que ficam visíveis mesmo quando falta altura; com sobra, o bloco cresce.
 ONDE_LINHAS_MIN = 4
+ONDE_LINHAS_MIN_BAIXO = 3
 SEM_ONDE = 'Onde parou: sem registro'
 SEM_ONDE_AGY = 'Onde parou: sem registro (o agy não envia a resposta final)'
 NOMES_PROVEDOR = {'claude': 'Claude', 'codex': 'Codex', 'agy': 'agy'}
@@ -321,6 +322,7 @@ class TextoOndeParou(QPlainTextEdit):
         self.setTabChangesFocus(True)
         self.setAccessibleName('Onde parou do coordenador')
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.linhas_min = ONDE_LINHAS_MIN
         self.document().documentLayout().documentSizeChanged.connect(lambda *_: self.updateGeometry())
 
     def altura(self, linhas):
@@ -332,10 +334,10 @@ class TextoOndeParou(QPlainTextEdit):
 
     def sizeHint(self):
         # Altura preferida pequena: quem dá a altura é o espaço que sobra no painel (fator de estica 1).
-        return QSize(super().sizeHint().width(), self.altura(ONDE_LINHAS_MIN))
+        return QSize(super().sizeHint().width(), self.altura(self.linhas_min))
 
     def minimumSizeHint(self):
-        return QSize(super().minimumSizeHint().width(), self.altura(ONDE_LINHAS_MIN))
+        return QSize(super().minimumSizeHint().width(), self.altura(self.linhas_min))
 
     def linhas_visiveis(self):
         """Linhas inteiras que cabem na área visível agora."""
@@ -672,6 +674,10 @@ class Coordenadores(QWidget):
         self.agora = None
         self.abertos = {'ativos': True, 'parados': False, 'encerrados': False}
         self.estreito = None
+        # Janela baixa (a janela avisa) e, com a coluna única, o painel compacto com Detalhes recolhível.
+        self.baixo = False
+        self.compacto = False
+        self.detalhes_abertos = False
         self.disponivel = False
         self.pendente = False
         self.fechando = False
@@ -696,6 +702,7 @@ class Coordenadores(QWidget):
         layout = QVBoxLayout(self.conteudo)
         layout.setContentsMargins(0, 0, 12, 0)
         layout.setSpacing(6)
+        self.layout_conteudo = layout
         topo = QHBoxLayout()
         # Na aba, o nome já está na barra de abas; o título só aparece na coluna lateral.
         self.titulo = self.rotulo('coord_titulo')
@@ -784,10 +791,26 @@ class Coordenadores(QWidget):
         self.mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu = QMenu(self.mais)
         self.mais.setMenu(self.menu)
-        for b in (self.retomar, self.ir, self.finalizar, self.atualizar_dados, self.mais):
+        # Coluna única em janela baixa: nome, situação, tarefas e a área compacta ficam atrás deste botão.
+        self.detalhes = QToolButton()
+        self.detalhes.setObjectName('coord_detalhes')
+        self.detalhes.setCheckable(True)
+        self.detalhes.setText('Detalhes ▸')
+        self.detalhes.setAccessibleName('Mostrar detalhes do coordenador')
+        self.detalhes.setToolTip('Nome e provedor, situação, tarefas, última linha, horários e contagens.')
+        self.detalhes.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.detalhes.hide()
+        self.detalhes.toggled.connect(self.abrir_detalhes)
+        for b in (self.retomar, self.ir, self.finalizar, self.atualizar_dados, self.mais, self.detalhes):
             b.setProperty('acao_coordenador', True)
             cabeca.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+        self.cabeca = cabeca
         painel.addLayout(cabeca)
+        self.bloco_estado = QWidget()
+        bloco = QVBoxLayout(self.bloco_estado)
+        bloco.setContentsMargins(0, 0, 0, 0)
+        bloco.setSpacing(4)
+        self.bloco_estado_layout = bloco
         # Situação e aviso lado a lado: a altura economizada vai para o "Onde parou".
         estado = QHBoxLayout()
         estado.setSpacing(16)
@@ -795,10 +818,11 @@ class Coordenadores(QWidget):
         estado.addWidget(self.situacao, 1, Qt.AlignmentFlag.AlignTop)
         self.aviso = self.rotulo('coord_aviso')
         estado.addWidget(self.aviso, 1, Qt.AlignmentFlag.AlignTop)
-        painel.addLayout(estado)
+        bloco.addLayout(estado)
         # Na coluna única a lista some; as tarefas do coordenador aparecem aqui.
         self.tarefas = self.rotulo('coord_hora')
-        painel.addWidget(self.tarefas)
+        bloco.addWidget(self.tarefas)
+        painel.addWidget(self.bloco_estado)
         onde = QHBoxLayout()
         onde.setSpacing(8)
         self.onde_titulo = self.rotulo('coord_secao')
@@ -845,7 +869,10 @@ class Coordenadores(QWidget):
         self.contagem.setWordWrap(False)
         self.contagem.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         dados.addWidget(self.contagem, 2, Qt.AlignmentFlag.AlignTop)
-        painel.addLayout(dados)
+        self.bloco_dados = QWidget()
+        self.bloco_dados.setLayout(dados)
+        dados.setContentsMargins(0, 0, 0, 0)
+        painel.addWidget(self.bloco_dados)
         base = QHBoxLayout()
         base.setSpacing(8)
         self.caixa = QPlainTextEdit()
@@ -878,7 +905,8 @@ class Coordenadores(QWidget):
         for antes, depois in ((self.novo, self.seletor), (self.seletor, self.arvore), (self.arvore, self.retomar),
                               (self.retomar, self.ir), (self.ir, self.finalizar),
                               (self.finalizar, self.atualizar_dados), (self.atualizar_dados, self.mais),
-                              (self.mais, self.onde_texto), (self.onde_texto, self.ultima),
+                              (self.mais, self.detalhes), (self.detalhes, self.onde_texto),
+                              (self.onde_texto, self.ultima),
                               (self.ultima, self.caixa), (self.caixa, self.copiar)):
             QWidget.setTabOrder(antes, depois)
         for tecla in ('Ctrl+Return', 'Ctrl+Enter'):
@@ -1210,6 +1238,7 @@ class Coordenadores(QWidget):
         # A aba do QTabWidget fica num QStackedWidget; lá o título repetiria o nome da aba.
         self.titulo.setVisible(not isinstance(self.parentWidget(), QStackedWidget))
         if estreito == self.estreito:
+            self.aplicar_compacto()
             return
         origem, destino = (self.esquerda, self.topo) if estreito else (self.topo, self.esquerda)
         if destino.indexOf(self.status) < 0:
@@ -1224,7 +1253,60 @@ class Coordenadores(QWidget):
         politica = QSizePolicy.Policy.Ignored if estreito else QSizePolicy.Policy.Preferred
         for rotulo in (self.atualizado, self.consultada):
             rotulo.setSizePolicy(politica, QSizePolicy.Policy.Preferred)
+        self.aplicar_compacto()
         self.mostrar_painel()
+
+    def definir_baixo(self, baixo):
+        """A janela avisa quando entra ou sai do modo baixo; só a coluna única muda."""
+        if baixo == self.baixo:
+            return
+        self.baixo = baixo
+        self.aplicar_compacto()
+
+    def aplicar_compacto(self):
+        """Coluna única da aba em janela baixa: seletor na linha das ações e Detalhes recolhido.
+
+        A coluna lateral de 300 pixels fica como antes: lá seletor, Retomar, Mais e Detalhes não
+        cabem numa linha. Os mesmos widgets mudam de lugar; o foco volta para onde estava. O
+        estado de Detalhes vale enquanto o modo não muda.
+        """
+        compacto = bool(self.estreito) and self.baixo and isinstance(self.parentWidget(), QStackedWidget)
+        if compacto == self.compacto:
+            return
+        foco = QApplication.focusWidget()
+        self.compacto = compacto
+        if compacto:
+            self.layout_conteudo.removeWidget(self.seletor)
+            self.cabeca.insertWidget(0, self.seletor, 1)
+            self.cabeca.removeWidget(self.nome)
+            self.bloco_estado_layout.insertWidget(0, self.nome)
+        else:
+            self.cabeca.removeWidget(self.seletor)
+            self.layout_conteudo.insertWidget(self.layout_conteudo.indexOf(self.resultado) + 1, self.seletor)
+            self.bloco_estado_layout.removeWidget(self.nome)
+            self.cabeca.insertWidget(0, self.nome, 1)
+        self.seletor.setVisible(bool(self.estreito))
+        # Só o espaçamento interno; fundo, borda e cor continuam os da folha da janela.
+        self.faixa_voce.setStyleSheet('padding: 1px 12px;' if compacto else '')
+        self.detalhes.setVisible(compacto)
+        # Na janela baixa, o mínimo do "Onde parou" cai para 3 linhas; a sobra do painel continua sendo dele.
+        self.onde_texto.linhas_min = ONDE_LINHAS_MIN_BAIXO if compacto else ONDE_LINHAS_MIN
+        self.onde_texto.updateGeometry()
+        self.detalhes.blockSignals(True)
+        self.detalhes.setChecked(False)
+        self.detalhes.blockSignals(False)
+        self.abrir_detalhes(False)
+        if foco is not None and foco.isVisible() and not foco.hasFocus():
+            foco.setFocus()
+
+    def abrir_detalhes(self, abertos):
+        self.detalhes_abertos = abertos
+        self.detalhes.setText('Detalhes ▾' if abertos else 'Detalhes ▸')
+        self.detalhes.setAccessibleName('Ocultar detalhes do coordenador' if abertos
+                                        else 'Mostrar detalhes do coordenador')
+        recolhido = self.compacto and not abertos
+        self.bloco_estado.setVisible(not recolhido)
+        self.bloco_dados.setVisible(not recolhido)
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)

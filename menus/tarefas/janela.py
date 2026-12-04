@@ -14,10 +14,11 @@ import uuid
 
 from PyQt6.QtCore import QFileSystemWatcher, QProcess, QProcessEnvironment, QTimer, Qt
 from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout,
-                            QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                            QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
-                            QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout,
+                            QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
+                            QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
+                            QSizePolicy, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                            QWidget)
 from dados import (LIMITE, NOME, ORDEM, ROTULOS, Sessao,
                    comando_disponivel, estado_exibido, idade, ler_lista, ler_observacao, pasta_sessoes,
                    resolver_comando, sem_coordenadores, simuladas)
@@ -103,6 +104,11 @@ NIVEL_VALIDACAO = ('Nível de validação: desconhecido. A prévia da entrega n�
                    'marca, validação local e parecer não o determinam.')
 GRUPOS = {'aguardando': 'Precisa da sua resposta', 'interrompido': 'Interrompidas',
           'trabalhando': 'Em execução', 'concluido': 'Pronto para conferir'}
+# Nomes dos cartões de resumo quando viram botões baixos; o nome inteiro fica na dica e no nome acessível.
+GRUPOS_CURTOS = {'aguardando': 'Responder', 'interrompido': 'Interrompidas',
+                 'trabalhando': 'Em execução', 'concluido': 'Conferir'}
+# Abaixo desta altura da janela o topo se compacta e o espaço vai para as abas.
+ALTURA_BAIXA = 640
 PAPEL_GRUPO = Qt.ItemDataRole.UserRole + 1
 # Estado da sessão e a ficha de estado que dá cor e símbolo; fim de turno não é tarefa concluída.
 
@@ -428,6 +434,7 @@ class Janela(QMainWindow):
         self.confirmando_encerramento = False
         self.filtro_estado = None
         self.detalhe_estreito = False
+        self.baixo = False
         nome_central = 'Central de tarefas'
         self.setWindowTitle('Jangada · ' + nome_central + ('' if real else ' · Simulação'))
         self.resize(1200, 780)
@@ -480,11 +487,26 @@ class Janela(QMainWindow):
         layout.addWidget(self.faixa_cotas)
         self.coordenadores = Coordenadores(self)
         comandos.insertWidget(comandos.indexOf(self.nova), self.coordenadores.novo)
+        # Em janela baixa e estreita, estes saem da linha e ficam no menu Mais, com o mesmo estado e a mesma dica.
+        self.secundarios = (self.novo_projeto, self.coordenadores.novo, self.painel, self.vigia)
+        self.mais_comandos = QToolButton()
+        self.mais_comandos.setObjectName('comandos_mais')
+        self.mais_comandos.setText('Mais ▾')
+        self.mais_comandos.setAccessibleName('Mais comandos')
+        self.mais_comandos.setToolTip('Novo projeto, Novo coordenador, Painel de indicadores e Vigia.')
+        self.mais_comandos.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.mais_comandos.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.menu_comandos = QMenu(self.mais_comandos)
+        self.menu_comandos.setToolTipsVisible(True)
+        self.menu_comandos.aboutToShow.connect(self.montar_mais_comandos)
+        self.mais_comandos.setMenu(self.menu_comandos)
+        self.mais_comandos.hide()
+        comandos.addWidget(self.mais_comandos)
         self.faixa = self.coordenadores.faixa_voce
         self.resumo = FaixaResumo()
         self.cartoes = {}
         for estado in ('aguardando', 'trabalhando', 'interrompido', 'concluido'):
-            cartao = self.resumo.adicionar(estado, GRUPOS[estado], ICONES[FICHA_SESSAO[estado]])
+            cartao = self.resumo.adicionar(estado, GRUPOS[estado], ICONES[FICHA_SESSAO[estado]], GRUPOS_CURTOS[estado])
             cartao.clicked.connect(lambda _, e=estado: self.filtrar_estado(e))
             self.cartoes[estado] = cartao
         layout.addWidget(self.resumo)
@@ -760,8 +782,15 @@ class Janela(QMainWindow):
         super().resizeEvent(evento)
         if not hasattr(self, 'area'):
             return
+        foco = QApplication.focusWidget()
         larga = self.width() >= 1080
-        self.layout_principal.setContentsMargins(*((24, 20, 24, 16) if larga else (16, 12, 16, 12)))
+        baixo = self.height() < ALTURA_BAIXA
+        self.baixo = baixo
+        lado, cima, base = (24, 20, 16) if larga else (16, 12, 12)
+        if baixo:
+            cima = base = 8
+        self.layout_principal.setContentsMargins(lado, cima, lado, base)
+        self.layout_principal.setSpacing(6 if baixo else 12)
         self.cabecalho.compactar(not larga)
         self.comandos.layout().setSpacing(8 if larga else 4)
         for botao in self.comandos.findChildren(QPushButton):
@@ -769,12 +798,26 @@ class Janela(QMainWindow):
                 botao.setProperty('compacto', not larga)
                 botao.style().unpolish(botao)
                 botao.style().polish(botao)
-        if self.width() >= 1080 and self.layout_principal.indexOf(self.comandos) >= 0:
+                # Na janela baixa os comandos não trocam de layout ao cruzar 1080; o layout precisa saber da nova medida.
+                botao.updateGeometry()
+        na_linha = larga or baixo
+        if na_linha and self.layout_principal.indexOf(self.comandos) >= 0:
             self.layout_principal.removeWidget(self.comandos)
             self.topo.insertWidget(self.topo.indexOf(self.modo), self.comandos)
-        elif self.width() < 1080 and self.layout_principal.indexOf(self.comandos) < 0:
+        elif not na_linha and self.layout_principal.indexOf(self.comandos) < 0:
             self.topo.removeWidget(self.comandos)
             self.layout_principal.insertWidget(self.layout_principal.indexOf(self.aviso_reserva), self.comandos)
+        # Da largura de 1080 em diante os comandos já cabem todos na linha do cabeçalho.
+        recolher = baixo and not larga
+        for botao in self.secundarios:
+            botao.setVisible(not recolher)
+        self.mais_comandos.setVisible(recolher)
+        self.montar_mais_comandos()
+        self.comandos.layout().invalidate()
+        self.topo.invalidate()
+        self.faixa_cotas.uma_linha(baixo)
+        self.resumo.compactar(baixo)
+        self.coordenadores.definir_baixo(baixo)
         estreita = self.width() < 1360
         indice = self.centrais.indexOf(self.coordenadores)
         if estreita and indice < 0:
@@ -792,6 +835,24 @@ class Janela(QMainWindow):
         self.lista.setColumnHidden(1, estreita)
         self.lista.setColumnHidden(3, estreita)
         self.ajustar_sessoes()
+        if foco in self.secundarios and foco.isHidden():
+            foco = self.mais_comandos
+        if foco is not None:
+            # Widget que trocou de layout só reaparece no próximo ciclo de eventos.
+            QTimer.singleShot(0, lambda: self.devolver_foco(foco))
+
+    def devolver_foco(self, foco):
+        if foco.isVisible() and not foco.hasFocus() and self.isActiveWindow():
+            foco.setFocus()
+
+    def montar_mais_comandos(self):
+        """Refeito a cada abertura: cada ação repete o texto, a dica e o estado do botão que representa."""
+        self.menu_comandos.clear()
+        for botao in self.secundarios:
+            acao = self.menu_comandos.addAction(botao.text())
+            acao.setEnabled(botao.isEnabled())
+            acao.setToolTip(botao.toolTip())
+            acao.triggered.connect(lambda _=False, b=botao: b.click())
 
     def ajustar_sessoes(self):
         compacta = self.width() < 940
@@ -800,7 +861,7 @@ class Janela(QMainWindow):
         self.ver_detalhe.setVisible(compacta)
         self.voltar_lista.setVisible(compacta)
         self.ver_detalhe.setEnabled(self.selecionada() is not None)
-        self.abas.setMinimumHeight(250 if self.height() >= 650 else 200)
+        self.abas.setMinimumHeight(160 if self.height() < ALTURA_BAIXA else 250 if self.height() >= 650 else 200)
 
     def exibir_detalhe(self, mostrar):
         self.detalhe_estreito = mostrar
@@ -1278,12 +1339,18 @@ class Janela(QMainWindow):
             QLabel#coord_meta {{ font-size: 12px; color: {c['texto_suave']}; }}
             QLabel#coord_linha {{ font-family: 'JetBrains Mono'; font-size: 12px; background: {c['superficie_elevada']};
                 border: 1px solid {c['texto_suave']}; border-radius: 6px; padding: 1px 6px; }}
-            QToolButton#coord_mais {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
+            QToolButton#coord_mais, QToolButton#coord_detalhes, QToolButton#comandos_mais {{
+                background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
                 border-radius: 8px; padding: 5px 12px; }}
+            QToolButton#comandos_mais {{ padding: 4px 8px; }}
+            QToolButton#coord_detalhes:checked {{ border: 1px solid {c['primaria']}; }}
             QPushButton[acao_coordenador="true"] {{ padding: 5px 12px; }}
-            QToolButton#coord_mais:hover {{ border: 1px solid {c['texto_suave']}; }}
-            QToolButton#coord_mais:focus {{ border: 2px solid {c['primaria']}; }}
-            QToolButton#coord_mais::menu-indicator {{ image: none; width: 0; }}
+            QToolButton#coord_mais:hover, QToolButton#coord_detalhes:hover,
+            QToolButton#comandos_mais:hover {{ border: 1px solid {c['texto_suave']}; }}
+            QToolButton#coord_mais:focus, QToolButton#coord_detalhes:focus,
+            QToolButton#comandos_mais:focus {{ border: 2px solid {c['primaria']}; }}
+            QToolButton#coord_mais::menu-indicator,
+            QToolButton#comandos_mais::menu-indicator {{ image: none; width: 0; }}
             QMenu {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']}; padding: 4px; }}
             QMenu::item {{ padding: 6px 16px; border-radius: 4px; }}
             QMenu::item:selected {{ background: {interacao['selecionado']}; color: {c['primaria']}; }}

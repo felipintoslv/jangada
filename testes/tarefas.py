@@ -56,6 +56,11 @@ def aguardar(condicao):
     if not condicao():
         raise AssertionError('O processo não terminou no prazo da verificação')
 
+def assentar():
+    """Alguns ciclos de eventos: widgets que trocam de layout só reaparecem e se medem no ciclo seguinte."""
+    for _ in range(6):
+        APP.processEvents()
+
 def carga(tsv):
     sessoes = []
     for linha in tsv.splitlines():
@@ -861,11 +866,17 @@ class Interface(unittest.TestCase):
         central.resize(1440, 900)
         APP.processEvents()
         self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
-        central.resize(700, 460)
+        central.resize(700, 700)
         APP.processEvents()
         self.assertLess(camada.indexOf(central.cabecalho), camada.indexOf(central.comandos))
         self.assertLess(camada.indexOf(central.comandos), camada.indexOf(central.aviso_reserva))
         self.assertLess(camada.indexOf(central.aviso_reserva), camada.indexOf(central.faixa_cotas))
+        # Janela baixa: comandos na linha do cabeçalho e o aviso logo abaixo dele.
+        central.resize(700, 460)
+        APP.processEvents()
+        self.assertEqual(camada.indexOf(central.comandos), -1)
+        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
+        self.assertFalse(central.aviso_reserva.isHidden())
         central.resize(1440, 900)
         APP.processEvents()
         self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
@@ -988,7 +999,8 @@ class Interface(unittest.TestCase):
                     self.assertEqual(j.centralWidget().grab().toImage().pixelColor(0, 0).name(),
                                      j.fichas['light' if modo else 'dark']['superficie'])
                     for cartao in j.cartoes.values():
-                        self.assertGreaterEqual(cartao.height(), 72)
+                        # Abaixo de 640 de altura os cartões viram botões baixos.
+                        self.assertGreaterEqual(cartao.height(), 72 if altura >= 640 else cartao.titulo.height())
                         self.assertTrue(cartao.rect().contains(cartao.titulo.geometry()))
                     if largura >= 940:
                         for botao in (j.abrir, j.integrar, j.integrar_terminal, j.encerrar):
@@ -3303,7 +3315,7 @@ while not (pasta / 'parar-clientes').exists():
         completo = self.janela.faixa_cotas.toolTip()
         sem_dado = self.cotas_dos_provedores()
         sem_dado['provedores'][2]['grupos'][0]['percentual'] = None
-        for largura, altura in ((1440, 900), (1200, 780), (700, 460)):
+        for largura, altura in ((1440, 900), (1200, 780), (700, 700)):
             for modo in (0, 1):
                 for cotas in (self.cotas_dos_provedores(), sem_dado):
                     with self.subTest(largura=largura, modo=modo, sem_dado=cotas is sem_dado):
@@ -4379,7 +4391,10 @@ while not (pasta / 'parar-clientes').exists():
     def test_botoes_do_topo_na_ordem_projeto_coordenador_tarefa(self):
         layout = self.janela.comandos.layout()
         textos = [layout.itemAt(i).widget().text() for i in range(layout.count()) if layout.itemAt(i).widget()]
-        self.assertEqual(textos, ['Atualizar', 'Novo projeto', 'Novo coordenador', 'Nova tarefa', 'Painel de indicadores', 'Vigia'])
+        # O último é o menu Mais, que só aparece em janela baixa e estreita.
+        self.assertEqual(textos, ['Atualizar', 'Novo projeto', 'Novo coordenador', 'Nova tarefa', 'Painel de indicadores',
+                                  'Vigia', 'Mais ▾'])
+        self.assertTrue(self.janela.mais_comandos.isHidden())
 
     def test_nova_tarefa_e_o_botao_principal_do_topo(self):
         self.assertEqual(self.janela.nova.property('tipo'), 'principal')
@@ -5717,7 +5732,8 @@ while not (pasta / 'parar-clientes').exists():
         self.coordenadores_falsos()
         coluna = self.carregar_coordenadores()
         self.escolher_coordenador(coluna, 'horta--coordenador')
-        self.janela.resize(700, 460)
+        # Altura acima do modo baixo: o painel da coluna única inteiro, sem Detalhes recolhido.
+        self.janela.resize(700, 700)
         self.janela.show()
         QTest.qWaitForWindowExposed(self.janela)
         self.janela.activateWindow()
@@ -5725,6 +5741,9 @@ while not (pasta / 'parar-clientes').exists():
         APP.processEvents()
         self.assertLess(coluna.width(), 900)
         self.assertTrue(coluna.estreito)
+        self.assertFalse(coluna.compacto)
+        self.assertTrue(coluna.detalhes.isHidden())
+        self.assertTrue(coluna.tarefas.isVisible() and coluna.situacao.isVisible() and coluna.nome.isVisible())
         self.assertTrue(coluna.arvore.isHidden())
         self.assertFalse(coluna.seletor.isHidden())
         self.assertEqual(coluna.seletor.accessibleName(), 'Coordenador')
@@ -5768,6 +5787,264 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIs(self.janela.area.widget(0), coluna)
         self.assertLess(coluna.width(), 900)
         self.assertTrue(coluna.estreito)
+
+    # Janela baixa -----------------------------------------------------------
+
+    def carregar_exemplo_da_previa(self):
+        """Coordenadores do exemplo da prévia, com os horários trazidos para agora, e horta escolhida."""
+        self.coordenador_falso()
+        exemplo = json.loads((Path(__file__).resolve().parents[1]
+                              / 'docs/previas/coordenadores-20261202/exemplo.json').read_text())
+        deslocamento = datetime.now().astimezone() - datetime.fromisoformat('2026-12-02T10:00:00-03:00')
+        for c in exemplo['coordenadores']:
+            for campo in ('atualizado', 'onde_parou_em'):
+                if c.get(campo):
+                    c[campo] = (datetime.fromisoformat(c[campo]) + deslocamento).isoformat()
+        (self.raiz / 'coordenadores.json').write_text(json.dumps(exemplo, ensure_ascii=False))
+        coluna = self.carregar_coordenadores()
+        self.escolher_coordenador(coluna, 'horta-comunitaria--coordenador')
+        return coluna
+
+    def medidas_do_topo(self):
+        j = self.janela
+        margens = j.layout_principal.contentsMargins()
+        pecas = [j.cabecalho, j.comandos, j.faixa_cotas, j.resumo, j.area, j.status, *j.cartoes.values(),
+                 *j.comandos.findChildren(QPushButton)]
+        return ((margens.left(), margens.top(), margens.right(), margens.bottom()), j.layout_principal.spacing(),
+                [(p.geometry().getRect(), p.isVisible()) for p in pecas], j.faixa_cotas.text(),
+                [c.titulo.text() for c in j.cartoes.values()], j.abas.minimumHeight())
+
+    def test_modo_baixo_entra_e_sai_pelo_limite_de_640(self):
+        j = self.janela
+        j.show()
+        for altura, baixo in ((640, False), (639, True), (640, False), (460, True), (900, False)):
+            with self.subTest(altura=altura):
+                j.resize(900, altura)
+                assentar()
+                self.assertIs(j.baixo, baixo)
+                margens = j.layout_principal.contentsMargins()
+                self.assertEqual((margens.top(), margens.bottom()), (8, 8) if baixo else (12, 12))
+                self.assertEqual(j.layout_principal.spacing(), 6 if baixo else 12)
+                self.assertEqual(j.layout_principal.indexOf(j.comandos) < 0, baixo)
+                self.assertEqual(j.faixa_cotas.wordWrap(), not baixo)
+                self.assertEqual(j.mais_comandos.isVisible(), baixo)
+                self.assertEqual(j.abas.minimumHeight(), 160 if baixo else 200 if altura < 650 else 250)
+                for cartao in j.cartoes.values():
+                    self.assertEqual(cartao.baixo, baixo)
+                    self.assertEqual(cartao.minimumHeight(), 0 if baixo else 72)
+
+    def test_1200x780_igual_depois_de_passar_pelo_modo_baixo(self):
+        j = self.janela
+        j.resize(1200, 780)
+        j.show()
+        assentar()
+        antes = self.medidas_do_topo()
+        self.assertEqual(antes[0], (24, 20, 24, 16))
+        self.assertEqual(antes[1], 12)
+        self.assertEqual(antes[4], ['Precisa da sua resposta', 'Em execução', 'Interrompidas', 'Pronto para conferir'])
+        self.assertTrue(all(c.height() >= 72 for c in j.cartoes.values()))
+        self.assertTrue(j.mais_comandos.isHidden())
+        for largura, altura in ((700, 460), (900, 600), (1200, 600)):
+            j.resize(largura, altura)
+            assentar()
+        j.resize(1200, 780)
+        assentar()
+        self.assertEqual(self.medidas_do_topo(), antes)
+
+    def test_700x460_da_espaco_as_abas_e_mostra_acoes_onde_parou_e_caixa(self):
+        coluna = self.carregar_exemplo_da_previa()
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        j.mostrar_coordenadores()
+        assentar()
+        self.assertGreaterEqual(j.centrais.height(), 250)
+        self.assertTrue(coluna.compacto)
+        self.assertFalse(coluna.faixa_voce.isHidden(), 'o pior caso tem a faixa Só você faz à vista')
+        self.assertEqual(coluna.rolagem_painel.verticalScrollBar().maximum(), 0)
+        self.assertGreaterEqual(coluna.onde_texto.linhas_visiveis(), 3)
+        visivel = coluna.rolagem_painel.viewport().rect()
+        for peca in (coluna.seletor, coluna.mais, coluna.detalhes, coluna.onde_texto, coluna.caixa, coluna.copiar):
+            with self.subTest(peca=peca.accessibleName() or peca.text()):
+                self.assertTrue(peca.isVisible())
+                caixa = peca.rect().translated(peca.mapTo(coluna.rolagem_painel.viewport(), peca.rect().topLeft()))
+                self.assertTrue(visivel.contains(caixa))
+        # Seletor na linha das ações; nome, situação, tarefas e área compacta atrás de Detalhes.
+        topo = lambda p: p.mapTo(coluna, p.rect().topLeft()).y()
+        self.assertLessEqual(abs(topo(coluna.seletor) - topo(coluna.mais)), 12)
+        for peca in (coluna.nome, coluna.situacao, coluna.tarefas, coluna.ultima, coluna.contagem):
+            self.assertFalse(peca.isVisible())
+        self.assertFalse(coluna.detalhes.isChecked())
+        self.assertEqual(coluna.detalhes.accessibleName(), 'Mostrar detalhes do coordenador')
+        coluna.detalhes.click()
+        assentar()
+        for peca in (coluna.nome, coluna.situacao, coluna.tarefas, coluna.ultima, coluna.contagem):
+            self.assertTrue(peca.isVisible())
+        self.assertIn('Claude', coluna.nome.text())
+        self.assertEqual(coluna.detalhes.accessibleName(), 'Ocultar detalhes do coordenador')
+        self.assertGreater(coluna.rolagem_painel.verticalScrollBar().maximum(), 0, 'aberto, a aba rola')
+        # Uma nova consulta não fecha Detalhes; trocar de modo fecha.
+        self.carregar_coordenadores()
+        assentar()
+        self.assertTrue(coluna.detalhes.isChecked() and coluna.situacao.isVisible())
+        j.resize(700, 700)
+        assentar()
+        self.assertFalse(coluna.compacto)
+        self.assertTrue(coluna.detalhes.isHidden())
+        self.assertTrue(coluna.situacao.isVisible() and coluna.nome.isVisible())
+        self.assertGreaterEqual(coluna.layout_conteudo.indexOf(coluna.seletor), 0)
+        j.resize(700, 460)
+        assentar()
+        self.assertFalse(coluna.detalhes.isChecked())
+        self.assertFalse(coluna.situacao.isVisible())
+        # A coluna lateral de 300 pixels fica como antes: seletor, Retomar, Mais e Detalhes não caberiam.
+        j.resize(1440, 600)
+        assentar()
+        self.assertIs(j.area.widget(0), coluna)
+        self.assertTrue(coluna.estreito and j.baixo)
+        self.assertFalse(coluna.compacto)
+        self.assertTrue(coluna.detalhes.isHidden() and coluna.situacao.isVisible())
+        self.assertEqual(coluna.rolagem_painel.horizontalScrollBar().maximum(), 0)
+
+    def test_detalhes_no_tab_depois_do_mais(self):
+        coluna = self.carregar_exemplo_da_previa()
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        j.mostrar_coordenadores()
+        assentar()
+        coluna.mais.setFocus()
+        QTest.keyClick(coluna.mais, Qt.Key.Key_Tab)
+        self.assertIs(APP.focusWidget(), coluna.detalhes)
+        QTest.keyClick(coluna.detalhes, Qt.Key.Key_Space)
+        self.assertTrue(coluna.detalhes.isChecked())
+
+    def test_cartoes_baixos_filtram_e_mantem_o_nome_acessivel(self):
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        assentar()
+        curtos = {'aguardando': 'Responder', 'trabalhando': 'Em execução', 'interrompido': 'Interrompidas',
+                  'concluido': 'Conferir'}
+        for estado, cartao in j.cartoes.items():
+            with self.subTest(estado=estado):
+                self.assertEqual(cartao.titulo.text(), curtos[estado])
+                self.assertEqual(cartao.toolTip(), janela.GRUPOS[estado])
+                self.assertTrue(cartao.accessibleName().startswith(janela.GRUPOS[estado] + ': '))
+                self.assertTrue(cartao.accessibleName().endswith('. Filtrar sessões'))
+                self.assertTrue(cartao.simbolo.isVisible() and cartao.numero.isVisible())
+                self.assertLess(cartao.height(), 40)
+                self.assertTrue(cartao.rect().contains(cartao.titulo.geometry()))
+        j.cartoes['aguardando'].click()
+        assentar()
+        self.assertEqual(j.filtro_estado, 'aguardando')
+        self.assertTrue(j.cartoes['aguardando'].isChecked())
+        self.assertEqual(j.centrais.currentIndex(), 0)
+        self.assertEqual([n for n, i in j.itens.items() if not i.isHidden()], ['projeto--um'])
+        j.cartoes['aguardando'].click()
+        self.assertIsNone(j.filtro_estado)
+        j.resize(1200, 780)
+        assentar()
+        self.assertEqual(j.cartoes['concluido'].titulo.text(), 'Pronto para conferir')
+        self.assertEqual(j.cartoes['concluido'].toolTip(), '')
+
+    def test_faixa_de_cotas_em_uma_linha_com_a_dica_inteira(self):
+        self.consultar_cotas(self.janela, 'ok', self.cotas_dos_provedores())
+        completo = self.janela.faixa_cotas.toolTip()
+        for largura in (700, 900, 1200):
+            with self.subTest(largura=largura):
+                self.janela.resize(largura, 460)
+                self.janela.show()
+                assentar()
+                faixa = self.janela.faixa_cotas
+                self.assertFalse(faixa.wordWrap())
+                self.assertLessEqual(faixa.height(), faixa.fontMetrics().lineSpacing() + 12)
+                self.assertEqual(faixa.toolTip(), completo)
+                self.assertLessEqual(faixa.fontMetrics().horizontalAdvance(self.faixa_visivel(self.janela)),
+                                     faixa.contentsRect().width())
+                self.assertLessEqual(faixa.geometry().right(), self.janela.width())
+        # Estreita demais para o texto mais curto: corta com reticências e a dica continua inteira.
+        from cotas import FaixaCotas
+        faixa = FaixaCotas()
+        faixa.uma_linha(True)
+        faixa.resize(160, 30)
+        faixa.mostrar([[('Cotas: ', False), ('menor 3% (Codex) · 2 sem dado · detalhes na dica', False)]])
+        self.assertTrue(faixa.texto_visivel().endswith('…'))
+        self.assertEqual(faixa.toolTip(), 'Cotas: menor 3% (Codex) · 2 sem dado · detalhes na dica')
+        faixa.uma_linha(False)
+        self.assertEqual(faixa.texto_visivel(), faixa.toolTip())
+
+    def test_mais_comandos_em_janela_baixa_e_estreita(self):
+        j = self.janela
+        j.show()
+        for largura, altura, recolhido in ((700, 460, True), (900, 600, True), (1200, 600, False), (700, 700, False)):
+            with self.subTest(largura=largura, altura=altura):
+                j.resize(largura, altura)
+                assentar()
+                self.assertEqual(j.mais_comandos.isVisible(), recolhido)
+                for botao in j.secundarios:
+                    self.assertEqual(botao.isVisible(), not recolhido)
+                self.assertTrue(j.atualizar_botao.isVisible() and j.nova.isVisible())
+                self.assertLessEqual(j.cabecalho.geometry().right(), j.width())
+        j.resize(700, 460)
+        assentar()
+        self.assertEqual(j.mais_comandos.accessibleName(), 'Mais comandos')
+        j.vigia.setEnabled(False)
+        j.menu_comandos.aboutToShow.emit()
+        acoes = j.menu_comandos.actions()
+        self.assertEqual([a.text() for a in acoes], ['Novo projeto', 'Novo coordenador', 'Painel de indicadores', 'Vigia'])
+        self.assertEqual([a.isEnabled() for a in acoes][3], False)
+        self.assertEqual(acoes[0].toolTip(), j.novo_projeto.toolTip())
+        acoes[2].trigger()
+        self.assertIs(j.centrais.currentWidget(), j.indicadores)
+
+    def test_foco_e_selecao_preservados_na_troca_de_modo(self):
+        coluna = self.carregar_exemplo_da_previa()
+        j = self.janela
+        j.resize(1200, 780)
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        j.centrais.setCurrentIndex(0)
+        j.selecionar_nome('projeto--dois')
+        j.lista.setFocus()
+        assentar()
+        for largura, altura in ((1200, 600), (1200, 780)):
+            j.resize(largura, altura)
+            assentar()
+            self.assertEqual(j.selecionada(), 'projeto--dois')
+            self.assertIs(APP.focusWidget(), j.lista)
+        # Cartão com foco e marcado continua assim ao virar botão baixo e ao voltar.
+        cartao = j.cartoes['trabalhando']
+        cartao.click()
+        cartao.setFocus()
+        for altura in (460, 780):
+            j.resize(1200, altura)
+            assentar()
+            self.assertIs(APP.focusWidget(), cartao)
+            self.assertTrue(cartao.isChecked())
+            self.assertEqual(j.filtro_estado, 'trabalhando')
+        cartao.click()
+        # Botão que vai para o menu Mais passa o foco a ele.
+        j.resize(700, 700)
+        assentar()
+        j.novo_projeto.setFocus()
+        j.resize(700, 460)
+        assentar()
+        self.assertIs(APP.focusWidget(), j.mais_comandos)
+        # Seletor muda de linha sem perder foco nem escolha.
+        j.resize(700, 700)
+        j.mostrar_coordenadores()
+        assentar()
+        coluna.seletor.setFocus()
+        for altura in (460, 700):
+            j.resize(700, altura)
+            assentar()
+            self.assertIs(APP.focusWidget(), coluna.seletor)
+            self.assertEqual(coluna.atual, 'horta-comunitaria--coordenador')
+            self.assertEqual(coluna.seletor.currentData(), 'horta-comunitaria--coordenador')
 
     def test_nomes_acessiveis_e_atalhos_de_antes_continuam(self):
         coluna = self.janela.coordenadores

@@ -12,7 +12,7 @@ import math
 import re
 
 from PyQt6.QtCore import QObject, QProcess, QRect, QTimer, Qt
-from PyQt6.QtWidgets import QLabel
+from PyQt6.QtWidgets import QLabel, QSizePolicy
 from dados import LIMITE, NOME, comando_disponivel
 from visual.fichas import ICONES
 
@@ -439,7 +439,11 @@ def resumo_cotas(cotas, motivo='', consultando=False):
 
 
 class FaixaCotas(QLabel):
-    """Linha fixa com as cotas; escolhe o texto mais completo que cabe em duas linhas."""
+    """Linha fixa com as cotas; escolhe o texto mais completo que cabe em duas linhas.
+
+    Em janela baixa (`uma_linha`), cabe em uma linha só; se nem o texto mais curto couber,
+    ele é cortado com reticências. A dica guarda sempre o texto mais completo.
+    """
 
     PADDING = 28  # padding horizontal e borda esquerda do estilo
 
@@ -452,7 +456,22 @@ class FaixaCotas(QLabel):
         self.opcoes = [[('Cotas: consultando', False)]]
         self.cor = None
         self.indice = None
+        self.linhas = 2
+        self.cortado = False
         self.setText('Cotas: consultando')
+
+    def uma_linha(self, ligar):
+        linhas = 1 if ligar else 2
+        if linhas == self.linhas:
+            return
+        self.linhas = linhas
+        self.setWordWrap(not ligar)
+        # Sem quebra, o rótulo pediria a largura do texto inteiro e travaria a janela. A política
+        # é alterada, não trocada: setWordWrap guarda nela a altura pela largura.
+        politica = self.sizePolicy()
+        politica.setHorizontalPolicy(QSizePolicy.Policy.Ignored if ligar else QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(politica)
+        self.ajustar(True)
 
     def mostrar(self, opcoes):
         self.opcoes = opcoes
@@ -462,22 +481,49 @@ class FaixaCotas(QLabel):
         self.cor = cor
         self.ajustar(True)
 
+    def largura_util(self):
+        return int((max(self.width(), 1) - self.PADDING) * .95)
+
     def escolher(self):
         metrica = self.fontMetrics()
-        largura = int((max(self.width(), 1) - self.PADDING) * .95)
+        largura = self.largura_util()
         for i, pecas in enumerate(self.opcoes):
+            if self.linhas == 1:
+                if metrica.horizontalAdvance(plano_de(pecas)) <= largura:
+                    return i
+                continue
             caixa = metrica.boundingRect(QRect(0, 0, largura, 100000), Qt.TextFlag.TextWordWrap, plano_de(pecas))
             if caixa.height() <= 2 * metrica.lineSpacing() + 1:
                 return i
         return len(self.opcoes) - 1
 
+    def cortar(self, pecas):
+        """Peças que cabem em uma linha; a que passa da largura termina em reticências."""
+        metrica = self.fontMetrics()
+        sobra = self.largura_util()
+        if metrica.horizontalAdvance(plano_de(pecas)) <= sobra:
+            return pecas, False
+        resultado = []
+        for texto, alerta in pecas:
+            largura = metrica.horizontalAdvance(texto)
+            if largura <= sobra:
+                resultado.append((texto, alerta))
+                sobra -= largura
+                continue
+            resultado.append((metrica.elidedText(texto, Qt.TextElideMode.ElideRight, max(sobra, 0)) or '…', alerta))
+            break
+        return resultado, True
+
     def ajustar(self, forcar=False):
         indice = self.escolher()
-        if indice == self.indice and not forcar:
+        escolhida = self.opcoes[indice]
+        cortada, cortado = self.cortar(escolhida) if self.linhas == 1 else (escolhida, False)
+        if indice == self.indice and not forcar and not cortado and not self.cortado:
             return
         self.indice = indice
-        escolhida = self.opcoes[indice]
-        self.setText(html_de(escolhida, self.cor))
+        self.cortado = cortado
+        self.visivel = plano_de(cortada)
+        self.setText(html_de(cortada, self.cor))
         self.setToolTip(plano_de(self.opcoes[0]))
         self.setAccessibleDescription(plano_de(escolhida))
 
@@ -486,7 +532,7 @@ class FaixaCotas(QLabel):
         self.ajustar()
 
     def texto_visivel(self):
-        return plano_de(self.opcoes[self.indice or 0])
+        return self.visivel if self.indice is not None else plano_de(self.opcoes[0])
 
 
 class ConsultaCotas(QObject):

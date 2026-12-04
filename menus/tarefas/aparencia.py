@@ -134,6 +134,7 @@ def folha_de_estilo(c, modo):
         QPushButton#resumo_estado QLabel {{ background: transparent; border: none; padding: 0; }}
         QPushButton#resumo_estado QLabel[marcado="true"] {{ color: {c['texto_primario']}; }}
         QPushButton#resumo_estado QLabel#resumo_numero {{ font-size: 20px; font-weight: 500; }}
+        QPushButton#resumo_estado[baixo="true"] QLabel#resumo_numero {{ font-size: 14px; font-weight: 600; }}
         QPushButton#resumo_estado QLabel#resumo_simbolo {{ font-weight: 600; }}
         QLabel#rotulo_estado {{ font-size: 13px; font-weight: 500; }}
         QLabel#aviso_reserva {{ background: {c['superficie_elevada']}; color: {c['texto']};
@@ -309,12 +310,15 @@ class AvisoReserva(QLabel):
 
 
 class CartaoResumo(QPushButton):
-    def __init__(self, titulo, simbolo=''):
+    def __init__(self, titulo, simbolo='', curto=''):
         super().__init__()
         self.setObjectName('resumo_estado')
         self.setCheckable(True)
         self.setMinimumHeight(72)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.nome_inteiro = titulo
+        self.nome_curto = curto or titulo
+        self.baixo = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(8)
@@ -334,7 +338,22 @@ class CartaoResumo(QPushButton):
 
     def contar(self, total):
         self.numero.setText(str(total))
-        self.setAccessibleName(f'{self.titulo.text()}: {total}. Filtrar sessões')
+        self.setAccessibleName(f'{self.nome_inteiro}: {total}. Filtrar sessões')
+
+    def compactar(self, baixo):
+        """Janela baixa: botão de uma linha com número, glifo e nome curto; o nome inteiro fica na dica."""
+        if baixo == self.baixo:
+            return
+        self.baixo = baixo
+        self.setMinimumHeight(0 if baixo else 72)
+        self.layout().setContentsMargins(*((10, 2, 10, 2) if baixo else (16, 8, 16, 8)))
+        self.titulo.setText(self.nome_curto if baixo else self.nome_inteiro)
+        self.titulo.setWordWrap(not baixo)
+        self.setToolTip(self.nome_inteiro if baixo else '')
+        self.setProperty('baixo', baixo)
+        for peca in (self, self.numero):
+            peca.style().unpolish(peca)
+            peca.style().polish(peca)
 
     def pintar(self, cor):
         self.cor = cor
@@ -360,12 +379,16 @@ class FaixaResumo(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-    def adicionar(self, chave, titulo, simbolo=''):
-        cartao = CartaoResumo(titulo, simbolo)
+    def adicionar(self, chave, titulo, simbolo='', curto=''):
+        cartao = CartaoResumo(titulo, simbolo, curto)
         cartao.setProperty('primeiro', not self.cartoes)
         self.layout().addWidget(cartao, 1)
         self.cartoes[chave] = cartao
         return cartao
+
+    def compactar(self, baixo):
+        for cartao in self.cartoes.values():
+            cartao.compactar(baixo)
 
 
 class LinhaTempo(QTextBrowser):
