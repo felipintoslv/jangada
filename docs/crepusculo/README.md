@@ -22,9 +22,9 @@ conversão nem recompressão dos dados incorporados em [atlas.html](atlas.html).
 Esses três são opções para você escolher; nenhum é aplicado sozinho.
 
 A Maré lunar, criada pelo dono, é um PNG de 3840 × 2160 com a lua crescente e
-a jangada da logo sobre faixas de onda nas cores do tema. Ela é o padrão da
-tela de bloqueio desde 04/12/2026 e não muda o papel da área de trabalho nem o
-do login.
+a jangada da logo sobre faixas de onda nas cores do tema, com uma versão 21:9
+de 5120 × 2160 do mesmo desenho. Ela é o padrão da tela de bloqueio desde
+04/12/2026 e não muda o papel da área de trabalho nem o do login.
 
 | Imagem | Arquivo | SHA-256 |
 |---|---|---|
@@ -32,6 +32,7 @@ do login.
 | Horizonte mineral | [horizonte-mineral.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) | `20c2a9d5f309b08e96fe37f33f10bcece7d50fe2a059f16f94fc03d6d4e8403b` |
 | Prisma noturno | [prisma-noturno.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | `34eb97a4d4424c1b8af2083284fbb16644fc28856918f6831aa06ca06a0faba3` |
 | Maré lunar | [mare-lunar.png](../../temas/papeis-de-parede/crepusculo/mare-lunar.png) | `a398687d789467d0c9e1fff48afa6df9c8874bed2854e58281ba90c0d01370f9` |
+| Maré lunar 21:9 | [mare-lunar-21x9.png](../../temas/papeis-de-parede/crepusculo/mare-lunar-21x9.png) | `ba0dfb0cf09a8f55084cd8f9ddaa3a80ec04fcb3ca6211881c3d6392c3cc0525` |
 
 Os acentos do tema estão na seção 7 da [especificação](especificacao.md#7-turquesa-e-coral).
 As imagens não definem versões diferentes da paleta: qualquer uma delas pode
@@ -58,7 +59,10 @@ caminho do arquivo.
 
 O bloqueio usa a Maré lunar quando `JANGADA_PAPEL_BLOQUEIO` está vazio ou
 ausente em `~/.config/jangada/jangada.conf`, com o mesmo `JANGADA_PAPEL_AJUSTE`
-do papel de parede. Para trocar, ponha o caminho de outra imagem:
+do papel de parede. Cada tela recebe a versão de proporção mais perto da sua,
+16:9 ou 21:9, e o ajuste corrige o que sobrar; num monitor 21:9, o espelho da
+versão 16:9 refletiria a lua, que fica rente à borda. Para trocar, ponha o
+caminho de outra imagem:
 
 ```sh
 JANGADA_PAPEL_BLOQUEIO=$HOME/Imagens/Papeis/estratos.png

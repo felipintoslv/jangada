@@ -132,7 +132,8 @@ gravar_papeis_hyprlock() {
 # argumento é o papel de parede da área de trabalho, usado quando a imagem do
 # bloqueio falta ou o ImageMagick não a lê.
 gravar_bloqueio() {
-  local img="$JANGADA_PAPEL_BLOQUEIO" nome lt at caminho
+  local img="$JANGADA_PAPEL_BLOQUEIO" nome lt at caminho escolhida largo="" li ai ll al d1 d2
+  local padrao="$JANGADA_PATH/temas/papeis-de-parede/crepusculo/mare-lunar.png"
   # Sem o ImageMagick não há versões por tela; um arquivo antigo faria o
   # bloqueio mostrar uma imagem anterior; vazio, vale o fundo do hyprlock.conf.
   if ! command -v magick >/dev/null; then
@@ -147,9 +148,25 @@ gravar_bloqueio() {
     : >"$papeis_hyprlock" 2>/dev/null || true
     return 0
   fi
+  # O padrão tem uma versão 21:9 do mesmo desenho: o espelho da 16:9 refletiria
+  # a lua, que fica rente à borda. Cada tela recebe a de proporção mais perto.
+  if [[ "$img" == "$padrao" ]]; then
+    largo="${padrao%.png}-21x9.png"
+    read -r li ai < <(magick identify -ping -format '%w %h\n' "${img}[0]" 2>/dev/null | head -n1) || true
+    read -r ll al < <(magick identify -ping -format '%w %h\n' "${largo}[0]" 2>/dev/null | head -n1) || true
+    [[ -n "${ai:-}" && -n "${al:-}" && -r "$largo" ]] || largo=""
+  fi
   while IFS=$'\t' read -r nome lt at; do
     [[ -n "$nome" ]] || continue
-    caminho="$(papel_para_tela "$img" "$lt" "$at")" || caminho="$img"
+    escolhida="$img"
+    if [[ -n "$largo" ]]; then
+      # |lt/at - l/a| das duas versões, sem divisão: multiplicado por at*ai*al.
+      d1=$(( (lt * ai - at * li) * al )); d2=$(( (lt * al - at * ll) * ai ))
+      (( d1 < 0 )) && d1=$(( -d1 ))
+      (( d2 < 0 )) && d2=$(( -d2 ))
+      (( d2 < d1 )) && escolhida="$largo"
+    fi
+    caminho="$(papel_para_tela "$escolhida" "$lt" "$at")" || caminho="$escolhida"
     printf '%s\t%s\n' "$nome" "$caminho"
   done < <(telas) | gravar_papeis_hyprlock
 }

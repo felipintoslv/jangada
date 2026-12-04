@@ -545,7 +545,8 @@ class PapelBloqueio(unittest.TestCase):
     """Imagem do bloqueio separada do papel de parede, com comandos falsos."""
 
     TELAS = [{'name': 'DP-1', 'width': 1920, 'height': 1080, 'transform': 0, 'disabled': False},
-             {'name': 'HDMI-A-1', 'width': 2560, 'height': 1080, 'transform': 0, 'disabled': False}]
+             {'name': 'HDMI-A-1', 'width': 2560, 'height': 1080, 'transform': 0, 'disabled': False},
+             {'name': 'DP-2', 'width': 3440, 'height': 1440, 'transform': 0, 'disabled': False}]
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='jangada-bloqueio-')
@@ -565,6 +566,8 @@ class PapelBloqueio(unittest.TestCase):
         self.padrao = self.repo / 'temas/papeis-de-parede/crepusculo/mare-lunar.png'
         self.padrao.parent.mkdir(parents=True)
         png(self.padrao)
+        self.largo = self.padrao.with_name('mare-lunar-21x9.png')
+        png(self.largo)
         self.imagens = self.raiz / 'imagens'
         self.imagens.mkdir()
         for nome in ('area.png', 'propria.png', 'ilegivel.png'):
@@ -577,12 +580,12 @@ class PapelBloqueio(unittest.TestCase):
         self.comando('swaybg', falso.format('swaybg'))
         self.comando('setsid', '#!/bin/sh\n[ "$1" = -f ] && shift\nexec "$@"\n')
         self.comando('hyprctl', '#!/bin/sh\n[ "$1" = monitors ] && cat "$ENSAIO/telas.json"\nexit 0\n')
-        # Imagens de 3840 x 2160; "ilegivel" não abre. A versão por tela é um
+        # Imagens de 3840 x 2160, a versão 21:9 de 5120 x 2160; "ilegivel" não abre. A versão por tela é um
         # arquivo vazio no último argumento, com a imagem de origem registrada.
         self.comando('magick', '''#!/bin/sh
 case "$*" in *ilegivel*) exit 1;; esac
 if [ "$1" = identify ]; then
-  case "$*" in *-format*) echo '3840 2160';; esac
+  case "$*" in *-21x9.png*-format*|*-format*-21x9.png*) echo '5120 2160';; *-format*) echo '3840 2160';; esac
   exit 0
 fi
 printf '%s\\n' "$1" >>"$ENSAIO/magick"
@@ -636,7 +639,11 @@ for ultimo; do :; done
 
     def conferir_area(self, area):
         self.assertEqual(self.swaybg(), [f'-o * -i {area} -m fill -o DP-1 -i {area} -m fill '
-                                         f'-o HDMI-A-1 -i {self.versao(area, "2560x1080")} -m fill'])
+                                         f'-o HDMI-A-1 -i {self.versao(area, "2560x1080")} -m fill '
+                                         f'-o DP-2 -i {self.versao(area, "3440x1440")} -m fill'])
+
+    def padrao_por_tela(self):
+        return {'DP-1': str(self.padrao), 'HDMI-A-1': str(self.largo), 'DP-2': str(self.largo)}
 
     def test_configuracao_resolve_o_bloqueio(self):
         padrao = str(self.padrao)
@@ -654,9 +661,9 @@ for ultimo; do :; done
         area = self.imagens / 'area.png'
         self.conf(f'JANGADA_PAPEL={area}\n')
         self.aplicar()
-        self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(self.padrao),
-                                                  'HDMI-A-1': self.versao(self.padrao, '2560x1080')})
-        self.assertEqual((self.raiz / 'magick').read_text().splitlines(), [f'{self.padrao}[0]', f'{area}[0]'])
+        self.assertEqual(self.fundos_bloqueio(), self.padrao_por_tela())
+        # As duas versões do padrão cabem nas telas sem ajuste; só a área de trabalho é ajustada.
+        self.assertEqual((self.raiz / 'magick').read_text().splitlines(), [f'{area}[0]', f'{area}[0]'])
         self.conferir_area(area)
         self.assertEqual((self.config / 'jangada.conf').read_text(), f'JANGADA_PAPEL={area}\n')
 
@@ -665,12 +672,14 @@ for ultimo; do :; done
         self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={propria}\n')
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(propria),
-                                                  'HDMI-A-1': self.versao(propria, '2560x1080')})
+                                                  'HDMI-A-1': self.versao(propria, '2560x1080'),
+                                                  'DP-2': self.versao(propria, '3440x1440')})
         self.conferir_area(area)
 
     def test_bloqueio_ausente_ou_ilegivel_usa_o_papel(self):
         area = self.imagens / 'area.png'
-        esperado = {'DP-1': str(area), 'HDMI-A-1': self.versao(area, '2560x1080')}
+        esperado = {'DP-1': str(area), 'HDMI-A-1': self.versao(area, '2560x1080'),
+                    'DP-2': self.versao(area, '3440x1440')}
         self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={self.imagens}/ilegivel.png\n')
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), esperado)
@@ -683,7 +692,7 @@ for ultimo; do :; done
         self.conferir_area(area)
 
     def test_bloqueio_sem_papel_e_no_noctalia(self):
-        esperado = {'DP-1': str(self.padrao), 'HDMI-A-1': self.versao(self.padrao, '2560x1080')}
+        esperado = self.padrao_por_tela()
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), esperado)
         self.assertEqual(self.swaybg(), [])
@@ -692,6 +701,13 @@ for ultimo; do :; done
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), esperado)
         self.assertEqual(self.swaybg(), [])
+
+    def test_sem_a_versao_21x9_o_padrao_e_ajustado(self):
+        self.largo.unlink()
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(self.padrao),
+                                                  'HDMI-A-1': self.versao(self.padrao, '2560x1080'),
+                                                  'DP-2': self.versao(self.padrao, '3440x1440')})
 
     def test_login_continua_com_o_papel(self):
         area = self.imagens / 'area.png'
