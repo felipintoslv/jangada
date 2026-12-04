@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QProcess, QSize, QTimer, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
                              QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
                              QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -737,7 +737,7 @@ class Coordenadores(QWidget):
         self.arvore.setMinimumHeight(190)
         self.arvore.setAccessibleName('Coordenadores e as tarefas de cada um')
         self.arvore.setItemDelegate(LinhaDupla(self))
-        self.arvore.currentItemChanged.connect(self.escolher)
+        self.arvore.currentItemChanged.connect(self.escolha_explicita)
         self.arvore.itemActivated.connect(self.ativar)
         self.arvore.itemClicked.connect(self.clicar)
         self.arvore.itemExpanded.connect(self.grupo_mudou)
@@ -828,16 +828,17 @@ class Coordenadores(QWidget):
         self.ultima.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.ultima.setAccessibleName('Última linha do coordenador')
         esquerda.addWidget(self.ultima)
-        horas = QHBoxLayout()
-        horas.setSpacing(16)
+        # Lado a lado na aba larga; empilhados na coluna única, onde também se cortam na largura.
+        self.horas = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.horas.setSpacing(16)
         self.atualizado = self.rotulo('coord_meta')
         self.atualizado.setWordWrap(False)
-        horas.addWidget(self.atualizado)
+        self.horas.addWidget(self.atualizado)
         self.consultada = self.rotulo('coord_meta')
         self.consultada.setWordWrap(False)
-        horas.addWidget(self.consultada)
-        horas.addStretch()
-        esquerda.addLayout(horas)
+        self.horas.addWidget(self.consultada)
+        self.horas.addStretch()
+        esquerda.addLayout(self.horas)
         dados.addLayout(esquerda, 3)
         # Uma linha por contagem, cortada na largura; o texto inteiro fica na dica.
         self.contagem = self.rotulo('coord_meta')
@@ -1064,13 +1065,17 @@ class Coordenadores(QWidget):
             grupo.setExpanded(self.abertos[nome])
             self.glifo_grupo(grupo)
         self.pintar()
+        # A escolha anterior volta sem mexer nos grupos: um grupo que o dono recolheu continua recolhido.
         alvo = self.itens.get(anterior)
         if alvo is None and not self.ja_escolheu and grupos['ativos']:
             # Escolha que sumiu não pula para outro coordenador: a caixa e o envio iriam junto.
             alvo = self.itens[('coord', grupos['ativos'][0]['sessao'])]
-        if alvo is not None:
             self.abrir_grupo_de(alvo)
+        if alvo is not None:
+            # Sem rolagem automática: o QTreeView abriria os grupos acima do item para mostrá-lo.
+            self.arvore.setAutoScroll(False)
             self.arvore.setCurrentItem(alvo)
+            self.arvore.setAutoScroll(True)
         self.arvore.blockSignals(False)
         self.montar_seletor(grupos)
         self.escolher()
@@ -1214,6 +1219,11 @@ class Coordenadores(QWidget):
         self.arvore.setVisible(not estreito)
         self.seletor.setVisible(estreito)
         self.caixa.setFixedHeight(CAIXA_ALTURA[estreito])
+        self.horas.setDirection(QBoxLayout.Direction.TopToBottom if estreito else QBoxLayout.Direction.LeftToRight)
+        self.horas.setSpacing(0 if estreito else 16)
+        politica = QSizePolicy.Policy.Ignored if estreito else QSizePolicy.Policy.Preferred
+        for rotulo in (self.atualizado, self.consultada):
+            rotulo.setSizePolicy(politica, QSizePolicy.Policy.Preferred)
         self.mostrar_painel()
 
     def resizeEvent(self, evento):
@@ -1258,10 +1268,16 @@ class Coordenadores(QWidget):
         except (OSError, RuntimeError):
             return Path(caminho)
 
+    def escolha_explicita(self, *_):
+        """Clique, teclado ou escolha pelo programa: abre o grupo do item; a reconstrução da lista não passa aqui."""
+        item = self.arvore.currentItem()
+        if item is not None:
+            self.abrir_grupo_de(item)
+        self.escolher()
+
     def escolher(self, *_):
         chave = self.chave()
         if chave is not None and chave[0] != 'grupo':
-            self.abrir_grupo_de(self.arvore.currentItem())
             self.ja_escolheu = True
             sessao = chave[1] if chave[0] == 'coord' else chave[2]
             if sessao != self.atual:
@@ -1333,8 +1349,8 @@ class Coordenadores(QWidget):
                                 if self.ultima_valida else SEM_CONSULTA)
         operacional = getattr(self.janela, 'operacional', None)
         self.contagem.setText('\n'.join(operacional.contagem_do_caminho(c.get('projeto'))) if operacional else '')
-        # Última linha e contagem são cortadas na largura da área compacta; a dica guarda o texto inteiro.
-        for rotulo in (self.ultima, self.contagem):
+        # Rótulos da área compacta podem ser cortados na largura; a dica guarda o texto inteiro.
+        for rotulo in (self.ultima, self.contagem, self.atualizado, self.consultada):
             rotulo.setToolTip('<qt>' + html.escape(rotulo.text()).replace('\n', '<br>') + '</qt>')
         base = DESATUALIZADO if antigo else SEM_SINAL.format(idade=sinal) if sinal else AVISOS[chave]
         self.avisar(self.aviso, base)
@@ -1495,6 +1511,8 @@ class Coordenadores(QWidget):
     def selecionar(self, sessao):
         item = self.itens.get(('coord', sessao))
         if item is not None:
+            # Já atual, o Qt não avisa a troca; o grupo recolhido abre do mesmo jeito.
+            self.abrir_grupo_de(item)
             self.arvore.setCurrentItem(item)
 
     def abrir_coordenador(self, caminho, escolhido):

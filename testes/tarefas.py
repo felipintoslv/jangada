@@ -5535,6 +5535,56 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(coluna.arvore.topLevelItemCount(), 0)
         self.assertEqual(coluna.seletor.count(), 0)
 
+    def test_grupo_recolhido_pelo_dono_continua_recolhido_na_consulta(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(*self.registros_dos_grupos())
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1200, 780)
+        self.janela.show()
+        QTest.qWaitForWindowExposed(self.janela)
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.escolher_coordenador(coluna, 'antigo--coordenador')
+        parados = coluna.itens[('grupo', 'parados')]
+        self.assertTrue(parados.isExpanded(), 'a escolha explícita abre o grupo')
+        coluna.clicar(parados)
+        self.assertFalse(parados.isExpanded())
+        self.carregar_coordenadores()
+        APP.processEvents()
+        parados = coluna.itens[('grupo', 'parados')]
+        self.assertFalse(parados.isExpanded(), 'a consulta não desfaz o recolhimento')
+        self.assertTrue(parados.text(0).startswith('▸ '))
+        self.assertEqual(coluna.atual, 'antigo--coordenador')
+        self.assertEqual(coluna.chave(), ('coord', 'antigo--coordenador'))
+        # "Ver onde parou" é escolha explícita: abre o grupo de novo.
+        coluna.selecionar('antigo--coordenador')
+        self.assertTrue(coluna.itens[('grupo', 'parados')].isExpanded())
+
+    def test_coluna_lateral_de_300_px_sem_rolagem_horizontal(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(*self.registros_dos_grupos())
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1440, 900)
+        self.janela.show()
+        QTest.qWaitForWindowExposed(self.janela)
+        APP.processEvents()
+        self.assertEqual(coluna.width(), 300)
+        self.assertTrue(coluna.estreito)
+        self.assertEqual(coluna.atual, 'ativo--coordenador')
+        self.assertTrue(coluna.atualizado.text() and coluna.consultada.text())
+        # Horários empilhados, um por linha, com o texto inteiro na dica.
+        self.assertGreater(coluna.consultada.mapTo(coluna, coluna.consultada.rect().topLeft()).y(),
+                           coluna.atualizado.mapTo(coluna, coluna.atualizado.rect().topLeft()).y())
+        self.assertIn(coluna.consultada.text(), coluna.consultada.toolTip())
+        self.assertEqual(coluna.rolagem_painel.horizontalScrollBar().maximum(), 0)
+        self.assertLessEqual(coluna.conteudo.width(), coluna.rolagem_painel.viewport().width())
+        self.janela.resize(1200, 780)
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.assertFalse(coluna.estreito)
+        self.assertEqual(coluna.atualizado.mapTo(coluna, coluna.atualizado.rect().topLeft()).y(),
+                         coluna.consultada.mapTo(coluna, coluna.consultada.rect().topLeft()).y())
+
     def test_grupo_recolhido_abre_com_clique_teclado_e_escolha(self):
         self.coordenador_falso()
         self.coordenadores_onde_parou(*self.registros_dos_grupos())
