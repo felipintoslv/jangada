@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayou
                              QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 from aparencia import definir_tipo
-from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_argon, texto_percentual
+from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_coordenador_agy, renova_mais_cedo, texto_percentual
 from dados import LIMITE, NOME, ROTULOS, comando_disponivel, estado_exibido, idade
 from indicadores import SEM_DADO
 from rodadas import CONTROLE, Consulta, data
@@ -30,11 +30,11 @@ LINHA_MAX = 200
 LISTA_MAX = 4096
 PROVEDORES = ('claude', 'codex', 'agy')
 # Texto de cada provedor no seletor; o agy abre com modelo fixo no Core.
-ROTULOS_PROVEDOR = {'claude': 'claude', 'codex': 'codex', 'agy': 'agy (Argon High)'}
-SEM_COTA = 'Cota do Argon sem dado: o Core confere antes de abrir.'
+ROTULOS_PROVEDOR = {'claude': 'claude', 'codex': 'codex', 'agy': 'agy (Hydrogen High)'}
+SEM_COTA = 'Cota Gemini sem dado: o Core confere antes de abrir.'
 SOLICITADA = 'Abertura ou retomada solicitada. Confira o resultado na janela.'
 CAUSAS_SEM_ABERTURA = {
-    'agy': 'Para agy, a causa provável é cota ou catálogo do Argon; ',
+    'agy': 'Para agy, a causa provável é cota Gemini ou catálogo do Hydrogen; ',
     'claude': 'Para claude, confira se o cliente está instalado e com login; ',
     'codex': 'Para codex, confira se o cliente está instalado e com login; '}
 SEM_PROVEDOR = ('Provedor não reconhecido por esta Central. Retomar e Finalizar atuação ficam '
@@ -365,11 +365,13 @@ def aviso_sem_abertura(provedor, caminho, conferida=True):
                        + f'rode `{comando}` no terminal para ver o motivo.', 4400)
 
 
-class CotaArgon:
-    """Cota do Argon da consulta única de cotas.py, para o diálogo Novo coordenador.
+class CotaCoordenadorAgy:
+    """Cota Gemini do coordenador agy, da consulta única de cotas.py, para o diálogo Novo coordenador.
 
-    O estado é 'consultando', 'ok' (percentual de 20 ou mais), 'baixa' ou 'sem_dado'.
-    Qualquer falha vira 'sem_dado': o Core confere de novo antes de abrir.
+    O estado é 'consultando', 'ok' (alguma conta com 20% ou mais), 'baixa' (todas
+    as contas com dado abaixo de 20%) ou 'sem_dado' (nenhuma conta com dado).
+    Conta sem dado não desliga nada. Qualquer falha vira 'sem_dado': o Core
+    confere de novo antes de abrir.
     """
 
     def __init__(self, janela, ao_mudar):
@@ -385,26 +387,19 @@ class CotaArgon:
         self.consulta.prazo_ms = valor
 
     @property
-    def argon(self):
+    def contas(self):
         if self.consulta.estado != 'ok':
-            return None, None
-        return cota_argon(self.consulta.cotas)
-
-    @property
-    def percentual(self):
-        return self.argon[0]
-
-    @property
-    def renova_em(self):
-        return self.argon[1]
+            return ()
+        return cota_coordenador_agy(self.consulta.cotas)
 
     @property
     def estado(self):
         if self.consulta.estado == 'consultando':
             return 'consultando'
-        if self.percentual is None:
+        medidas = [p for _, p, _ in self.contas if p is not None]
+        if not medidas:
             return 'sem_dado'
-        return 'baixa' if self.percentual < COTA_MINIMA else 'ok'
+        return 'ok' if max(medidas) >= COTA_MINIMA else 'baixa'
 
     def ocupada(self):
         return self.consulta.ocupada()
@@ -415,13 +410,20 @@ class CotaArgon:
     def texto(self):
         estado = self.estado
         if estado == 'consultando':
-            return 'Conferindo a cota do Argon.'
+            return 'Conferindo a cota Gemini.'
+        if estado == 'sem_dado':
+            return SEM_COTA + ' ' + ATUALIZAR_COTA
+        contas = self.contas
+        if len(contas) == 1:
+            valores = texto_percentual(contas[0][1]) + '%'
+        else:
+            valores = ', '.join(f'{conta or "agy"} ' + (f'{texto_percentual(p)}%' if p is not None else 'sem dado')
+                                for conta, p, _ in contas)
         if estado == 'ok':
-            return f'Cota do Argon: {texto_percentual(self.percentual)}%.'
-        if estado == 'baixa':
-            renova = f' Renova em {data(self.renova_em)}.' if self.renova_em and data(self.renova_em) != SEM_DADO else ''
-            return f'Cota do Argon abaixo de {COTA_MINIMA}%: {texto_percentual(self.percentual)}%.' + renova
-        return SEM_COTA + ' ' + ATUALIZAR_COTA
+            return f'Cota Gemini: {valores}.'
+        quando = renova_mais_cedo(contas)
+        renova = f' Renova em {data(quando)}.' if quando and data(quando) != SEM_DADO else ''
+        return f'Cota Gemini abaixo de {COTA_MINIMA}%: {valores}.' + renova
 
     def fechar(self):
         self.consulta.fechar()
@@ -449,7 +451,7 @@ class NovoCoordenador(QDialog):
         self.cota = QLabel()
         self.cota.setTextFormat(Qt.TextFormat.PlainText)
         self.cota.setWordWrap(True)
-        self.cota.setAccessibleName('Cota do Argon')
+        self.cota.setAccessibleName('Cota Gemini')
         layout.addWidget(self.cota)
         self.aviso = QLabel()
         self.aviso.setTextFormat(Qt.TextFormat.PlainText)
@@ -551,7 +553,7 @@ class Coordenadores(QWidget):
         self.aviso_saida = None
         self.abertura = None
         self.prazo_abertura_ms = 20000
-        self.cota = CotaArgon(janela, self.cota_mudou)
+        self.cota = CotaCoordenadorAgy(janela, self.cota_mudou)
         # A janela põe a faixa no alto da aba Sessões.
         self.faixa_ultimo = FaixaUltimo()
         self.faixa_ultimo.hide()

@@ -18,7 +18,9 @@ from visual.fichas import ICONES
 
 ROTEADOR = 'jangada-router'
 ATUALIZAR_COTA = 'Para atualizar, rode no terminal: jangada-router cotas --atualizar --permitir-remoto'
+# Grupo antigo do Argon: só a faixa o nomeia, se um cache do Core ainda o trouxer.
 GRUPO_ARGON = 'gemini-argon-wtu'
+GRUPO_COORDENADOR_AGY = 'gemini'
 COTA_MINIMA = 20
 PRAZO_MS = 30000
 INTERVALO_MS = 60000
@@ -180,30 +182,34 @@ def ler_cotas(bruto):
                  tuple(e for e in map(_entrada, lista) if e is not None))
 
 
-def cota_argon(cotas):
-    """(percentual, renova_em) do Argon ou (None, None).
+def cota_coordenador_agy(cotas):
+    """Contas do agy que decidem o coordenador: tupla de (conta, percentual, renova_em).
 
-    A conta `principal` é a do coordenador: se existe, só ela vale, e sem o grupo
-    Argon nela o resultado é sem dado. Sem `principal`, vale a única conta do
-    agy; com mais de uma, sem dado.
+    O percentual é o do grupo `gemini`, que o Core já calcula como a menor das
+    janelas; grupo ausente ou nulo dá None. A conta `principal`, se existe, é a
+    única que vale; sem ela, valem todas as contas do agy, na ordem do JSON.
     """
     agy = [e for e in cotas.entradas if e.provedor == 'agy']
     principal = [e for e in agy if e.conta == 'principal']
-    if principal:
-        entrada = principal[0]
-    elif len(agy) == 1:
-        entrada = agy[0]
-    else:
-        return None, None
-    grupo = next((g for g in entrada.grupos if g.grupo == GRUPO_ARGON), None)
-    if grupo is None or grupo.percentual is None:
-        return None, None
-    return grupo.percentual, grupo.renova_em
+    contas = []
+    for entrada in principal[:1] or agy:
+        grupo = next((g for g in entrada.grupos if g.grupo == GRUPO_COORDENADOR_AGY), None)
+        if grupo is None or grupo.percentual is None:
+            contas.append((entrada.conta, None, None))
+        else:
+            contas.append((entrada.conta, grupo.percentual, grupo.renova_em))
+    return tuple(contas)
 
 
-def ler_cota_argon(bruto):
-    """Lê o JSON de `jangada-router cotas`; devolve (percentual, renova_em) do Argon ou (None, None)."""
-    return cota_argon(ler_cotas(bruto))
+def renova_mais_cedo(contas):
+    """`renova_em` mais cedo entre as contas com dado: a primeira que volta a valer; ou None."""
+    datas = [(instante(r), r) for _, p, r in contas if p is not None and instante(r) is not None]
+    return min(datas)[1] if datas else None
+
+
+def ler_cota_coordenador_agy(bruto):
+    """Lê o JSON de `jangada-router cotas`; devolve as contas de `cota_coordenador_agy`."""
+    return cota_coordenador_agy(ler_cotas(bruto))
 
 
 # Texto da faixa --------------------------------------------------------------

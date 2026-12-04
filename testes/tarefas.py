@@ -39,7 +39,7 @@ import rodadas
 from aparencia import misturar
 from janela import Janela
 import central
-from cotas import cota_argon, ler_cota_argon, ler_cotas, numero_de_fora, plano_de, variantes
+from cotas import cota_coordenador_agy, ler_cota_coordenador_agy, ler_cotas, numero_de_fora, plano_de, variantes
 from central import encaminhar, receber
 from dados import LIMITE, barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo_barra
 from argparse import Namespace
@@ -1557,7 +1557,7 @@ class Interface(unittest.TestCase):
                            "with open(pasta / 'coordenador.log', 'a') as log:\n"
                            "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                            "if (pasta / 'sem-sessao').exists():\n"
-                           "    print('cota do Argon abaixo de 20%', file=sys.stderr)\n"
+                           "    print('cota de gemini-4-hydrogen-high (grupo gemini) desconhecida ou abaixo de 20%', file=sys.stderr)\n"
                            "    sys.exit(1)\n"
                            "if (pasta / 'acao-espera').exists():\n"
                            "    import time\n    time.sleep(5)\n"
@@ -2571,16 +2571,20 @@ while not (pasta / 'parar-clientes').exists():
                            "print((pasta / 'roteador-cotas').read_text())\n")
         comando.chmod(448)
 
-    def cotas_com_argon(self, percentual, janelas=None, conta='principal', grupo='gemini-argon-wtu'):
-        grupos = [dict(grupo='gemini', percentual=90.0, janelas=[], origem='agy -p /usage',
-                       medido_em='2026-10-24T20:00:00+00:00', valido_ate='2026-10-24T20:05:00+00:00', motivo=None)]
-        if grupo:
-            grupos.append(dict(grupo=grupo, percentual=percentual, janelas=janelas or [],
-                               origem='agy -p /usage', medido_em='2026-10-24T20:00:00+00:00',
-                               valido_ate='2026-10-24T20:05:00+00:00',
-                               motivo=None if percentual is not None else 'sem_cache'))
-        return dict(versao=1, gerado='2026-10-24T20:00:00+00:00', provedores=[
-            dict(provedor='agy', conta=conta, motivo=None, grupos=grupos),
+    def grupo_agy(self, grupo, percentual, janelas=None):
+        return dict(grupo=grupo, percentual=percentual, janelas=janelas or [], origem='agy -p /usage',
+                    medido_em='2026-10-24T20:00:00+00:00', valido_ate='2026-10-24T20:05:00+00:00',
+                    motivo=None if percentual is not None else 'sem_cache')
+
+    def conta_agy(self, conta, percentual, janelas=None, grupo='gemini', outros=()):
+        """Uma conta do agy com o grupo pedido e os `outros` (grupo, percentual) ao lado."""
+        grupos = [self.grupo_agy(grupo, percentual, janelas)] if grupo else []
+        grupos += [self.grupo_agy(nome, valor) for nome, valor in outros]
+        return dict(provedor='agy', conta=conta, motivo=None, grupos=grupos)
+
+    def cotas_agy(self, percentual, janelas=None, conta='principal', grupo='gemini', outros=(), contas=None):
+        agy = contas if contas is not None else [self.conta_agy(conta, percentual, janelas, grupo, outros)]
+        return dict(versao=1, gerado='2026-10-24T20:00:00+00:00', provedores=agy + [
             dict(provedor='codex', conta=None, motivo=None, grupos=[]),
             dict(provedor='claude', conta=None, motivo='nao_medido_por_este_provedor', grupos=[])])
 
@@ -2609,7 +2613,7 @@ while not (pasta / 'parar-clientes').exists():
         coluna = self.carregar_coordenadores()
         self.assertNotIn('Saída inválida', coluna.status.text())
         self.assertEqual(coluna.arvore.topLevelItemCount(), 3)
-        self.assertEqual(coluna.itens[('coord', 'mapa--coordenador')].text(0), 'mapa · agy (Argon High)')
+        self.assertEqual(coluna.itens[('coord', 'mapa--coordenador')].text(0), 'mapa · agy (Hydrogen High)')
         self.assertEqual(coluna.itens[('coord', 'rio--coordenador')].text(0),
                          'rio · provedor não reconhecido por esta Central')
         self.escolher_coordenador(coluna, 'mapa--coordenador')
@@ -2642,12 +2646,12 @@ while not (pasta / 'parar-clientes').exists():
     def test_seletor_oferece_agy_e_abre_com_os_argumentos_esperados(self):
         self.coordenador_falso()
         self.coordenadores_falsos()
-        self.roteador_falso('ok', self.cotas_com_argon(50.0))
+        self.roteador_falso('ok', self.cotas_agy(50.0))
         nova = self.raiz / 'mapa'
         nova.mkdir()
         coluna, dialogo = self.dialogo_com_cota(str(nova))
         self.assertEqual([dialogo.provedor.itemText(i) for i in range(dialogo.provedor.count())],
-                         ['claude', 'codex', 'agy (Argon High)'])
+                         ['claude', 'codex', 'agy (Hydrogen High)'])
         dialogo.provedor.setCurrentIndex(dialogo.provedor.findData('agy'))
         self.assertTrue(dialogo.abrir.isEnabled())
         dialogo.abrir.click()
@@ -2657,25 +2661,31 @@ while not (pasta / 'parar-clientes').exists():
                          [['cotas']])
         coluna.relogio_abertura.stop()
 
-    def test_cota_do_argon_decide_a_opcao_agy(self):
+    def test_cota_gemini_decide_a_opcao_agy(self):
         casos = [
-            ('ok', self.cotas_com_argon(50.0), True, 'Cota do Argon: 50%.', 'ok'),
-            ('ok', self.cotas_com_argon(20.0), True, 'Cota do Argon: 20%.', 'ok'),
-            ('ok', self.cotas_com_argon(12.5, [dict(id='gemini-5h', percentual=12.5,
+            ('ok', self.cotas_agy(50.0), True, 'Cota Gemini: 50%.', 'ok'),
+            ('ok', self.cotas_agy(20.0), True, 'Cota Gemini: 20%.', 'ok'),
+            ('ok', self.cotas_agy(12.5, [dict(id='gemini-5h', percentual=12.5,
                                                     renova_em='2026-10-25T03:00:00+00:00')]),
-             False, 'Cota do Argon abaixo de 20%: 12,5%. Renova em ', 'baixa'),
-            ('ok', self.cotas_com_argon(10.0), False, 'Cota do Argon abaixo de 20%: 10%.', 'baixa'),
-            ('ok', self.cotas_com_argon(None, grupo=None), True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('ok', self.cotas_com_argon(None), True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('ok', self.cotas_com_argon(150.0), True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('ok', self.cotas_com_argon(True), True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('ok', dict(self.cotas_com_argon(50.0), versao=2), True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('erro', {}, True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('uso', {}, True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('espera', {}, True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('invalido', {}, True, 'Cota do Argon sem dado', 'sem_dado'),
-            ('grande', {}, True, 'Cota do Argon sem dado', 'sem_dado'),
-            (None, None, True, 'Cota do Argon sem dado', 'sem_dado')]
+             False, 'Cota Gemini abaixo de 20%: 12,5%. Renova em ', 'baixa'),
+            ('ok', self.cotas_agy(10.0), False, 'Cota Gemini abaixo de 20%: 10%.', 'baixa'),
+            ('ok', self.cotas_agy(None, grupo=None), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', self.cotas_agy(None), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', self.cotas_agy(62.0, grupo='gemini-argon-wtu'), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', self.cotas_agy(50.0, grupo='3p'), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', self.cotas_agy(50.0, outros=[('3p', 5.0), ('gemini-argon-wtu', 5.0)]), True,
+             'Cota Gemini: 50%.', 'ok'),
+            ('ok', self.cotas_agy(10.0, outros=[('3p', 90.0), ('gemini-argon-wtu', 90.0)]), False,
+             'Cota Gemini abaixo de 20%: 10%.', 'baixa'),
+            ('ok', self.cotas_agy(150.0), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', self.cotas_agy(True), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('ok', dict(self.cotas_agy(50.0), versao=2), True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('erro', {}, True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('uso', {}, True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('espera', {}, True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('invalido', {}, True, 'Cota Gemini sem dado', 'sem_dado'),
+            ('grande', {}, True, 'Cota Gemini sem dado', 'sem_dado'),
+            (None, None, True, 'Cota Gemini sem dado', 'sem_dado')]
         for modo, cotas, ativo, texto, estado in casos:
             with self.subTest(modo=modo, texto=texto, estado=estado, cotas=str(cotas)[:80]):
                 self.coordenador_falso()
@@ -2706,26 +2716,54 @@ while not (pasta / 'parar-clientes').exists():
                 dialogo.hide()
                 coluna.cota.fechar()
 
-    def test_cota_da_conta_principal_vale_sobre_as_outras(self):
-        def conta(nome, percentual, grupo='gemini-argon-wtu'):
-            return self.cotas_com_argon(percentual, conta=nome, grupo=grupo)['provedores'][0]
-        base = self.cotas_com_argon(50.0)
-        casos = [([conta('reserva', 50.0), conta('principal', 10.0)], 'baixa'),
-                 ([conta('principal', 10.0), conta('reserva', 50.0)], 'baixa'),
-                 ([conta('principal', 50.0), conta('reserva', 10.0)], 'ok'),
-                 ([conta('reserva', 50.0)], 'ok'),
-                 ([conta('principal', None, grupo=None), conta('reserva', 10.0)], 'sem_dado'),
-                 ([conta('principal', None, grupo=None), conta('reserva', 50.0)], 'sem_dado'),
-                 ([conta('reserva', 50.0), conta('outra', 50.0)], 'sem_dado')]
-        for contas, esperado in casos:
-            with self.subTest(contas=[c['conta'] for c in contas], esperado=esperado):
-                self.roteador_falso('ok', dict(base, provedores=contas + base['provedores'][1:]))
+    def test_cota_gemini_escolhe_as_contas_do_agy(self):
+        def conta(nome, percentual, renova=None, grupo='gemini'):
+            janelas = [dict(id='gemini-5h', percentual=percentual, renova_em=renova)] if renova else None
+            return self.conta_agy(nome, percentual, janelas, grupo)
+        cedo, tarde = '2026-10-25T03:00:00+00:00', '2026-10-27T03:00:00+00:00'
+        casos = [
+            ('principal 50', [conta('principal', 50.0)], 'ok', 'Cota Gemini: 50%.'),
+            ('principal 10', [conta('principal', 10.0, cedo)], 'baixa',
+             f'Cota Gemini abaixo de 20%: 10%. Renova em {rodadas.data(cedo)}.'),
+            ('principal vale sobre a outra', [conta('reserva', 50.0), conta('principal', 10.0)], 'baixa',
+             'Cota Gemini abaixo de 20%: 10%.'),
+            ('principal baixa primeiro', [conta('principal', 10.0), conta('reserva', 50.0)], 'baixa',
+             'Cota Gemini abaixo de 20%: 10%.'),
+            ('principal ok', [conta('principal', 50.0), conta('reserva', 10.0)], 'ok', 'Cota Gemini: 50%.'),
+            ('principal sem gemini', [conta('principal', None, grupo=None), conta('reserva', 50.0)], 'sem_dado',
+             'Cota Gemini sem dado'),
+            ('conta única', [conta('conta1', 94.0)], 'ok', 'Cota Gemini: 94%.'),
+            ('conta única baixa', [conta('conta1', 5.0)], 'baixa', 'Cota Gemini abaixo de 20%: 5%.'),
+            ('duas, uma acima', [conta('conta1', 94.0), conta('conta2', 10.0)], 'ok',
+             'Cota Gemini: conta1 94%, conta2 10%.'),
+            ('duas abaixo, renova mais cedo', [conta('conta1', 10.0, tarde), conta('conta2', 5.0, cedo)], 'baixa',
+             f'Cota Gemini abaixo de 20%: conta1 10%, conta2 5%. Renova em {rodadas.data(cedo)}.'),
+            ('duas abaixo, uma sem renova', [conta('conta1', 10.0), conta('conta2', 5.0, tarde)], 'baixa',
+             f'Cota Gemini abaixo de 20%: conta1 10%, conta2 5%. Renova em {rodadas.data(tarde)}.'),
+            ('uma sem dado, outra acima', [conta('conta1', None), conta('conta2', 99.0)], 'ok',
+             'Cota Gemini: conta1 sem dado, conta2 99%.'),
+            ('uma sem dado, outra abaixo', [conta('conta1', None, grupo=None), conta('conta2', 5.0)], 'baixa',
+             'Cota Gemini abaixo de 20%: conta1 sem dado, conta2 5%.'),
+            ('duas sem dado', [conta('conta1', None), conta('conta2', None, grupo=None)], 'sem_dado',
+             'Cota Gemini sem dado'),
+            ('duas só com o Argon', [conta('conta1', 90.0, grupo='gemini-argon-wtu'),
+                                     conta('conta2', 90.0, grupo='gemini-argon-wtu')], 'sem_dado',
+             'Cota Gemini sem dado')]
+        for nome, contas, esperado, texto in casos:
+            with self.subTest(caso=nome):
+                self.roteador_falso('ok', self.cotas_agy(None, contas=contas))
                 self.coordenador_falso()
                 self.coordenadores_falsos()
                 coluna, dialogo = self.dialogo_com_cota('/tmp/mapa')
                 self.assertEqual(coluna.cota.estado, esperado)
-                self.assertTrue(self.agy_ativo(dialogo) or esperado == 'baixa')
+                self.assertEqual(self.agy_ativo(dialogo), esperado != 'baixa')
+                if esperado == 'sem_dado':
+                    self.assertTrue(dialogo.cota.text().startswith(texto), dialogo.cota.text())
+                else:
+                    self.assertEqual(dialogo.cota.text(), texto)
+                self.assertEqual(dialogo.cota.accessibleName(), 'Cota Gemini')
                 dialogo.hide()
+                coluna.cota.fechar()
 
     def test_numero_de_fora_nunca_lanca(self):
         self.assertEqual(numero_de_fora(50), 50)
@@ -2736,17 +2774,17 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertIsNone(numero_de_fora(ruim))
         for texto in ('10' + '0' * 399, '1e309', '-1', '101', 'true', 'NaN', 'Infinity', '"50"'):
             with self.subTest(percentual=texto[:20]):
-                cota = json.dumps(self.cotas_com_argon(50.0)).replace('"percentual": 50.0, "janelas": []',
+                cota = json.dumps(self.cotas_agy(50.0)).replace('"percentual": 50.0, "janelas": []',
                                                                        '"percentual": ' + texto + ', "janelas": []')
                 self.assertIn(texto, cota)
                 try:
-                    resultado = ler_cota_argon(cota)
+                    resultado = ler_cota_coordenador_agy(cota)
                 except ValueError:
-                    resultado = (None, None)
-                self.assertEqual(resultado, (None, None))
+                    resultado = (('principal', None, None),)
+                self.assertEqual(resultado, (('principal', None, None),))
 
     def test_cota_com_numero_enorme_vira_sem_dado(self):
-        bruto = json.dumps(self.cotas_com_argon(50.0)).replace(
+        bruto = json.dumps(self.cotas_agy(50.0)).replace(
             '"percentual": 50.0, "janelas": []', '"percentual": 1' + '0' * 399 + ', "janelas": []')
         self.roteador_falso('ok', {})
         (self.raiz / 'roteador-cotas').write_text(bruto)
@@ -2960,13 +2998,13 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIn('Gemini 70%', texto)
         self.assertNotIn('95%', texto)
 
-    def test_cota_argon_ignora_o_ultimo_valor(self):
-        cotas = self.cotas_com_argon(None)
-        cotas['provedores'][0]['grupos'][1]['ultimo'] = dict(percentual=95, medido_em='2026-10-24T19:27:00+00:00')
+    def test_cota_do_coordenador_agy_ignora_o_ultimo_valor(self):
+        cotas = self.cotas_agy(None)
+        cotas['provedores'][0]['grupos'][0]['ultimo'] = dict(percentual=95, medido_em='2026-10-24T19:27:00+00:00')
         lida = ler_cotas(json.dumps(cotas))
-        self.assertEqual(lida.entradas[0].grupos[1].ultimo[0], 95)
-        self.assertEqual(cota_argon(lida), (None, None))
-        self.assertEqual(ler_cota_argon(json.dumps(cotas)), (None, None))
+        self.assertEqual(lida.entradas[0].grupos[0].ultimo[0], 95)
+        self.assertEqual(cota_coordenador_agy(lida), (('principal', None, None),))
+        self.assertEqual(ler_cota_coordenador_agy(json.dumps(cotas)), (('principal', None, None),))
 
     def test_sem_o_campo_ultimo_a_faixa_e_a_de_hoje(self):
         com_campo = ler_cotas(json.dumps(self.cotas_com_ultimo(None)))
@@ -3267,13 +3305,13 @@ while not (pasta / 'parar-clientes').exists():
         self.coordenador_falso()
         self.coordenadores_falsos()
         (self.raiz / 'sem-sessao').write_text('')
-        self.roteador_falso('ok', self.cotas_com_argon(50.0))
+        self.roteador_falso('ok', self.cotas_agy(50.0))
         nova = self.raiz / 'mapa'
         nova.mkdir()
         coluna, dialogo = self.dialogo_com_cota(str(nova))
         coluna.prazo_abertura_ms = 400
         coluna.intervalo_abertura_ms = 40
-        for escolha, causa in (('agy', 'a causa provável é cota ou catálogo do Argon'),
+        for escolha, causa in (('agy', 'a causa provável é cota Gemini ou catálogo do Hydrogen'),
                                ('claude', 'confira se o cliente está instalado e com login'),
                                ('codex', 'confira se o cliente está instalado e com login')):
             with self.subTest(provedor=escolha):
