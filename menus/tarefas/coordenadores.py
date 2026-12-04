@@ -12,11 +12,11 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QProcess, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-                             QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStyle,
-                             QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem,
-                             QVBoxLayout, QWidget)
+                             QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
+                             QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton,
+                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from aparencia import definir_tipo
 from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_coordenador_agy, renova_mais_cedo, texto_percentual
 from dados import LIMITE, NOME, ROTULOS, comando_disponivel, estado_exibido, idade
@@ -72,8 +72,8 @@ SEM_SINAL = ('O último sinal do coordenador foi {idade}. O cliente pode ter par
              '(Esc ou erro do provedor); confira a janela.')
 HORA = '%d/%m/%Y %H:%M'
 ONDE_PAROU_MAX = 2000
-# Altura mínima do meio do painel ("Onde parou" e dados do registro), que rola por conta própria.
-MEIO_ALTURA_MIN = 150
+# Linhas de "Onde parou" que ficam visíveis mesmo quando falta altura; com sobra, o bloco cresce.
+ONDE_LINHAS_MIN = 4
 SEM_ONDE = 'Onde parou: sem registro'
 SEM_ONDE_AGY = 'Onde parou: sem registro (o agy não envia a resposta final)'
 NOMES_PROVEDOR = {'claude': 'Claude', 'codex': 'Codex', 'agy': 'agy'}
@@ -87,7 +87,7 @@ ROTULOS_GRUPO = {'ativos': 'Ativos', 'parados': f'Parados há mais de {PARADO_DI
 # Abaixo desta largura do próprio widget, a aba vira coluna única com seletor e menu Mais.
 LARGURA_ESTREITA = 900
 LISTA_LARGURA = 330
-CAIXA_ALTURA = {False: 64, True: 48}
+CAIXA_ALTURA = {False: 48, True: 48}
 # Segunda linha de cada item da lista (estado com glifo) e título do grupo sem o glifo de recolher.
 LINHA2 = Qt.ItemDataRole.UserRole + 1
 TITULO = Qt.ItemDataRole.UserRole + 2
@@ -309,7 +309,7 @@ def quando_curto(c):
 
 
 class TextoOndeParou(QPlainTextEdit):
-    """Texto puro, só de leitura, na altura do texto; a rolagem é a do meio do painel, uma só."""
+    """Texto puro, só de leitura; ocupa a sobra do painel e rola sozinho quando o texto passa."""
 
     def __init__(self):
         super().__init__()
@@ -320,35 +320,31 @@ class TextoOndeParou(QPlainTextEdit):
                                      | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         self.setTabChangesFocus(True)
         self.setAccessibleName('Onde parou do coordenador')
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.document().documentLayout().documentSizeChanged.connect(lambda *_: self.updateGeometry())
 
-    def sizeHint(self):
-        # A linha real do documento é fracionária; somar a altura dos blocos evita sobrar rolagem interna.
-        total = 0.0
-        bloco = self.document().firstBlock()
-        while bloco.isValid():
-            total += self.blockBoundingRect(bloco).height()
-            bloco = bloco.next()
-        total = max(total, self.fontMetrics().lineSpacing())
+    def altura(self, linhas):
+        """Altura do quadro para `linhas` linhas de texto, com a moldura e as margens do documento."""
         moldura = self.height() - self.viewport().height() if self.viewport().height() > 0 else 0
         moldura = max(moldura, self.contentsMargins().top() + self.contentsMargins().bottom())
-        altura = math.ceil(total + 2 * self.document().documentMargin()) + moldura + 2
-        return QSize(super().sizeHint().width(), altura)
+        return (math.ceil(linhas * QFontMetricsF(self.font()).lineSpacing() + 2 * self.document().documentMargin())
+                + moldura + 2)
+
+    def sizeHint(self):
+        # Altura preferida pequena: quem dá a altura é o espaço que sobra no painel (fator de estica 1).
+        return QSize(super().sizeHint().width(), self.altura(ONDE_LINHAS_MIN))
 
     def minimumSizeHint(self):
-        return QSize(super().minimumSizeHint().width(), self.sizeHint().height())
+        return QSize(super().minimumSizeHint().width(), self.altura(ONDE_LINHAS_MIN))
+
+    def linhas_visiveis(self):
+        """Linhas inteiras que cabem na área visível agora."""
+        return int((self.viewport().height() - 2 * self.document().documentMargin())
+                   // QFontMetricsF(self.font()).lineSpacing())
 
     def changeEvent(self, evento):
         super().changeEvent(evento)
         if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-            self.updateGeometry()
-
-    def resizeEvent(self, evento):
-        super().resizeEvent(evento)
-        # A largura muda as quebras de linha, e a moldura só se conhece depois do primeiro desenho.
-        if self.sizeHint().height() != self.height():
             self.updateGeometry()
 
 
@@ -397,6 +393,8 @@ class LinhaDupla(QStyledItemDelegate):
         tarefa = item.data(0, Qt.ItemDataRole.UserRole)[0] == 'tarefa'
         area = opt.rect.adjusted(6, self.MARGEM, -4, -self.MARGEM)
         pintor.save()
+        if selecionado and not tarefa:
+            pintor.fillRect(opt.rect.x(), opt.rect.y(), 3, opt.rect.height(), QColor(primaria))
         metrica = QFontMetrics(opt.font)
         pintor.setFont(opt.font)
         pintor.setPen(QColor(primaria if selecionado else texto))
@@ -697,14 +695,16 @@ class Coordenadores(QWidget):
         self.conteudo = QWidget()
         layout = QVBoxLayout(self.conteudo)
         layout.setContentsMargins(0, 0, 12, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
         topo = QHBoxLayout()
-        titulo = self.rotulo('coord_titulo')
-        titulo.setText('Coordenadores')
-        titulo.setWordWrap(False)
-        topo.addWidget(titulo)
+        # Na aba, o nome já está na barra de abas; o título só aparece na coluna lateral.
+        self.titulo = self.rotulo('coord_titulo')
+        self.titulo.setText('Coordenadores')
+        self.titulo.setWordWrap(False)
+        topo.addWidget(self.titulo)
         self.status = self.rotulo('coord_status')
         topo.addWidget(self.status, 1)
+        self.topo = topo
         # A janela põe o botão na barra de comandos do topo.
         self.novo = QPushButton('Novo coordenador')
         self.novo.setToolTip('Escolhe projeto e provedor e abre o coordenador. Atalho: Ctrl+N.')
@@ -746,7 +746,11 @@ class Coordenadores(QWidget):
             atalho = QShortcut(QKeySequence(tecla), self.arvore)
             atalho.setContext(Qt.ShortcutContext.WidgetShortcut)
             atalho.activated.connect(self.tecla_lista)
-        corpo.addWidget(self.arvore)
+        # Na aba larga, a linha de estado da consulta fica abaixo da lista, para o painel ganhar altura.
+        self.esquerda = QVBoxLayout()
+        self.esquerda.setSpacing(6)
+        self.esquerda.addWidget(self.arvore, 1)
+        corpo.addLayout(self.esquerda)
         direita = QVBoxLayout()
         direita.setContentsMargins(0, 0, 0, 0)
         self.escolha = self.rotulo()
@@ -755,16 +759,12 @@ class Coordenadores(QWidget):
         self.painel = QWidget()
         painel = QVBoxLayout(self.painel)
         painel.setContentsMargins(0, 0, 0, 0)
-        painel.setSpacing(8)
+        painel.setSpacing(4)
+        # Nome e ações fixas na mesma linha, no topo do painel.
+        cabeca = QHBoxLayout()
+        cabeca.setSpacing(8)
         self.nome = self.rotulo('coord_nome')
-        painel.addWidget(self.nome)
-        self.situacao = self.rotulo()
-        painel.addWidget(self.situacao)
-        # Na coluna única a lista some; as tarefas do coordenador aparecem aqui.
-        self.tarefas = self.rotulo('coord_hora')
-        painel.addWidget(self.tarefas)
-        acoes = QHBoxLayout()
-        acoes.setSpacing(8)
+        cabeca.addWidget(self.nome, 1)
         self.retomar = definir_tipo(QPushButton('Retomar'), 'principal')
         self.retomar.setAccessibleName('Retomar atuação do coordenador')
         self.retomar.clicked.connect(self.retomar_atuacao)
@@ -785,56 +785,74 @@ class Coordenadores(QWidget):
         self.menu = QMenu(self.mais)
         self.mais.setMenu(self.menu)
         for b in (self.retomar, self.ir, self.finalizar, self.atualizar_dados, self.mais):
-            acoes.addWidget(b)
-        acoes.addStretch()
-        painel.addLayout(acoes)
+            b.setProperty('acao_coordenador', True)
+            cabeca.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+        painel.addLayout(cabeca)
+        # Situação e aviso lado a lado: a altura economizada vai para o "Onde parou".
+        estado = QHBoxLayout()
+        estado.setSpacing(16)
+        self.situacao = self.rotulo('coord_situacao')
+        estado.addWidget(self.situacao, 1, Qt.AlignmentFlag.AlignTop)
         self.aviso = self.rotulo('coord_aviso')
-        painel.addWidget(self.aviso)
-        # Meio do painel, entre as ações e a caixa: "Onde parou" e os dados do registro, com rolagem própria.
-        self.meio = QWidget()
-        meio = QVBoxLayout(self.meio)
-        meio.setContentsMargins(0, 0, 0, 0)
-        meio.setSpacing(6)
+        estado.addWidget(self.aviso, 1, Qt.AlignmentFlag.AlignTop)
+        painel.addLayout(estado)
+        # Na coluna única a lista some; as tarefas do coordenador aparecem aqui.
+        self.tarefas = self.rotulo('coord_hora')
+        painel.addWidget(self.tarefas)
+        onde = QHBoxLayout()
+        onde.setSpacing(8)
         self.onde_titulo = self.rotulo('coord_secao')
-        meio.addWidget(self.onde_titulo)
+        self.onde_titulo.setWordWrap(False)
+        onde.addWidget(self.onde_titulo)
         self.onde_em = self.rotulo('coord_hora')
-        meio.addWidget(self.onde_em)
+        onde.addWidget(self.onde_em, 1)
+        painel.addLayout(onde)
+        # O "Onde parou" fica com a sobra do painel e rola sozinho quando o texto passa.
         self.onde_texto = TextoOndeParou()
-        meio.addWidget(self.onde_texto)
+        painel.addWidget(self.onde_texto, 1)
+        self.vao = QWidget()
+        self.vao.hide()
+        painel.addWidget(self.vao, 1)
+        # Área compacta, em letra menor, em duas linhas: à esquerda a última linha e os horários,
+        # à direita as contagens do projeto.
+        dados = QHBoxLayout()
+        dados.setSpacing(16)
+        esquerda = QVBoxLayout()
+        esquerda.setSpacing(2)
         self.ultima = self.rotulo('coord_linha')
+        self.ultima.setWordWrap(False)
+        self.ultima.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.ultima.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                             | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         # Depois das flags, que deixam o rótulo só com foco por clique e o tiram do Tab.
         self.ultima.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.ultima.setAccessibleName('Última linha do coordenador')
-        meio.addWidget(self.ultima)
+        esquerda.addWidget(self.ultima)
         horas = QHBoxLayout()
         horas.setSpacing(16)
-        self.atualizado = self.rotulo('coord_hora')
+        self.atualizado = self.rotulo('coord_meta')
+        self.atualizado.setWordWrap(False)
         horas.addWidget(self.atualizado)
-        self.consultada = self.rotulo('coord_hora')
+        self.consultada = self.rotulo('coord_meta')
+        self.consultada.setWordWrap(False)
         horas.addWidget(self.consultada)
         horas.addStretch()
-        meio.addLayout(horas)
-        self.contagem = self.rotulo('coord_hora')
-        meio.addWidget(self.contagem)
-        meio.addStretch()
-        self.rolagem_meio = QScrollArea()
-        self.rolagem_meio.setWidgetResizable(True)
-        self.rolagem_meio.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.rolagem_meio.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.rolagem_meio.setWidget(self.meio)
-        # Sem altura preferida: o meio fica com a sobra entre o topo e a base, nunca abaixo do mínimo.
-        self.rolagem_meio.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
-        self.rolagem_meio.setMinimumHeight(MEIO_ALTURA_MIN)
-        painel.addWidget(self.rolagem_meio, 1)
+        esquerda.addLayout(horas)
+        dados.addLayout(esquerda, 3)
+        # Uma linha por contagem, cortada na largura; o texto inteiro fica na dica.
+        self.contagem = self.rotulo('coord_meta')
+        self.contagem.setWordWrap(False)
+        self.contagem.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        dados.addWidget(self.contagem, 2, Qt.AlignmentFlag.AlignTop)
+        painel.addLayout(dados)
         base = QHBoxLayout()
         base.setSpacing(8)
         self.caixa = QPlainTextEdit()
         self.caixa.setTabChangesFocus(True)
         self.caixa.setAccessibleName('Mensagem para o coordenador')
-        self.caixa.setPlaceholderText('Mensagem para o coordenador. Ctrl+Enter copia o texto e leva à janela; '
-                                      'lá você cola e aperta Enter.')
+        self.caixa.setPlaceholderText('Mensagem para o coordenador. Ctrl+Enter copia e leva à janela.')
+        self.caixa.setToolTip('Ctrl+Enter copia o texto e leva à janela do coordenador; lá você cola e aperta Enter. '
+                              'Nada é enviado pela Central.')
         self.caixa.setFixedHeight(CAIXA_ALTURA[False])
         self.caixa.textChanged.connect(self.editar)
         base.addWidget(self.caixa, 1)
@@ -1184,8 +1202,14 @@ class Coordenadores(QWidget):
 
     def ajustar(self):
         estreito = self.width() < LARGURA_ESTREITA
+        # A aba do QTabWidget fica num QStackedWidget; lá o título repetiria o nome da aba.
+        self.titulo.setVisible(not isinstance(self.parentWidget(), QStackedWidget))
         if estreito == self.estreito:
             return
+        origem, destino = (self.esquerda, self.topo) if estreito else (self.topo, self.esquerda)
+        if destino.indexOf(self.status) < 0:
+            origem.removeWidget(self.status)
+            destino.addWidget(self.status, 1 if estreito else 0)
         self.estreito = estreito
         self.arvore.setVisible(not estreito)
         self.seletor.setVisible(estreito)
@@ -1287,6 +1311,7 @@ class Coordenadores(QWidget):
                            self.consultada, self.contagem, self.aviso):
                 rotulo.clear()
             self.onde_texto.clear()
+            self.vao.hide()
             self.botao_atualizar()
             self.atualizar_faixa()
             self.caixa.setEnabled(False)
@@ -1308,6 +1333,9 @@ class Coordenadores(QWidget):
                                 if self.ultima_valida else SEM_CONSULTA)
         operacional = getattr(self.janela, 'operacional', None)
         self.contagem.setText('\n'.join(operacional.contagem_do_caminho(c.get('projeto'))) if operacional else '')
+        # Última linha e contagem são cortadas na largura da área compacta; a dica guarda o texto inteiro.
+        for rotulo in (self.ultima, self.contagem):
+            rotulo.setToolTip('<qt>' + html.escape(rotulo.text()).replace('\n', '<br>') + '</qt>')
         base = DESATUALIZADO if antigo else SEM_SINAL.format(idade=sinal) if sinal else AVISOS[chave]
         self.avisar(self.aviso, base)
         self.caixa.setEnabled(True)
@@ -1332,6 +1360,7 @@ class Coordenadores(QWidget):
     def mostrar_onde_parou(self, c):
         texto = texto_limpo(c.get('onde_parou'))
         self.onde_texto.setVisible(bool(texto))
+        self.vao.setVisible(not texto)
         if not texto:
             self.onde_titulo.setText(SEM_ONDE_AGY if c.get('provedor') == 'agy' else SEM_ONDE)
             self.onde_texto.clear()
@@ -1363,7 +1392,6 @@ class Coordenadores(QWidget):
         self.arvore.scrollToItem(item)
         lista = self.seletor if self.estreito else self.arvore
         alvo = self.onde_texto if not self.onde_texto.isHidden() else lista
-        self.rolagem_meio.ensureWidgetVisible(self.onde_titulo)
         self.rolagem_painel.ensureWidgetVisible(self.onde_titulo)
         alvo.setFocus()
 

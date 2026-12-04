@@ -1274,11 +1274,13 @@ class Janela(QMainWindow):
             QLabel#faixa_cotas {{ background: {c['superficie_elevada']}; padding: 4px 12px;
                 border-left: 4px solid {c['texto_suave']}; border-radius: 8px; font-size: 13px; }}
             QLabel#coord_titulo, QLabel#coord_nome {{ font-size: 16px; font-weight: 600; }}
-            QLabel#coord_hora {{ font-size: 13px; color: {c['texto_suave']}; }}
+            QLabel#coord_hora, QLabel#coord_situacao {{ font-size: 13px; color: {c['texto_suave']}; }}
+            QLabel#coord_meta {{ font-size: 12px; color: {c['texto_suave']}; }}
             QLabel#coord_linha {{ font-family: 'JetBrains Mono'; font-size: 12px; background: {c['superficie_elevada']};
-                border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 4px 8px; }}
+                border: 1px solid {c['texto_suave']}; border-radius: 6px; padding: 1px 6px; }}
             QToolButton#coord_mais {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
-                border-radius: 8px; padding: 8px 12px; }}
+                border-radius: 8px; padding: 5px 12px; }}
+            QPushButton[acao_coordenador="true"] {{ padding: 5px 12px; }}
             QToolButton#coord_mais:hover {{ border: 1px solid {c['texto_suave']}; }}
             QToolButton#coord_mais:focus {{ border: 2px solid {c['primaria']}; }}
             QToolButton#coord_mais::menu-indicator {{ image: none; width: 0; }}
@@ -1289,7 +1291,7 @@ class Janela(QMainWindow):
             QLabel#coord_linha:focus {{ border: 2px solid {c['primaria']}; }}
             QLabel#coord_aviso, QLabel#coord_secao {{ font-weight: 600; }}
             QPlainTextEdit#coord_onde {{ font-family: Inter; font-size: 14px; background: {c['superficie_elevada']};
-                border: 1px solid {c['texto_suave']}; border-radius: 8px; }}
+                border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 4px 8px; }}
             QPlainTextEdit#coord_onde:focus {{ border: 2px solid {c['primaria']}; }}
             QFrame#faixa_ultimo {{ background: {c['superficie_elevada']};
                 border-left: 4px solid {c['primaria']}; border-radius: 8px; }}

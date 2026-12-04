@@ -5324,15 +5324,15 @@ while not (pasta / 'parar-clientes').exists():
         APP.processEvents()
         def topo(peca):
             return peca.mapTo(coluna, peca.rect().topLeft()).y()
-        self.assertLess(topo(coluna.situacao), topo(coluna.ir))
-        self.assertLess(topo(coluna.ir), topo(coluna.onde_titulo))
-        self.assertLess(topo(coluna.onde_titulo), topo(coluna.onde_em))
+        # Ações na linha do nome; "Registrado em" na linha do título; área compacta abaixo do bloco.
+        self.assertLessEqual(abs(topo(coluna.ir) - topo(coluna.nome)), 12)
+        self.assertLess(topo(coluna.ir), topo(coluna.situacao))
+        self.assertLess(topo(coluna.situacao), topo(coluna.onde_titulo))
+        self.assertLessEqual(abs(topo(coluna.onde_titulo) - topo(coluna.onde_em)), 4)
         self.assertLess(topo(coluna.onde_em), topo(bloco))
         self.assertLess(topo(bloco), topo(coluna.ultima))
-        self.assertLess(topo(coluna.onde_titulo), topo(coluna.caixa))
-        # Onde parou e a última linha rolam no meio; a caixa fica fora dele, na base.
-        self.assertTrue(coluna.meio.isAncestorOf(coluna.ultima) and coluna.meio.isAncestorOf(bloco))
-        self.assertFalse(coluna.meio.isAncestorOf(coluna.caixa) or coluna.meio.isAncestorOf(coluna.ir))
+        self.assertLess(topo(coluna.ultima), topo(coluna.atualizado))
+        self.assertLess(topo(coluna.atualizado), topo(coluna.caixa))
         for quando in ('ontem', '2026-12-01T09:30:00', 'z' * 64):
             with self.subTest(quando=quando):
                 self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3',
@@ -5342,34 +5342,85 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertTrue(coluna.onde_em.isHidden())
                 self.assertNotIn('Registrado', coluna.onde_em.text())
 
-    def test_onde_parou_longo_rola_no_meio_e_a_caixa_fica_na_base(self):
+    def test_onde_parou_e_a_maior_area_do_painel_e_rola_sozinho(self):
         self.coordenador_falso()
-        texto = '## O que falta\n' + '\n'.join(f'- etapa {i}' for i in range(60))
-        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou=texto,
-                                                                atualizado='2026-12-01T10:00:00-03:00'))
+        exemplo = json.loads((Path(__file__).resolve().parents[1]
+                              / 'docs/previas/coordenadores-20261202/exemplo.json').read_text())
+        # Horários trazidos para agora, como a prévia faz com --agora: sem o aviso de sinal antigo.
+        deslocamento = datetime.now().astimezone() - datetime.fromisoformat('2026-12-02T10:00:00-03:00')
+        for c in exemplo['coordenadores']:
+            for campo in ('atualizado', 'onde_parou_em'):
+                if c.get(campo):
+                    c[campo] = (datetime.fromisoformat(c[campo]) + deslocamento).isoformat()
+        (self.raiz / 'coordenadores.json').write_text(json.dumps(exemplo, ensure_ascii=False))
         coluna = self.carregar_coordenadores()
+        self.escolher_coordenador(coluna, 'horta-comunitaria--coordenador')
         self.janela.resize(1200, 780)
         self.janela.show()
         self.janela.mostrar_coordenadores()
         APP.processEvents()
         self.assertFalse(coluna.estreito)
-        # Uma rolagem só, a do meio: o bloco tem a altura do texto e a aba inteira cabe.
-        self.assertEqual(coluna.onde_texto.verticalScrollBar().maximum(), 0)
-        self.assertGreater(coluna.rolagem_meio.verticalScrollBar().maximum(), 0)
+        self.assertTrue(coluna.titulo.isHidden(), 'na aba o título repetiria o nome da aba')
+        # Com o exemplo da prévia, pelo menos 12 linhas de "Onde parou" à vista, sem rolar a aba.
+        self.assertGreaterEqual(coluna.onde_texto.linhas_visiveis(), 12)
+        self.assertGreater(coluna.onde_texto.verticalScrollBar().maximum(), 0)
         self.assertEqual(coluna.rolagem_painel.verticalScrollBar().maximum(), 0)
+        outras = (coluna.caixa, coluna.situacao, coluna.aviso, coluna.ultima, coluna.contagem, coluna.nome)
+        self.assertGreater(coluna.onde_texto.height(), 2 * max(peca.height() for peca in outras))
         # Ações no topo e caixa na base, visíveis sem rolar.
         visivel = coluna.rolagem_painel.viewport().height()
         base = coluna.caixa.mapTo(coluna.conteudo, coluna.caixa.rect().bottomLeft()).y()
         self.assertLessEqual(base, visivel)
-        self.assertGreater(base, visivel - 60)
-        self.assertGreaterEqual(coluna.ir.mapTo(coluna.conteudo, coluna.ir.rect().topLeft()).y(), 0)
-        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3',
-                                                                atualizado='2026-12-01T10:00:00-03:00'))
+        self.assertGreater(base, visivel - 40)
+        # Área compacta: última linha e contagem numa linha cada, com o texto inteiro na dica.
+        self.assertFalse(coluna.ultima.wordWrap() or coluna.contagem.wordWrap())
+        self.assertIn('Conferindo o plano', coluna.ultima.toolTip())
+        self.assertTrue(coluna.ultima.toolTip().startswith('<qt>'))
+        # Sem "Onde parou", o vão ocupa a sobra e a caixa continua na base.
+        exemplo['coordenadores'][0].pop('onde_parou')
+        (self.raiz / 'coordenadores.json').write_text(json.dumps(exemplo, ensure_ascii=False))
         self.carregar_coordenadores()
         APP.processEvents()
-        self.assertEqual(coluna.rolagem_meio.verticalScrollBar().maximum(), 0)
+        self.assertTrue(coluna.onde_texto.isHidden())
+        self.assertFalse(coluna.vao.isHidden())
         base = coluna.caixa.mapTo(coluna.conteudo, coluna.caixa.rect().bottomLeft()).y()
-        self.assertGreater(base, visivel - 60)
+        self.assertGreater(base, visivel - 40)
+
+    def test_status_da_consulta_abaixo_da_lista_na_aba_larga(self):
+        self.coordenador_falso()
+        self.coordenadores_falsos()
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1200, 780)
+        self.janela.show()
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.assertGreaterEqual(coluna.esquerda.indexOf(coluna.status), 0)
+        self.assertGreater(coluna.status.mapTo(coluna, coluna.status.rect().topLeft()).y(),
+                           coluna.arvore.mapTo(coluna, coluna.arvore.rect().topLeft()).y())
+        self.janela.resize(700, 460)
+        APP.processEvents()
+        self.assertGreaterEqual(coluna.topo.indexOf(coluna.status), 0)
+        self.assertFalse(coluna.status.isHidden())
+        self.janela.resize(1440, 900)
+        APP.processEvents()
+        self.assertFalse(coluna.titulo.isHidden(), 'na coluna lateral o título aparece')
+
+    def test_item_selecionado_tem_barra_lateral(self):
+        self.coordenador_falso()
+        self.coordenadores_falsos()
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1200, 780)
+        self.janela.show()
+        self.janela.mostrar_coordenadores()
+        self.escolher_coordenador(coluna, 'caderno--coordenador')
+        APP.processEvents()
+        imagem = coluna.arvore.viewport().grab().toImage()
+        retangulo = coluna.arvore.visualItemRect(coluna.itens[('coord', 'caderno--coordenador')])
+        _, primaria, _ = coluna.cores()
+        meio = retangulo.center().y()
+        self.assertEqual(imagem.pixelColor(retangulo.x() + 1, meio).name(), primaria)
+        outro = coluna.arvore.visualItemRect(coluna.itens[('coord', 'horta--coordenador')])
+        self.assertNotEqual(imagem.pixelColor(outro.x() + 1, outro.center().y()).name(), primaria)
 
     def test_onde_parou_sem_registro_e_agy(self):
         self.coordenador_falso()
@@ -5638,7 +5689,6 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(coluna.mais.accessibleName(), 'Mais ações do coordenador')
         self.assertEqual([a.text() for a in coluna.menu.actions()], ['Ir para a janela', 'Finalizar atuação'])
         self.assertTrue(coluna.menu.actions()[0].isEnabled())
-        self.assertEqual(coluna.caixa.height(), 48)
         coluna.seletor.setCurrentIndex(2)
         self.assertEqual(coluna.atual, 'caderno--coordenador')
         self.assertEqual(coluna.chave(), ('coord', 'caderno--coordenador'))
@@ -5659,7 +5709,6 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(coluna.arvore.isHidden())
         self.assertTrue(coluna.seletor.isHidden() and coluna.mais.isHidden() and coluna.tarefas.isHidden())
         self.assertFalse(coluna.ir.isHidden() or coluna.finalizar.isHidden())
-        self.assertEqual(coluna.caixa.height(), 64)
         self.assertEqual(coluna.atual, 'caderno--coordenador')
         QTest.keyClick(self.janela, Qt.Key.Key_1, Qt.KeyboardModifier.AltModifier)
         self.assertIs(APP.focusWidget(), coluna.arvore)
