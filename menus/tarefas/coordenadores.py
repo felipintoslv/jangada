@@ -6,14 +6,16 @@ podia responder uma permissão aberta no lugar dele.
 """
 import html
 import json
+import math
 import shlex
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-                             QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem,
+from PyQt6.QtCore import QEvent, QProcess, QSize, QTimer, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+                             QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStyle,
+                             QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 from aparencia import definir_tipo
 from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_coordenador_agy, renova_mais_cedo, texto_percentual
@@ -43,8 +45,6 @@ SEM_CORE = 'Coordenadores ainda não disponíveis no Core instalado.'
 SEM_CICLO = ('Este registro não informa o ciclo da atuação. Retomar e Finalizar atuação '
              'não estão disponíveis neste registro; as ações anteriores continuam disponíveis.')
 SEM_RETOMADA = 'O Core informa que a retomada está indisponível neste momento.'
-FAIXA = ('Só você faz: sem dado. O Core ainda não informa os commits locais não enviados '
-         'dos projetos cadastrados.')
 # Estado mostrado: ficha de cor, glifo e texto. Cor sempre vem com texto e glifo.
 ESTADOS_COORD = {'aguardando': ('Bloqueada', ICONES['Bloqueada'], 'esperando você'),
                  'trabalhando': ('Executando', ICONES['Executando'], 'trabalhando'),
@@ -72,10 +72,25 @@ SEM_SINAL = ('O último sinal do coordenador foi {idade}. O cliente pode ter par
              '(Esc ou erro do provedor); confira a janela.')
 HORA = '%d/%m/%Y %H:%M'
 ONDE_PAROU_MAX = 2000
-ONDE_ALTURA_MAX = 200
+# Altura mínima do meio do painel ("Onde parou" e dados do registro), que rola por conta própria.
+MEIO_ALTURA_MIN = 150
 SEM_ONDE = 'Onde parou: sem registro'
 SEM_ONDE_AGY = 'Onde parou: sem registro (o agy não envia a resposta final)'
 NOMES_PROVEDOR = {'claude': 'Claude', 'codex': 'Codex', 'agy': 'agy'}
+# Ficha (cor e glifo) de cada estado de sessão; a janela usa a mesma tabela.
+FICHA_SESSAO = {'aguardando': 'Bloqueada', 'trabalhando': 'Executando',
+                'concluido': 'Em revisão', 'interrompido': 'Falhou'}
+PARADO_DIAS = 7
+GRUPOS = ('ativos', 'parados', 'encerrados')
+ROTULOS_GRUPO = {'ativos': 'Ativos', 'parados': f'Parados há mais de {PARADO_DIAS} dias',
+                 'encerrados': 'Encerrados'}
+# Abaixo desta largura do próprio widget, a aba vira coluna única com seletor e menu Mais.
+LARGURA_ESTREITA = 900
+LISTA_LARGURA = 330
+CAIXA_ALTURA = {False: 64, True: 48}
+# Segunda linha de cada item da lista (estado com glifo) e título do grupo sem o glifo de recolher.
+LINHA2 = Qt.ItemDataRole.UserRole + 1
+TITULO = Qt.ItemDataRole.UserRole + 2
 
 
 def linha_limpa(valor, maximo=LINHA_MAX):
@@ -247,6 +262,44 @@ def provedor_curto(c):
     return NOMES_PROVEDOR.get(c.get('provedor'), 'provedor sem dado')
 
 
+def parado_antigo(c, agora):
+    """Sem `atualizado` válido conta como parado há muito tempo."""
+    segundos = instante(c)
+    return segundos is None or agora.timestamp() - segundos > PARADO_DIAS * 86400
+
+
+def agrupar(lista, agora):
+    """Ativos, parados há mais de 7 dias e encerrados, cada grupo na ordem de `ordenar`."""
+    grupos = {nome: [] for nome in GRUPOS}
+    for c in ordenar(lista):
+        chave = estado_coordenador(c)
+        if chave == 'encerrada':
+            grupos['encerrados'].append(c)
+        elif chave in ('retomada', 'parado') and parado_antigo(c, agora):
+            grupos['parados'].append(c)
+        else:
+            grupos['ativos'].append(c)
+    return grupos
+
+
+def titulo_grupo(nome, grupos):
+    return f'{ROTULOS_GRUPO[nome]} ({len(grupos[nome])})'
+
+
+def faixa_voce(lista):
+    """Texto da faixa "Só você faz"; vazio quando nenhum coordenador espera o dono.
+
+    O contrato versão 1 não informa commits locais não enviados: o texto fala só da resposta.
+    """
+    esperando = [nome_projeto(c) for c in ordenar(lista) if estado_coordenador(c) == 'aguardando']
+    if not esperando:
+        return ''
+    if len(esperando) == 1:
+        return f'{ICONES["Bloqueada"]} Só você faz: responder ao coordenador de {esperando[0]}'
+    return (f'{ICONES["Bloqueada"]} Só você faz: responder a {len(esperando)} coordenadores '
+            f'({", ".join(esperando)})')
+
+
 def quando_curto(c):
     """"há N" do `atualizado`; None quando a idade não diz nada útil."""
     if instante(c) is None:
@@ -256,7 +309,7 @@ def quando_curto(c):
 
 
 class TextoOndeParou(QPlainTextEdit):
-    """Texto puro, só de leitura; cresce com o conteúdo até ONDE_ALTURA_MAX e depois rola."""
+    """Texto puro, só de leitura, na altura do texto; a rolagem é a do meio do painel, uma só."""
 
     def __init__(self):
         super().__init__()
@@ -267,20 +320,97 @@ class TextoOndeParou(QPlainTextEdit):
                                      | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         self.setTabChangesFocus(True)
         self.setAccessibleName('Onde parou do coordenador')
-        self.setMaximumHeight(ONDE_ALTURA_MAX)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().documentLayout().documentSizeChanged.connect(lambda *_: self.updateGeometry())
 
     def sizeHint(self):
-        # No QPlainTextDocumentLayout, a altura do documento é contada em linhas.
-        linhas = max(1, int(self.document().size().height()))
-        margens = self.contentsMargins()
-        altura = (linhas * self.fontMetrics().lineSpacing() + int(2 * self.document().documentMargin())
-                  + margens.top() + margens.bottom() + 4)
-        return QSize(super().sizeHint().width(), min(ONDE_ALTURA_MAX, altura))
+        # A linha real do documento é fracionária; somar a altura dos blocos evita sobrar rolagem interna.
+        total = 0.0
+        bloco = self.document().firstBlock()
+        while bloco.isValid():
+            total += self.blockBoundingRect(bloco).height()
+            bloco = bloco.next()
+        total = max(total, self.fontMetrics().lineSpacing())
+        moldura = self.height() - self.viewport().height() if self.viewport().height() > 0 else 0
+        moldura = max(moldura, self.contentsMargins().top() + self.contentsMargins().bottom())
+        altura = math.ceil(total + 2 * self.document().documentMargin()) + moldura + 2
+        return QSize(super().sizeHint().width(), altura)
 
     def minimumSizeHint(self):
         return QSize(super().minimumSizeHint().width(), self.sizeHint().height())
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.updateGeometry()
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        # A largura muda as quebras de linha, e a moldura só se conhece depois do primeiro desenho.
+        if self.sizeHint().height() != self.height():
+            self.updateGeometry()
+
+
+class LinhaDupla(QStyledItemDelegate):
+    """Coordenador e tarefa em duas linhas: nome e, embaixo, glifo e estado; corta com reticências.
+
+    O texto do item continua no modelo (coluna 0, coluna 1 escondida e LINHA2) para leitores de tela.
+    """
+    MARGEM = 8
+
+    def __init__(self, coluna):
+        super().__init__(coluna.arvore)
+        self.coluna = coluna
+
+    @staticmethod
+    def menor(fonte):
+        fonte = QFont(fonte)
+        fonte.setPixelSize(13)
+        return fonte
+
+    def item(self, indice):
+        item = self.coluna.arvore.itemFromIndex(indice)
+        chave = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        return item if chave and chave[0] != 'grupo' and indice.column() == 0 else None
+
+    def sizeHint(self, opcao, indice):
+        dica = super().sizeHint(opcao, indice)
+        if self.item(indice) is None:
+            return dica
+        altura = (2 * self.MARGEM + QFontMetrics(opcao.font).lineSpacing()
+                  + QFontMetrics(self.menor(opcao.font)).lineSpacing())
+        return QSize(dica.width(), altura)
+
+    def paint(self, pintor, opcao, indice):
+        item = self.item(indice)
+        if item is None:
+            super().paint(pintor, opcao, indice)
+            return
+        opt = QStyleOptionViewItem(opcao)
+        self.initStyleOption(opt, indice)
+        opt.text = ''
+        estilo = opt.widget.style() if opt.widget else QApplication.style()
+        estilo.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, pintor, opt.widget)
+        texto, primaria, suave = self.coluna.cores()
+        selecionado = bool(opt.state & QStyle.StateFlag.State_Selected)
+        tarefa = item.data(0, Qt.ItemDataRole.UserRole)[0] == 'tarefa'
+        area = opt.rect.adjusted(6, self.MARGEM, -4, -self.MARGEM)
+        pintor.save()
+        metrica = QFontMetrics(opt.font)
+        pintor.setFont(opt.font)
+        pintor.setPen(QColor(primaria if selecionado else texto))
+        topo = area.adjusted(0, 0, 0, -(area.height() - metrica.lineSpacing()))
+        pintor.drawText(topo, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                        metrica.elidedText(item.text(0), Qt.TextElideMode.ElideRight, area.width()))
+        fonte = self.menor(opt.font)
+        metrica2 = QFontMetrics(fonte)
+        pintor.setFont(fonte)
+        pintor.setPen(QColor(suave) if tarefa else item.foreground(1).color())
+        baixo = area.adjusted(0, metrica.lineSpacing(), 0, 0)
+        pintor.drawText(baixo, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
+                        metrica2.elidedText(item.data(0, LINHA2) or '', Qt.TextElideMode.ElideRight, area.width()))
+        pintor.restore()
 
 
 class RotuloCortado(QLabel):
@@ -540,6 +670,10 @@ class Coordenadores(QWidget):
         self.atual = None
         # Depois da primeira escolha, a lista nunca seleciona sozinha: uma escolha perdida fica vazia.
         self.ja_escolheu = False
+        # Horário de referência dos grupos; None usa o relógio.
+        self.agora = None
+        self.abertos = {'ativos': True, 'parados': False, 'encerrados': False}
+        self.estreito = None
         self.disponivel = False
         self.pendente = False
         self.fechando = False
@@ -558,112 +692,176 @@ class Coordenadores(QWidget):
         self.faixa_ultimo = FaixaUltimo()
         self.faixa_ultimo.hide()
         self.faixa_ultimo.botao.clicked.connect(self.ver_ultimo)
-        layout = QVBoxLayout(self)
+        externo = QVBoxLayout(self)
+        externo.setContentsMargins(0, 0, 0, 0)
+        self.conteudo = QWidget()
+        layout = QVBoxLayout(self.conteudo)
         layout.setContentsMargins(0, 0, 12, 0)
+        layout.setSpacing(8)
         topo = QHBoxLayout()
         titulo = self.rotulo('coord_titulo')
         titulo.setText('Coordenadores')
-        topo.addWidget(titulo, 1)
+        titulo.setWordWrap(False)
+        topo.addWidget(titulo)
+        self.status = self.rotulo('coord_status')
+        topo.addWidget(self.status, 1)
+        # A janela põe o botão na barra de comandos do topo.
         self.novo = QPushButton('Novo coordenador')
         self.novo.setToolTip('Escolhe projeto e provedor e abre o coordenador. Atalho: Ctrl+N.')
         self.novo.clicked.connect(self.novo_coordenador)
         layout.addLayout(topo)
-        self.status = self.rotulo('coord_status')
-        layout.addWidget(self.status)
+        self.faixa_voce = self.rotulo('faixa')
+        self.faixa_voce.setAccessibleName('Só você faz')
+        self.faixa_voce.hide()
+        layout.addWidget(self.faixa_voce)
+        self.resultado = self.rotulo('coord_aviso')
+        self.resultado.hide()
+        layout.addWidget(self.resultado)
+        self.seletor = QComboBox()
+        self.seletor.setAccessibleName('Coordenador')
+        self.seletor.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.seletor.setMinimumContentsLength(12)
+        self.seletor.currentIndexChanged.connect(self.escolher_seletor)
+        layout.addWidget(self.seletor)
+        corpo = QHBoxLayout()
+        corpo.setSpacing(12)
+        layout.addLayout(corpo, 1)
         self.arvore = QTreeWidget()
-        self.arvore.setHeaderLabels(['Coordenador e tarefas', 'Estado'])
-        self.arvore.setColumnWidth(0, 260)
-        self.arvore.setColumnWidth(1, 240)
+        self.arvore.setColumnCount(2)
+        self.arvore.setHeaderHidden(True)
+        self.arvore.setColumnHidden(1, True)
+        self.arvore.setIndentation(14)
+        self.arvore.setRootIsDecorated(False)
+        self.arvore.setExpandsOnDoubleClick(False)
+        self.arvore.setFixedWidth(LISTA_LARGURA)
         self.arvore.setMinimumHeight(190)
         self.arvore.setAccessibleName('Coordenadores e as tarefas de cada um')
+        self.arvore.setItemDelegate(LinhaDupla(self))
         self.arvore.currentItemChanged.connect(self.escolher)
         self.arvore.itemActivated.connect(self.ativar)
-        self.arvore.itemClicked.connect(self.ativar)
-        layout.addWidget(self.arvore, 1)
+        self.arvore.itemClicked.connect(self.clicar)
+        self.arvore.itemExpanded.connect(self.grupo_mudou)
+        self.arvore.itemCollapsed.connect(self.grupo_mudou)
+        for tecla in ('Return', 'Enter', 'Space'):
+            atalho = QShortcut(QKeySequence(tecla), self.arvore)
+            atalho.setContext(Qt.ShortcutContext.WidgetShortcut)
+            atalho.activated.connect(self.tecla_lista)
+        corpo.addWidget(self.arvore)
+        direita = QVBoxLayout()
+        direita.setContentsMargins(0, 0, 0, 0)
         self.escolha = self.rotulo()
         self.escolha.setText('Escolha um coordenador na lista.')
-        layout.addWidget(self.escolha)
+        direita.addWidget(self.escolha)
         self.painel = QWidget()
         painel = QVBoxLayout(self.painel)
-        painel.setContentsMargins(0, 8, 0, 0)
+        painel.setContentsMargins(0, 0, 0, 0)
+        painel.setSpacing(8)
         self.nome = self.rotulo('coord_nome')
         painel.addWidget(self.nome)
         self.situacao = self.rotulo()
         painel.addWidget(self.situacao)
+        # Na coluna única a lista some; as tarefas do coordenador aparecem aqui.
+        self.tarefas = self.rotulo('coord_hora')
+        painel.addWidget(self.tarefas)
+        acoes = QHBoxLayout()
+        acoes.setSpacing(8)
+        self.retomar = definir_tipo(QPushButton('Retomar'), 'principal')
+        self.retomar.setAccessibleName('Retomar atuação do coordenador')
+        self.retomar.clicked.connect(self.retomar_atuacao)
+        self.ir = QPushButton('Ir para a janela')
+        self.ir.setToolTip('Foca a janela do coordenador. Atalho: Alt+J.')
+        self.ir.clicked.connect(self.ir_para_janela)
+        self.finalizar = QPushButton('Finalizar atuação')
+        self.finalizar.clicked.connect(self.finalizar_atuacao)
+        self.atualizar_dados = QPushButton('Atualizar')
+        self.atualizar_dados.setAccessibleName('Atualizar a lista de coordenadores')
+        self.atualizar_dados.setToolTip('Consulta o Core de novo, sem perder a seleção.')
+        self.atualizar_dados.clicked.connect(self.atualizar_agora)
+        self.mais = QToolButton()
+        self.mais.setObjectName('coord_mais')
+        self.mais.setText('Mais ▾')
+        self.mais.setAccessibleName('Mais ações do coordenador')
+        self.mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.menu = QMenu(self.mais)
+        self.mais.setMenu(self.menu)
+        for b in (self.retomar, self.ir, self.finalizar, self.atualizar_dados, self.mais):
+            acoes.addWidget(b)
+        acoes.addStretch()
+        painel.addLayout(acoes)
+        self.aviso = self.rotulo('coord_aviso')
+        painel.addWidget(self.aviso)
+        # Meio do painel, entre as ações e a caixa: "Onde parou" e os dados do registro, com rolagem própria.
+        self.meio = QWidget()
+        meio = QVBoxLayout(self.meio)
+        meio.setContentsMargins(0, 0, 0, 0)
+        meio.setSpacing(6)
         self.onde_titulo = self.rotulo('coord_secao')
-        painel.addWidget(self.onde_titulo)
-        self.onde_texto = TextoOndeParou()
-        painel.addWidget(self.onde_texto)
+        meio.addWidget(self.onde_titulo)
         self.onde_em = self.rotulo('coord_hora')
-        painel.addWidget(self.onde_em)
+        meio.addWidget(self.onde_em)
+        self.onde_texto = TextoOndeParou()
+        meio.addWidget(self.onde_texto)
         self.ultima = self.rotulo('coord_linha')
         self.ultima.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                             | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         # Depois das flags, que deixam o rótulo só com foco por clique e o tiram do Tab.
         self.ultima.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.ultima.setAccessibleName('Última linha do coordenador')
-        painel.addWidget(self.ultima)
+        meio.addWidget(self.ultima)
+        horas = QHBoxLayout()
+        horas.setSpacing(16)
         self.atualizado = self.rotulo('coord_hora')
-        painel.addWidget(self.atualizado)
+        horas.addWidget(self.atualizado)
         self.consultada = self.rotulo('coord_hora')
-        painel.addWidget(self.consultada)
-        self.contagem = self.rotulo('coord_contagem')
-        painel.addWidget(self.contagem)
-        self.aviso = self.rotulo('coord_aviso')
-        painel.addWidget(self.aviso)
-        self.atualizar_dados = QPushButton('Atualizar')
-        self.atualizar_dados.setAccessibleName('Atualizar a lista de coordenadores')
-        self.atualizar_dados.setToolTip('Consulta o Core de novo, sem perder a seleção.')
-        self.atualizar_dados.clicked.connect(self.atualizar_agora)
-        painel.addWidget(self.atualizar_dados)
+        horas.addWidget(self.consultada)
+        horas.addStretch()
+        meio.addLayout(horas)
+        self.contagem = self.rotulo('coord_hora')
+        meio.addWidget(self.contagem)
+        meio.addStretch()
+        self.rolagem_meio = QScrollArea()
+        self.rolagem_meio.setWidgetResizable(True)
+        self.rolagem_meio.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.rolagem_meio.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.rolagem_meio.setWidget(self.meio)
+        # Sem altura preferida: o meio fica com a sobra entre o topo e a base, nunca abaixo do mínimo.
+        self.rolagem_meio.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        self.rolagem_meio.setMinimumHeight(MEIO_ALTURA_MIN)
+        painel.addWidget(self.rolagem_meio, 1)
+        base = QHBoxLayout()
+        base.setSpacing(8)
         self.caixa = QPlainTextEdit()
         self.caixa.setTabChangesFocus(True)
         self.caixa.setAccessibleName('Mensagem para o coordenador')
-        painel.addWidget(QLabel('Mensagem para o coordenador'))
-        self.caixa.setPlaceholderText('Escreva com calma. Ctrl+Enter copia o texto e leva à janela; '
+        self.caixa.setPlaceholderText('Mensagem para o coordenador. Ctrl+Enter copia o texto e leva à janela; '
                                       'lá você cola e aperta Enter.')
-        self.caixa.setMaximumHeight(140)
+        self.caixa.setFixedHeight(CAIXA_ALTURA[False])
         self.caixa.textChanged.connect(self.editar)
-        painel.addWidget(self.caixa)
-        botoes = QVBoxLayout()
+        base.addWidget(self.caixa, 1)
         self.copiar = definir_tipo(QPushButton('Copiar e ir para a janela'), 'principal')
         self.copiar.setToolTip('Põe o texto na área de transferência e foca a janela. Nada é enviado. '
                                'Atalho: Ctrl+Enter na caixa.')
         self.copiar.clicked.connect(self.copiar_e_ir)
-        botoes.addWidget(self.copiar)
-        self.ir = QPushButton('Ir para a janela')
-        self.ir.setToolTip('Foca a janela do coordenador. Atalho: Alt+J.')
-        self.ir.clicked.connect(self.ir_para_janela)
-        botoes.addWidget(self.ir)
-        painel.addLayout(botoes)
-        ciclo = QHBoxLayout()
-        self.retomar = QPushButton('Retomar')
-        self.retomar.setAccessibleName('Retomar atuação do coordenador')
-        self.retomar.clicked.connect(self.retomar_atuacao)
-        ciclo.addWidget(self.retomar)
-        self.finalizar = QPushButton('Finalizar atuação')
-        self.finalizar.clicked.connect(self.finalizar_atuacao)
-        ciclo.addWidget(self.finalizar)
-        painel.addLayout(ciclo)
+        base.addWidget(self.copiar, 0, Qt.AlignmentFlag.AlignBottom)
+        painel.addLayout(base)
         self.copia = self.rotulo('coord_copia')
+        self.copia.hide()
         painel.addWidget(self.copia)
-        self.resultado = self.rotulo('coord_aviso')
-        layout.addWidget(self.resultado)
+        direita.addWidget(self.painel, 1)
+        corpo.addLayout(direita, 1)
         rolagem = QScrollArea()
         rolagem.setWidgetResizable(True)
         rolagem.setFrameShape(QScrollArea.Shape.NoFrame)
-        rolagem.setWidget(self.painel)
+        rolagem.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        rolagem.setWidget(self.conteudo)
         self.rolagem_painel = rolagem
-        layout.addWidget(rolagem, 2)
-        QWidget.setTabOrder(self.novo, self.arvore)
-        QWidget.setTabOrder(self.arvore, self.onde_texto)
-        QWidget.setTabOrder(self.onde_texto, self.ultima)
-        QWidget.setTabOrder(self.ultima, self.atualizar_dados)
-        QWidget.setTabOrder(self.atualizar_dados, self.caixa)
-        QWidget.setTabOrder(self.caixa, self.copiar)
-        QWidget.setTabOrder(self.copiar, self.ir)
-        QWidget.setTabOrder(self.ir, self.retomar)
-        QWidget.setTabOrder(self.retomar, self.finalizar)
+        externo.addWidget(rolagem)
+        for antes, depois in ((self.novo, self.seletor), (self.seletor, self.arvore), (self.arvore, self.retomar),
+                              (self.retomar, self.ir), (self.ir, self.finalizar),
+                              (self.finalizar, self.atualizar_dados), (self.atualizar_dados, self.mais),
+                              (self.mais, self.onde_texto), (self.onde_texto, self.ultima),
+                              (self.ultima, self.caixa), (self.caixa, self.copiar)):
+            QWidget.setTabOrder(antes, depois)
         for tecla in ('Ctrl+Return', 'Ctrl+Enter'):
             atalho = QShortcut(QKeySequence(tecla), self.caixa)
             atalho.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -696,7 +894,7 @@ class Coordenadores(QWidget):
         self.prazo_foco.timeout.connect(self.foco.kill)
         self.avisar(self.status, 'Simulação: coordenadores não são consultados.' if not janela.real
                     else 'Consultando os coordenadores.')
-        self.mostrar_painel()
+        self.ajustar()
 
     def rotulo(self, nome=''):
         rotulo = QLabel()
@@ -710,6 +908,8 @@ class Coordenadores(QWidget):
         if rotulo is self.resultado:
             self.aviso_saida = None
         rotulo.setText(mensagem)
+        if rotulo in (self.resultado, self.copia):
+            rotulo.setVisible(bool(mensagem))
         if rotulo.property('falha') != falha:
             rotulo.setProperty('falha', falha)
             rotulo.style().unpolish(rotulo)
@@ -740,9 +940,24 @@ class Coordenadores(QWidget):
             self.atualizar()
 
     def botao_atualizar(self):
-        c = self.coordenador(self.atual) if self.atual else None
-        self.atualizar_dados.setVisible(self.desatualizado and c is not None)
         self.atualizar_dados.setEnabled(self.janela.real and self.disponivel and not self.consulta.ocupada())
+        self.aplicar_acoes()
+
+    def aplicar_acoes(self):
+        """Retomar só em parado. Na coluna única, Ir, Finalizar e Atualizar vão para o menu Mais."""
+        c = self.coordenador(self.atual) if self.atual else None
+        parado = c is not None and estado_coordenador(c) == 'retomada'
+        self.retomar.setVisible(parado)
+        definir_tipo(self.copiar, 'secundario' if parado else 'principal')
+        self.menu.clear()
+        for botao, existe in ((self.ir, True), (self.finalizar, True),
+                              (self.atualizar_dados, self.desatualizado and c is not None)):
+            botao.setVisible(existe and not self.estreito)
+            if existe and self.estreito:
+                acao = self.menu.addAction(botao.text())
+                acao.setEnabled(botao.isEnabled())
+                acao.triggered.connect(lambda _=False, b=botao: b.click())
+        self.mais.setVisible(bool(self.estreito) and c is not None and not self.menu.isEmpty())
 
     def registrar_consulta_valida(self):
         self.ultima_valida = datetime.now().astimezone()
@@ -792,32 +1007,126 @@ class Coordenadores(QWidget):
 
     # Lista ------------------------------------------------------------------
 
+    def instante_atual(self):
+        return self.agora or datetime.now().astimezone()
+
     def mostrar_lista(self, lista):
         anterior = self.chave()
-        lista = ordenar(lista)
-        self.lista = lista
+        if anterior is not None and anterior[0] == 'grupo':
+            anterior = ('coord', self.atual) if self.atual else None
+        self.lista = ordenar(lista)
+        grupos = agrupar(self.lista, self.instante_atual())
         self.arvore.blockSignals(True)
         self.arvore.clear()
         self.itens = {}
-        for c in lista:
-            chave, glifo, rotulo, _ = rotulo_coordenador(c)
-            item = QTreeWidgetItem(self.arvore, [f'{nome_projeto(c)} · {provedor(c)}', f'{glifo} {rotulo}'])
-            item.setData(0, Qt.ItemDataRole.UserRole, ('coord', c['sessao']))
-            item.setData(1, Qt.ItemDataRole.UserRole, chave)
-            self.itens[('coord', c['sessao'])] = item
-            for t in c['tarefas']:
-                filho = QTreeWidgetItem(item, [t['sessao'], self.estado_tarefa(t)])
-                filho.setData(0, Qt.ItemDataRole.UserRole, ('tarefa', t['sessao'], c['sessao']))
-                self.itens[('tarefa', t['sessao'], c['sessao'])] = filho
-            item.setExpanded(True)
+        negrito = QFont(self.arvore.font())
+        negrito.setBold(True)
+        for nome in self.grupos_mostrados(grupos):
+            grupo = QTreeWidgetItem(self.arvore)
+            grupo.setData(0, Qt.ItemDataRole.UserRole, ('grupo', nome))
+            grupo.setData(0, TITULO, titulo_grupo(nome, grupos))
+            grupo.setFont(0, negrito)
+            grupo.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.itens[('grupo', nome)] = grupo
+            for c in grupos[nome]:
+                chave, glifo, rotulo, _ = rotulo_coordenador(c)
+                nome_c = f'{nome_projeto(c)} · {provedor(c)}'
+                quando = idade(c['atualizado']).lower() if instante(c) is not None else 'sem horário'
+                item = QTreeWidgetItem(grupo, [nome_c, f'{glifo} {rotulo}'])
+                item.setData(0, Qt.ItemDataRole.UserRole, ('coord', c['sessao']))
+                item.setData(1, Qt.ItemDataRole.UserRole, chave)
+                self.linha2(item, f'{glifo} {rotulo} · {quando}')
+                self.itens[('coord', c['sessao'])] = item
+                for t in c['tarefas']:
+                    filho = QTreeWidgetItem(item, [t['sessao'], ''])
+                    filho.setData(0, Qt.ItemDataRole.UserRole, ('tarefa', t['sessao'], c['sessao']))
+                    self.estado_no_item(filho, t)
+                    self.itens[('tarefa', t['sessao'], c['sessao'])] = filho
+                item.setExpanded(True)
+            grupo.setExpanded(self.abertos[nome])
+            self.glifo_grupo(grupo)
         self.pintar()
-        if anterior in self.itens:
-            self.arvore.setCurrentItem(self.itens[anterior])
-        elif not self.ja_escolheu and self.arvore.topLevelItemCount():
+        alvo = self.itens.get(anterior)
+        if alvo is None and not self.ja_escolheu and grupos['ativos']:
             # Escolha que sumiu não pula para outro coordenador: a caixa e o envio iriam junto.
-            self.arvore.setCurrentItem(self.arvore.topLevelItem(0))
+            alvo = self.itens[('coord', grupos['ativos'][0]['sessao'])]
+        if alvo is not None:
+            self.abrir_grupo_de(alvo)
+            self.arvore.setCurrentItem(alvo)
         self.arvore.blockSignals(False)
+        self.montar_seletor(grupos)
         self.escolher()
+
+    @staticmethod
+    def grupos_mostrados(grupos):
+        """Ativos sempre que há coordenador; parados e encerrados só quando têm algum."""
+        if not any(grupos.values()):
+            return ()
+        return tuple(nome for nome in GRUPOS if nome == 'ativos' or grupos[nome])
+
+    @staticmethod
+    def linha2(item, texto):
+        item.setData(0, LINHA2, texto)
+        inteiro = f'{item.text(0)}, {texto}'
+        item.setData(0, Qt.ItemDataRole.AccessibleTextRole, inteiro)
+        # A dica do Qt interpreta marcação; o texto vem do registro e vai como dado.
+        item.setToolTip(0, '<qt>' + html.escape(inteiro) + '</qt>')
+
+    @staticmethod
+    def glifo_grupo(grupo):
+        grupo.setText(0, ('▾ ' if grupo.isExpanded() else '▸ ') + grupo.data(0, TITULO))
+
+    def grupo_mudou(self, item):
+        chave = item.data(0, Qt.ItemDataRole.UserRole)
+        if chave and chave[0] == 'grupo':
+            self.abertos[chave[1]] = item.isExpanded()
+            self.glifo_grupo(item)
+
+    def abrir_grupo_de(self, item):
+        grupo = item
+        while grupo.parent() is not None:
+            grupo = grupo.parent()
+        chave = grupo.data(0, Qt.ItemDataRole.UserRole)
+        if grupo is not item and chave and chave[0] == 'grupo' and not grupo.isExpanded():
+            grupo.setExpanded(True)
+            self.abertos[chave[1]] = True
+            self.glifo_grupo(grupo)
+
+    def alternar_grupo(self, item):
+        item.setExpanded(not item.isExpanded())
+        self.grupo_mudou(item)
+
+    def clicar(self, item, *_):
+        chave = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if chave and chave[0] == 'grupo':
+            self.alternar_grupo(item)
+        else:
+            self.ativar(item)
+
+    def tecla_lista(self):
+        self.clicar(self.arvore.currentItem())
+
+    def montar_seletor(self, grupos):
+        self.seletor.blockSignals(True)
+        self.seletor.clear()
+        for nome in self.grupos_mostrados(grupos):
+            self.seletor.addItem(titulo_grupo(nome, grupos))
+            self.seletor.model().item(self.seletor.count() - 1).setEnabled(False)
+            for c in grupos[nome]:
+                _, glifo, rotulo, _ = rotulo_coordenador(c)
+                self.seletor.addItem(f'{glifo} {nome_projeto(c)} · {rotulo}', c['sessao'])
+        self.seletor.setCurrentIndex(self.seletor.findData(self.atual) if self.atual else -1)
+        self.seletor.blockSignals(False)
+
+    def escolher_seletor(self, indice):
+        sessao = self.seletor.itemData(indice)
+        if sessao and sessao != self.atual:
+            self.selecionar(sessao)
+
+    def primeiro_coordenador(self):
+        grupos = agrupar(self.lista, self.instante_atual())
+        primeiro = next((c for nome in GRUPOS for c in grupos[nome]), None)
+        return self.itens.get(('coord', primeiro['sessao'])) if primeiro else None
 
     def estado_tarefa(self, t):
         s = self.janela.sessoes.get(t['sessao'])
@@ -826,7 +1135,16 @@ class Coordenadores(QWidget):
             if s:
                 texto += ' · Último estado: ' + ROTULOS.get(estado_exibido(s), estado_exibido(s))
             return texto
-        return ROTULOS.get(estado_exibido(s), estado_exibido(s)) if s else SEM_DADO
+        if not s:
+            return f'? {SEM_DADO}'
+        estado = estado_exibido(s)
+        glifo = ICONES[FICHA_SESSAO[estado]] if estado in FICHA_SESSAO else '?'
+        return f'{glifo} {ROTULOS.get(estado, estado)}'
+
+    def estado_no_item(self, item, t):
+        texto = self.estado_tarefa(t)
+        item.setText(1, texto)
+        self.linha2(item, texto)
 
     def estados_das_tarefas(self):
         """Refaz o estado das tarefas penduradas quando a lista de sessões muda."""
@@ -834,7 +1152,23 @@ class Coordenadores(QWidget):
             for t in c['tarefas']:
                 item = self.itens.get(('tarefa', t['sessao'], c['sessao']))
                 if item is not None:
-                    item.setText(1, self.estado_tarefa(t))
+                    self.estado_no_item(item, t)
+        self.mostrar_tarefas()
+
+    def mostrar_tarefas(self):
+        c = self.coordenador(self.atual) if self.atual else None
+        self.tarefas.setVisible(bool(self.estreito) and c is not None)
+        if c is None:
+            self.tarefas.clear()
+            return
+        lista = ', '.join(f'{t["sessao"]} ({self.estado_tarefa(t)})' for t in c['tarefas'])
+        self.tarefas.setText(f'Tarefas: {lista}' if lista else 'Sem tarefas')
+
+    def cores(self):
+        """Texto, destaque e texto suave do tema atual, para a lista desenhada à mão."""
+        modo = 'light' if self.janela.modo.currentIndex() == 1 else 'dark'
+        fichas = self.janela.fichas[modo]
+        return fichas['texto'], fichas['primaria'], fichas['texto_suave']
 
     def pintar(self):
         modo = 'light' if self.janela.modo.currentIndex() == 1 else 'dark'
@@ -844,6 +1178,23 @@ class Coordenadores(QWidget):
                 continue
             ficha = ESTADOS_COORD[item.data(1, Qt.ItemDataRole.UserRole)][0]
             item.setForeground(1, QColor(ESTADOS[modo][ficha] if ficha else suave))
+        self.arvore.viewport().update()
+
+    # Largura ----------------------------------------------------------------
+
+    def ajustar(self):
+        estreito = self.width() < LARGURA_ESTREITA
+        if estreito == self.estreito:
+            return
+        self.estreito = estreito
+        self.arvore.setVisible(not estreito)
+        self.seletor.setVisible(estreito)
+        self.caixa.setFixedHeight(CAIXA_ALTURA[estreito])
+        self.mostrar_painel()
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self.ajustar()
 
     def chave(self):
         item = self.arvore.currentItem()
@@ -885,7 +1236,8 @@ class Coordenadores(QWidget):
 
     def escolher(self, *_):
         chave = self.chave()
-        if chave is not None:
+        if chave is not None and chave[0] != 'grupo':
+            self.abrir_grupo_de(self.arvore.currentItem())
             self.ja_escolheu = True
             sessao = chave[1] if chave[0] == 'coord' else chave[2]
             if sessao != self.atual:
@@ -893,8 +1245,8 @@ class Coordenadores(QWidget):
                 self.caixa.blockSignals(True)
                 self.caixa.setPlainText(self.rascunhos.get(sessao, ''))
                 self.caixa.blockSignals(False)
-                self.copia.clear()
-        elif self.atual is not None and self.coordenador(self.atual) is None:
+                self.avisar(self.copia, '')
+        elif chave is None and self.atual is not None and self.coordenador(self.atual) is None:
             self.atual = None
         self.mostrar_painel()
 
@@ -919,8 +1271,13 @@ class Coordenadores(QWidget):
     def mostrar_painel(self):
         c = self.coordenador(self.atual) if self.atual else None
         self.painel.setVisible(c is not None)
-        self.rolagem_painel.setVisible(c is not None)
         self.escolha.setVisible(c is None)
+        indice = self.seletor.findData(c['sessao']) if c else -1
+        if self.seletor.currentIndex() != indice:
+            self.seletor.blockSignals(True)
+            self.seletor.setCurrentIndex(indice)
+            self.seletor.blockSignals(False)
+        self.mostrar_tarefas()
         if self.aviso_saida is not None and (c is None or not c['viva'] or c.get('ciclo') != 'aberta'
                 or self.aviso_saida != (c['sessao'], c.get('atuacao_id'))):
             self.avisar(self.resultado, '')
@@ -993,6 +1350,9 @@ class Coordenadores(QWidget):
         """Só com a última consulta válida: com falha, o erro já aparece na coluna."""
         valida = self.ultima_valida is not None and not self.desatualizado
         self.faixa_ultimo.mostrar(ultimo_aberto(self.lista) if valida else None)
+        texto = faixa_voce(self.lista) if valida else ''
+        self.faixa_voce.setText(texto)
+        self.faixa_voce.setVisible(bool(texto))
 
     def ver_ultimo(self):
         item = self.itens.get(('coord', self.faixa_ultimo.sessao))
@@ -1001,20 +1361,23 @@ class Coordenadores(QWidget):
         self.janela.mostrar_coordenadores()
         self.selecionar(self.faixa_ultimo.sessao)
         self.arvore.scrollToItem(item)
-        alvo = self.onde_texto if not self.onde_texto.isHidden() else self.arvore
+        lista = self.seletor if self.estreito else self.arvore
+        alvo = self.onde_texto if not self.onde_texto.isHidden() else lista
+        self.rolagem_meio.ensureWidgetVisible(self.onde_titulo)
         self.rolagem_painel.ensureWidgetVisible(self.onde_titulo)
         alvo.setFocus()
 
     def editar(self):
         if self.atual:
             self.rascunhos[self.atual] = self.caixa.toPlainText()
-        self.copia.clear()
+        self.avisar(self.copia, '')
 
     def focar_lista(self):
         self.janela.mostrar_coordenadores()
-        self.arvore.setFocus()
-        if self.arvore.currentItem() is None and self.arvore.topLevelItemCount():
-            self.arvore.setCurrentItem(self.arvore.topLevelItem(0))
+        (self.seletor if self.estreito else self.arvore).setFocus()
+        primeiro = self.primeiro_coordenador()
+        if self.arvore.currentItem() is None and primeiro is not None:
+            self.arvore.setCurrentItem(primeiro)
 
     def focar_caixa(self):
         self.janela.mostrar_coordenadores()

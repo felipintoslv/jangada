@@ -31,7 +31,7 @@ from visual.fichas import carregar_com_diagnostico, ESTADOS, ICONES
 from operacional import Operacional
 from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa
 from rodadas import Rodadas
-from coordenadores import FAIXA, Coordenadores
+from coordenadores import FICHA_SESSAO, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
 from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, InspetorRolavel, LinhaTempo,
                        cores_interacao, definir_tipo, folha_de_estilo, marca, misturar, separador, texto_estado)
@@ -105,8 +105,6 @@ GRUPOS = {'aguardando': 'Precisa da sua resposta', 'interrompido': 'Interrompida
           'trabalhando': 'Em execução', 'concluido': 'Pronto para conferir'}
 PAPEL_GRUPO = Qt.ItemDataRole.UserRole + 1
 # Estado da sessão e a ficha de estado que dá cor e símbolo; fim de turno não é tarefa concluída.
-FICHA_SESSAO = {'aguardando': 'Bloqueada', 'trabalhando': 'Executando',
-                'concluido': 'Em revisão', 'interrompido': 'Falhou'}
 
 class NovaTarefa(QDialog):
 
@@ -480,13 +478,9 @@ class Janela(QMainWindow):
         self.faixa_cotas = FaixaCotas()
         self.cotas.ouvir(self.mostrar_cotas)
         layout.addWidget(self.faixa_cotas)
-        self.faixa = QLabel(FAIXA)
-        self.faixa.setObjectName('faixa')
-        self.faixa.setTextFormat(Qt.TextFormat.PlainText)
-        self.faixa.setWordWrap(True)
         self.coordenadores = Coordenadores(self)
         comandos.insertWidget(comandos.indexOf(self.nova), self.coordenadores.novo)
-        self.coordenadores.layout().insertWidget(0, self.faixa)
+        self.faixa = self.coordenadores.faixa_voce
         self.resumo = FaixaResumo()
         self.cartoes = {}
         for estado in ('aguardando', 'trabalhando', 'interrompido', 'concluido'):
@@ -791,6 +785,8 @@ class Janela(QMainWindow):
             self.area.insertWidget(0, self.coordenadores)
             self.area.setCollapsible(0, False)
             self.coordenadores.show()
+            # Na largura da coluna a aba já fica em coluna única, sem a largura mínima da lista.
+            self.coordenadores.resize(300, self.coordenadores.height())
             self.area.setSizes([300, self.width() - 350])
             self.divisor_sessoes.setSizes([500, 600])
         self.lista.setColumnHidden(1, estreita)
@@ -1272,14 +1268,24 @@ class Janela(QMainWindow):
             QLabel[semdado="true"] {{ color: {c['texto_suave']}; }}
             QLabel#rodadas_titulo {{ font-size: 16px; font-weight: 600; }}
             QLabel#rodadas_falta {{ font-size: 13px; color: {c['texto_suave']}; }}
-            QLabel#faixa {{ background: {c['superficie_elevada']}; padding: 6px 12px;
-                border-left: 4px solid {c['texto_suave']}; border-radius: 8px; }}
+            QLabel#faixa {{ background: {c['superficie_elevada']}; color: {c['texto']}; padding: 6px 12px;
+                border: 1px solid {interacao['contorno']}; border-left: 4px solid {c['atencao']};
+                border-radius: 8px; font-weight: 600; }}
             QLabel#faixa_cotas {{ background: {c['superficie_elevada']}; padding: 4px 12px;
                 border-left: 4px solid {c['texto_suave']}; border-radius: 8px; font-size: 13px; }}
             QLabel#coord_titulo, QLabel#coord_nome {{ font-size: 16px; font-weight: 600; }}
             QLabel#coord_hora {{ font-size: 13px; color: {c['texto_suave']}; }}
-            QLabel#coord_linha {{ font-family: 'JetBrains Mono'; background: {c['superficie_elevada']};
-                border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 8px; }}
+            QLabel#coord_linha {{ font-family: 'JetBrains Mono'; font-size: 12px; background: {c['superficie_elevada']};
+                border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 4px 8px; }}
+            QToolButton#coord_mais {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
+                border-radius: 8px; padding: 8px 12px; }}
+            QToolButton#coord_mais:hover {{ border: 1px solid {c['texto_suave']}; }}
+            QToolButton#coord_mais:focus {{ border: 2px solid {c['primaria']}; }}
+            QToolButton#coord_mais::menu-indicator {{ image: none; width: 0; }}
+            QMenu {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']}; padding: 4px; }}
+            QMenu::item {{ padding: 6px 16px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {interacao['selecionado']}; color: {c['primaria']}; }}
+            QMenu::item:disabled {{ color: {c['texto_suave']}; }}
             QLabel#coord_linha:focus {{ border: 2px solid {c['primaria']}; }}
             QLabel#coord_aviso, QLabel#coord_secao {{ font-weight: 600; }}
             QPlainTextEdit#coord_onde {{ font-family: Inter; font-size: 14px; background: {c['superficie_elevada']};

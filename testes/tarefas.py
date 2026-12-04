@@ -44,6 +44,7 @@ from central import encaminhar, receber
 from dados import LIMITE, barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo_barra
 from argparse import Namespace
 APP = QApplication([])
+AGORA_COORDENADORES = datetime.fromisoformat('2026-12-02T10:00:00-03:00')
 GIT = shutil.which('git')
 
 def aguardar(condicao):
@@ -131,6 +132,8 @@ class Interface(unittest.TestCase):
         self.lista.write_text('aguardando\tprojeto--um\t/tmp/projeto\thoje\tagente/um\tTarefa um\ntrabalhando\tprojeto--dois\t/tmp/projeto\thoje\tagente/dois\tTarefa dois\n')
         (self.raiz / 'apresentacao.json').write_text(json.dumps({'agente': 'codex', 'tarefa': "<img src='https://exemplo/imagem'>", 'raiz': '/tmp/projeto', 'mensagem': '<b>Texto puro</b>'}))
         self.janela = Janela(True, self.raiz, self.estado)
+        # Grupos dos coordenadores com relógio fixo: "parado há mais de 7 dias" não muda com a data do teste.
+        self.janela.coordenadores.agora = AGORA_COORDENADORES
         self.janela.e_git = lambda _: True
         self.janela.timer.stop()
         self.janela.cotas.parar_repeticao()
@@ -295,10 +298,17 @@ class Interface(unittest.TestCase):
         self.janela.abas.setCurrentWidget(self.janela.rodadas)
         aguardar(lambda: not any(c.ocupada() for c in self.janela.rodadas.consultas))
         APP.processEvents()
-        self.assertGreaterEqual(coluna.arvore.height(), 190)
+        # Na coluna de 300 px a aba fica em coluna única: o seletor faz o papel da lista.
+        self.assertTrue(coluna.estreito)
+        self.assertTrue(coluna.seletor.isVisible())
         self.assertGreaterEqual(self.janela.rodadas.tabela.height(), 160)
         self.assertGreaterEqual(self.janela.rodadas.parecer.height(), 140)
-        self.assertTrue(any(r.text() == 'Mensagem para o coordenador' for r in coluna.painel.findChildren(QLabel)))
+        self.assertEqual(coluna.caixa.accessibleName(), 'Mensagem para o coordenador')
+        self.assertTrue(coluna.caixa.placeholderText().startswith('Mensagem para o coordenador'))
+        self.janela.resize(1200, 780)
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.assertGreaterEqual(coluna.arvore.height(), 190)
 
     def git(self, pasta, *argumentos):
         return subprocess.run([GIT, '-C', str(pasta), *argumentos], capture_output=True, text=True, check=True).stdout.strip()
@@ -1640,7 +1650,7 @@ class Interface(unittest.TestCase):
         self.coordenadores_falsos(viva=True, ciclo='aberta', atuacao_id='opaco-1', retomavel=False)
         self.carregar_coordenadores()
         self.assertEqual(coluna.itens[('tarefa', 'projeto--um', 'horta--coordenador')].text(1),
-                         'Pronto para conferir')
+                         '⌕ Pronto para conferir')
 
     def test_ux01_aviso_legado_so_no_registro_afetado(self):
         coluna = self.atuacao_aberta()
@@ -1707,7 +1717,7 @@ class Interface(unittest.TestCase):
         self.coordenadores_falsos(viva=False, ciclo='aberta', atuacao_id='opaco-1', retomavel=False)
         self.carregar_coordenadores()
         self.assertFalse(coluna.status.property('falha'))
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
         self.assertIn('aguardando retomada', coluna.situacao.text())
         self.assertFalse(coluna.retomar.isEnabled())
         self.escolher_coordenador(coluna, 'caderno--coordenador')
@@ -2054,11 +2064,13 @@ while not (pasta / 'parar-clientes').exists():
         self.janela.show()
         QTest.qWaitForWindowExposed(self.janela)
         self.janela.activateWindow()
+        self.janela.resize(1200, 780)
         self.janela.mostrar_coordenadores()
+        APP.processEvents()
         for modo in (0, 1):
             self.janela.modo.setCurrentIndex(modo)
-            coluna.caixa.setFocus()
-            QTest.keyClick(coluna.caixa, Qt.Key.Key_Tab)
+            coluna.arvore.setFocus()
+            QTest.keyClick(coluna.arvore, Qt.Key.Key_Tab)
             self.assertIs(APP.focusWidget(), coluna.retomar)
             QTest.keyClick(coluna.retomar, Qt.Key.Key_Tab)
             self.assertIs(APP.focusWidget(), coluna.finalizar)
@@ -2100,14 +2112,14 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIn('Ainda não houve consulta válida', coluna.status.text())
         self.assertNotIn('Últimos dados preservados', coluna.status.text())
         self.assertIsNone(coluna.ultima_valida)
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 0)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 0)
         self.assertTrue(coluna.painel.isHidden())
-        self.assertTrue(coluna.atualizar_dados.isHidden())
+        self.assertFalse(self.atualizar_a_mao(coluna))
         self.restaurar_coordenadores()
         self.carregar_coordenadores()
         self.assertIsNotNone(coluna.ultima_valida)
         self.assertFalse(coluna.desatualizado)
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
 
     def test_ux02_detalhe_vira_ultima_situacao_conhecida_apos_falha_ou_resposta_invalida(self):
         self.coordenador_falso()
@@ -2116,7 +2128,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIn('esperando você', coluna.situacao.text())
         self.assertNotIn('Última situação conhecida', coluna.situacao.text())
         self.assertIn('O coordenador espera resposta no terminal.', coluna.aviso.text())
-        self.assertTrue(coluna.atualizar_dados.isHidden())
+        self.assertFalse(self.atualizar_a_mao(coluna))
         valida = coluna.ultima_valida
         self.assertIsNotNone(valida)
         self.assertEqual(coluna.consultada.text(), 'Última consulta válida: ' + valida.strftime('%d/%m/%Y %H:%M'))
@@ -2134,9 +2146,9 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertNotIn('espera resposta', coluna.aviso.text())
                 self.assertTrue(coluna.consultada.text().startswith('Última consulta válida: '))
                 self.assertIn('Atualizado em 17/10/2026', coluna.atualizado.text())
-                self.assertFalse(coluna.atualizar_dados.isHidden())
+                self.assertTrue(self.atualizar_a_mao(coluna))
                 self.assertTrue(coluna.atualizar_dados.isEnabled())
-                self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+                self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
                 self.assertTrue(coluna.status.property('falha'))
 
     def test_ux02_falhas_repetidas_nao_mudam_o_horario_da_ultima_consulta_valida(self):
@@ -2165,7 +2177,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(coluna.desatualizado)
         self.assertNotIn('Última situação conhecida', coluna.situacao.text())
         self.assertNotIn('Não foi possível confirmar', coluna.aviso.text())
-        self.assertTrue(coluna.atualizar_dados.isHidden())
+        self.assertFalse(self.atualizar_a_mao(coluna))
         self.assertFalse(coluna.status.property('falha'))
 
     def test_ux02_trocar_a_selecao_mantem_o_aviso_certo(self):
@@ -2176,14 +2188,14 @@ while not (pasta / 'parar-clientes').exists():
             self.escolher_coordenador(coluna, sessao)
             self.assertTrue(coluna.situacao.text().startswith('Última situação conhecida'))
             self.assertIn('Não foi possível confirmar', coluna.aviso.text())
-            self.assertFalse(coluna.atualizar_dados.isHidden())
+            self.assertTrue(self.atualizar_a_mao(coluna))
         self.assertIn('Este registro não informa o ciclo', coluna.aviso.text())
         self.restaurar_coordenadores()
         self.carregar_coordenadores()
         for sessao in ('horta--coordenador', 'caderno--coordenador'):
             self.escolher_coordenador(coluna, sessao)
             self.assertNotIn('Última situação conhecida', coluna.situacao.text())
-            self.assertTrue(coluna.atualizar_dados.isHidden())
+            self.assertFalse(self.atualizar_a_mao(coluna))
 
     def test_ux02_atualizar_usa_a_consulta_unica_e_preserva_a_selecao(self):
         coluna = self.atuacao_aberta()
@@ -2200,7 +2212,7 @@ while not (pasta / 'parar-clientes').exists():
         aguardar(lambda: not coluna.consulta.ocupada())
         self.assertFalse(coluna.desatualizado)
         self.assertEqual(coluna.chave(), ('coord', 'horta--coordenador'))
-        self.assertTrue(coluna.atualizar_dados.isHidden())
+        self.assertFalse(self.atualizar_a_mao(coluna))
         self.assertFalse(coluna.pendente)
         (self.raiz / 'coordenadores-espera').unlink()
 
@@ -2218,8 +2230,8 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(coluna.desatualizado)
         self.assertIsNone(coluna.atual)
         self.assertTrue(coluna.painel.isHidden())
-        self.assertTrue(coluna.atualizar_dados.isHidden())
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 1)
+        self.assertFalse(self.atualizar_a_mao(coluna))
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 1)
         self.assertFalse(coluna.status.property('falha'))
         # A consulta seguinte também não escolhe outro coordenador no lugar do que sumiu.
         self.carregar_coordenadores()
@@ -2262,7 +2274,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertTrue(coluna.desatualizado)
         self.assertIn('Comando jangada-agentes não encontrado.', coluna.status.text())
         self.assertTrue(coluna.situacao.text().startswith('Última situação conhecida'))
-        self.assertFalse(coluna.atualizar_dados.isHidden())
+        self.assertTrue(self.atualizar_a_mao(coluna))
         self.assertEqual(coluna.ultima_valida, valida)
 
     def test_ux02_reconferencia_que_falha_marca_dado_atual_como_antigo(self):
@@ -2280,7 +2292,7 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertEqual(coluna.ultima_valida, valida)
                 self.assertIn('Não foi possível reconferir', coluna.resultado.text())
                 self.assertTrue(coluna.situacao.text().startswith('Última situação conhecida'))
-                self.assertFalse(coluna.atualizar_dados.isHidden())
+                self.assertTrue(self.atualizar_a_mao(coluna))
 
     def test_ux02_core_sem_consulta_zera_o_que_a_central_sabia(self):
         coluna = self.atuacao_aberta()
@@ -2290,7 +2302,7 @@ while not (pasta / 'parar-clientes').exists():
         coluna.sem_core()
         self.assertFalse(coluna.desatualizado)
         self.assertIsNone(coluna.ultima_valida)
-        self.assertTrue(coluna.atualizar_dados.isHidden())
+        self.assertFalse(self.atualizar_a_mao(coluna))
 
     def test_core_anterior_ou_campos_ausentes_preserva_acoes_antigas(self):
         for ausente in ('ciclo', 'atuacao_id', 'retomavel'):
@@ -2341,13 +2353,28 @@ while not (pasta / 'parar-clientes').exists():
         coluna.arvore.setCurrentItem(coluna.itens[('coord', sessao)])
         return coluna
 
+    @staticmethod
+    def coordenadores_na_lista(coluna):
+        """Sessões dos coordenadores na ordem da lista, grupo a grupo."""
+        sessoes = []
+        for i in range(coluna.arvore.topLevelItemCount()):
+            grupo = coluna.arvore.topLevelItem(i)
+            sessoes += [grupo.child(j).data(0, Qt.ItemDataRole.UserRole)[1] for j in range(grupo.childCount())]
+        return sessoes
+
+    @staticmethod
+    def atualizar_a_mao(coluna):
+        """Atualizar fica solto na aba larga e no menu Mais na coluna única."""
+        return not coluna.atualizar_dados.isHidden() or 'Atualizar' in [a.text() for a in coluna.menu.actions()]
+
     def textos_coluna(self, coluna):
         textos = [r.text() for r in coluna.findChildren(QLabel)]
-        for i in range(coluna.arvore.topLevelItemCount()):
-            item = coluna.arvore.topLevelItem(i)
-            textos += [item.text(0), item.text(1)]
-            textos += [item.child(j).text(k) for j in range(item.childCount()) for k in (0, 1)]
-        return textos
+        pendentes = [coluna.arvore.topLevelItem(i) for i in range(coluna.arvore.topLevelItemCount())]
+        while pendentes:
+            item = pendentes.pop()
+            textos += [item.text(0), item.text(1), item.data(0, Qt.ItemDataRole.UserRole + 1) or '']
+            pendentes += [item.child(j) for j in range(item.childCount())]
+        return textos + [coluna.seletor.itemText(i) for i in range(coluna.seletor.count())]
 
     def test_coordenador_vivo_sem_sinal_antigo_mostra_idade(self):
         """Esc ou erro do provedor não chamam hook: o registro fica em trabalhando."""
@@ -2390,7 +2417,7 @@ while not (pasta / 'parar-clientes').exists():
         self.coordenador_falso()
         self.coordenadores_falsos()
         coluna = self.carregar_coordenadores()
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
         horta = coluna.itens[('coord', 'horta--coordenador')]
         caderno = coluna.itens[('coord', 'caderno--coordenador')]
         self.assertEqual(horta.text(0), 'horta · Claude')
@@ -2398,7 +2425,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(caderno.text(1), '↻ trabalhando')
         self.assertEqual([horta.child(0).text(0)], ['projeto--um'])
         self.assertEqual([caderno.child(i).text(0) for i in range(2)], ['projeto--dois', 'caderno--antiga'])
-        self.assertEqual(horta.child(0).text(1), 'Precisa da sua resposta')
+        self.assertEqual(horta.child(0).text(1), 'Ⅱ Precisa da sua resposta')
         self.assertIn('Sem sessão ativa', caderno.child(1).text(1))
         escuro = janela.ESTADOS['light' if self.janela.modo.currentIndex() else 'dark']['Bloqueada']
         self.assertEqual(horta.foreground(1).color().name(), escuro)
@@ -2505,11 +2532,14 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIs(APP.focusWidget(), coluna.caixa)
         QTest.keyClick(coluna.caixa, Qt.Key.Key_Tab)
         self.assertIs(APP.focusWidget(), coluna.copiar)
-        QTest.keyClick(coluna.copiar, Qt.Key.Key_Tab)
-        self.assertIs(APP.focusWidget(), coluna.ir)
+        # Ordem visual: lista, ações do topo, onde parou, última linha, caixa e Copiar.
         coluna.arvore.setFocus()
         QTest.keyClick(coluna.arvore, Qt.Key.Key_Tab)
+        self.assertIs(APP.focusWidget(), coluna.ir)
+        QTest.keyClick(coluna.ir, Qt.Key.Key_Tab)
         self.assertIs(APP.focusWidget(), coluna.ultima)
+        QTest.keyClick(coluna.ultima, Qt.Key.Key_Tab)
+        self.assertIs(APP.focusWidget(), coluna.caixa)
         QTest.keyClick(self.janela, Qt.Key.Key_J, Qt.KeyboardModifier.AltModifier)
         aguardar(lambda: (self.raiz / 'acao.json').exists() and coluna.foco.state() == QProcess.ProcessState.NotRunning)
         self.assertEqual(json.loads((self.raiz / 'acao.json').read_text())[0], '--focar')
@@ -2612,7 +2642,7 @@ while not (pasta / 'parar-clientes').exists():
             dict(versao=1, coordenadores=[horta, novo, futuro])))
         coluna = self.carregar_coordenadores()
         self.assertNotIn('Saída inválida', coluna.status.text())
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 3)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 3)
         self.assertEqual(coluna.itens[('coord', 'mapa--coordenador')].text(0), 'mapa · agy (Hydrogen High)')
         self.assertEqual(coluna.itens[('coord', 'rio--coordenador')].text(0),
                          'rio · provedor não reconhecido por esta Central')
@@ -3462,11 +3492,11 @@ while not (pasta / 'parar-clientes').exists():
         coluna = self.carregar_coordenadores()
         self.assertEqual(coluna.status.text(), 'Coordenadores ainda não disponíveis no Core instalado.')
         self.assertFalse(coluna.status.property('falha'))
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 0)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 0)
         self.assertEqual(set(self.janela.sessoes), {'projeto--um', 'projeto--dois'})
         self.assertTrue(self.janela.abrir.isEnabled())
         self.assertFalse(any('None' in t for t in self.textos_coluna(coluna)))
-        self.assertIn('sem dado', self.janela.faixa.text())
+        self.assertTrue(self.janela.faixa.isHidden())
 
     def test_coordenadores_saida_invalida_e_tempo_esgotado(self):
         self.coordenador_falso()
@@ -3484,14 +3514,14 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertIn('Saída inválida', coluna.status.text())
                 self.assertIn(trecho, coluna.status.text())
                 self.assertTrue(coluna.status.property('falha'))
-                self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+                self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
         self.coordenadores_falsos()
         (self.raiz / 'coordenadores-espera').touch()
         coluna.consulta.prazo_ms = 200
         self.carregar_coordenadores()
         self.assertIn('Tempo esgotado', coluna.status.text())
         self.assertTrue(coluna.status.property('falha'))
-        self.assertEqual(coluna.arvore.topLevelItemCount(), 2)
+        self.assertEqual(len(self.coordenadores_na_lista(coluna)), 2)
 
     def test_coordenadores_nulos_e_ultima_linha_com_controle(self):
         self.coordenador_falso()
@@ -5287,11 +5317,22 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(coluna.onde_titulo.text(), 'Onde parou')
         self.assertEqual(coluna.onde_em.text(), 'Registrado em ' + rodadas.data('2026-12-01T09:30:00-03:00'))
         self.assertFalse(coluna.onde_em.isHidden())
-        # Ordem do painel: situação, onde parou, última linha.
-        painel = coluna.painel.layout()
-        self.assertLess(painel.indexOf(coluna.situacao), painel.indexOf(coluna.onde_titulo))
-        self.assertLess(painel.indexOf(coluna.onde_titulo), painel.indexOf(bloco))
-        self.assertLess(painel.indexOf(coluna.onde_em), painel.indexOf(coluna.ultima))
+        # Ordem do painel, de cima para baixo: situação, ações, onde parou, última linha e caixa.
+        self.janela.resize(1200, 780)
+        self.janela.show()
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        def topo(peca):
+            return peca.mapTo(coluna, peca.rect().topLeft()).y()
+        self.assertLess(topo(coluna.situacao), topo(coluna.ir))
+        self.assertLess(topo(coluna.ir), topo(coluna.onde_titulo))
+        self.assertLess(topo(coluna.onde_titulo), topo(coluna.onde_em))
+        self.assertLess(topo(coluna.onde_em), topo(bloco))
+        self.assertLess(topo(bloco), topo(coluna.ultima))
+        self.assertLess(topo(coluna.onde_titulo), topo(coluna.caixa))
+        # Onde parou e a última linha rolam no meio; a caixa fica fora dele, na base.
+        self.assertTrue(coluna.meio.isAncestorOf(coluna.ultima) and coluna.meio.isAncestorOf(bloco))
+        self.assertFalse(coluna.meio.isAncestorOf(coluna.caixa) or coluna.meio.isAncestorOf(coluna.ir))
         for quando in ('ontem', '2026-12-01T09:30:00', 'z' * 64):
             with self.subTest(quando=quando):
                 self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3',
@@ -5301,21 +5342,34 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertTrue(coluna.onde_em.isHidden())
                 self.assertNotIn('Registrado', coluna.onde_em.text())
 
-    def test_onde_parou_longo_rola_sem_esticar_o_painel(self):
+    def test_onde_parou_longo_rola_no_meio_e_a_caixa_fica_na_base(self):
         self.coordenador_falso()
         texto = '## O que falta\n' + '\n'.join(f'- etapa {i}' for i in range(60))
-        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou=texto))
+        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou=texto,
+                                                                atualizado='2026-12-01T10:00:00-03:00'))
         coluna = self.carregar_coordenadores()
-        self.janela.resize(1440, 900)
+        self.janela.resize(1200, 780)
         self.janela.show()
+        self.janela.mostrar_coordenadores()
         APP.processEvents()
-        from coordenadores import ONDE_ALTURA_MAX
-        self.assertLessEqual(coluna.onde_texto.height(), ONDE_ALTURA_MAX)
-        self.assertGreater(coluna.onde_texto.verticalScrollBar().maximum(), 0)
-        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3'))
+        self.assertFalse(coluna.estreito)
+        # Uma rolagem só, a do meio: o bloco tem a altura do texto e a aba inteira cabe.
+        self.assertEqual(coluna.onde_texto.verticalScrollBar().maximum(), 0)
+        self.assertGreater(coluna.rolagem_meio.verticalScrollBar().maximum(), 0)
+        self.assertEqual(coluna.rolagem_painel.verticalScrollBar().maximum(), 0)
+        # Ações no topo e caixa na base, visíveis sem rolar.
+        visivel = coluna.rolagem_painel.viewport().height()
+        base = coluna.caixa.mapTo(coluna.conteudo, coluna.caixa.rect().bottomLeft()).y()
+        self.assertLessEqual(base, visivel)
+        self.assertGreater(base, visivel - 60)
+        self.assertGreaterEqual(coluna.ir.mapTo(coluna.conteudo, coluna.ir.rect().topLeft()).y(), 0)
+        self.coordenadores_onde_parou(self.registro_coordenador('core', onde_parou='Falta a etapa 3',
+                                                                atualizado='2026-12-01T10:00:00-03:00'))
         self.carregar_coordenadores()
         APP.processEvents()
-        self.assertLess(coluna.onde_texto.height(), ONDE_ALTURA_MAX)
+        self.assertEqual(coluna.rolagem_meio.verticalScrollBar().maximum(), 0)
+        base = coluna.caixa.mapTo(coluna.conteudo, coluna.caixa.rect().bottomLeft()).y()
+        self.assertGreater(base, visivel - 60)
 
     def test_onde_parou_sem_registro_e_agy(self):
         self.coordenador_falso()
@@ -5362,8 +5416,7 @@ while not (pasta / 'parar-clientes').exists():
             self.registro_coordenador('sem-hora', atualizado=None),
             self.registro_coordenador('recente', atualizado='2026-11-30T23:00:00-03:00'))
         coluna = self.carregar_coordenadores()
-        ordem = [coluna.arvore.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)[1]
-                 for i in range(coluna.arvore.topLevelItemCount())]
+        ordem = self.coordenadores_na_lista(coluna)
         self.assertEqual(ordem, ['recente--coordenador', 'antiga--coordenador', 'sem-hora--coordenador',
                                  'fechada--coordenador'])
         self.assertEqual(coluna.chave(), ('coord', 'recente--coordenador'))
@@ -5377,6 +5430,264 @@ while not (pasta / 'parar-clientes').exists():
         mesma = '2026-11-30T10:00:00-03:00'
         lista = [self.registro_coordenador(n, atualizado=mesma) for n in ('b', 'a', 'c')]
         self.assertEqual([c['sessao'] for c in ordenar(lista)], ['b--coordenador', 'a--coordenador', 'c--coordenador'])
+
+    # Grupos, faixa "Só você faz" e coluna única (proposta A+C) ---------------
+
+    def grupos_da_lista(self, coluna):
+        """Título, se está aberto e as sessões de cada grupo, na ordem da lista."""
+        grupos = []
+        for i in range(coluna.arvore.topLevelItemCount()):
+            grupo = coluna.arvore.topLevelItem(i)
+            grupos.append((grupo.text(0), grupo.isExpanded(),
+                           [grupo.child(j).data(0, Qt.ItemDataRole.UserRole)[1] for j in range(grupo.childCount())]))
+        return grupos
+
+    @staticmethod
+    def sem_ciclo(registro):
+        """Registro de um Core sem os campos de ciclo."""
+        return {campo: valor for campo, valor in registro.items() if campo not in ('ciclo', 'atuacao_id', 'retomavel')}
+
+    def registros_dos_grupos(self):
+        r = self.registro_coordenador
+        return (r('ativo', estado='trabalhando', viva=True, retomavel=False, atualizado='2026-12-02T09:57:00-03:00'),
+                r('recente', atualizado='2026-11-30T10:00:00-03:00'),
+                r('limite', atualizado='2026-11-25T10:00:00-03:00'),
+                r('antigo', atualizado='2026-11-25T09:59:00-03:00'),
+                r('sem-hora', atualizado=None),
+                self.sem_ciclo(r('legado', atualizado='2026-11-01T10:00:00-03:00')),
+                r('fechada', ciclo='encerrada', retomavel=False, atualizado='2026-12-01T11:00:00-03:00'))
+
+    def test_grupos_ativos_parados_e_encerrados(self):
+        from coordenadores import agrupar, estado_coordenador
+        registros = self.registros_dos_grupos()
+        self.assertEqual(estado_coordenador(registros[5]), 'parado')
+        grupos = agrupar(registros, AGORA_COORDENADORES)
+        self.assertEqual({nome: [c['sessao'][:-len('--coordenador')] for c in lista] for nome, lista in grupos.items()},
+                         {'ativos': ['ativo', 'recente', 'limite'], 'parados': ['antigo', 'sem-hora', 'legado'],
+                          'encerrados': ['fechada']})
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(*registros)
+        coluna = self.carregar_coordenadores()
+        self.assertEqual(self.grupos_da_lista(coluna), [
+            ('▾ Ativos (3)', True, ['ativo--coordenador', 'recente--coordenador', 'limite--coordenador']),
+            ('▸ Parados há mais de 7 dias (3)', False,
+             ['antigo--coordenador', 'sem-hora--coordenador', 'legado--coordenador']),
+            ('▸ Encerrados (1)', False, ['fechada--coordenador'])])
+        grupo = coluna.itens[('grupo', 'parados')]
+        self.assertFalse(grupo.flags() & Qt.ItemFlag.ItemIsSelectable)
+        # Sem parados nem encerrados, só o grupo Ativos; sem coordenador, nenhum grupo.
+        self.coordenadores_onde_parou(registros[0])
+        self.carregar_coordenadores()
+        self.assertEqual(self.grupos_da_lista(coluna), [('▾ Ativos (1)', True, ['ativo--coordenador'])])
+        self.coordenadores_onde_parou()
+        self.carregar_coordenadores()
+        self.assertEqual(coluna.arvore.topLevelItemCount(), 0)
+        self.assertEqual(coluna.seletor.count(), 0)
+
+    def test_grupo_recolhido_abre_com_clique_teclado_e_escolha(self):
+        self.coordenador_falso()
+        self.coordenadores_onde_parou(*self.registros_dos_grupos())
+        coluna = self.carregar_coordenadores()
+        self.janela.resize(1200, 780)
+        self.janela.show()
+        QTest.qWaitForWindowExposed(self.janela)
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        parados = coluna.itens[('grupo', 'parados')]
+        coluna.clicar(parados)
+        self.assertTrue(parados.isExpanded())
+        self.assertTrue(parados.text(0).startswith('▾ '))
+        self.carregar_coordenadores()
+        parados = coluna.itens[('grupo', 'parados')]
+        self.assertTrue(parados.isExpanded(), 'o grupo aberto continua aberto entre consultas')
+        coluna.arvore.setFocus()
+        coluna.arvore.setCurrentItem(parados)
+        QTest.keyClick(coluna.arvore, Qt.Key.Key_Return)
+        self.assertFalse(parados.isExpanded())
+        self.assertTrue(parados.text(0).startswith('▸ '))
+        # Item de grupo como atual não troca nem esvazia o painel.
+        self.assertEqual(coluna.atual, 'ativo--coordenador')
+        self.assertFalse(coluna.painel.isHidden())
+        QTest.keyClick(coluna.arvore, Qt.Key.Key_Space)
+        self.assertTrue(parados.isExpanded())
+        QTest.keyClick(coluna.arvore, Qt.Key.Key_Space)
+        encerrados = coluna.itens[('grupo', 'encerrados')]
+        self.assertFalse(encerrados.isExpanded())
+        self.escolher_coordenador(coluna, 'fechada--coordenador')
+        self.assertTrue(encerrados.isExpanded(), 'escolher um coordenador de grupo recolhido abre o grupo')
+        self.assertEqual(coluna.atual, 'fechada--coordenador')
+
+    def test_primeiro_ativo_abre_selecionado_e_escolha_continua(self):
+        self.coordenador_falso()
+        r = self.registro_coordenador
+        # Na ordem da Central o parado vem antes (tem horário); a seleção inicial é a do primeiro ativo.
+        registros = (r('sem-hora-viva', estado='trabalhando', viva=True, retomavel=False, atualizado=None),
+                     r('parado', atualizado='2026-11-10T10:00:00-03:00'))
+        self.coordenadores_onde_parou(*registros)
+        coluna = self.carregar_coordenadores()
+        self.assertEqual([c['sessao'] for c in coluna.lista], ['parado--coordenador', 'sem-hora-viva--coordenador'])
+        self.assertEqual(coluna.chave(), ('coord', 'sem-hora-viva--coordenador'))
+        self.escolher_coordenador(coluna, 'parado--coordenador')
+        self.carregar_coordenadores()
+        self.assertEqual(coluna.chave(), ('coord', 'parado--coordenador'))
+        self.assertEqual(coluna.seletor.currentData(), 'parado--coordenador')
+        self.assertTrue(coluna.itens[('grupo', 'parados')].isExpanded())
+        # Sem ativo, nada é escolhido sozinho.
+        coluna.ja_escolheu = False
+        coluna.atual = None
+        coluna.arvore.setCurrentItem(None)
+        self.coordenadores_onde_parou(registros[1])
+        self.carregar_coordenadores()
+        self.assertIsNone(coluna.atual)
+        self.assertTrue(coluna.painel.isHidden())
+        self.assertFalse(coluna.escolha.isHidden())
+
+    def test_tarefas_filhas_sempre_com_glifo_e_texto(self):
+        self.coordenador_falso()
+        self.lista.write_text('aguardando\tprojeto--um\t/tmp/projeto\thoje\tagente/um\tTarefa um\n'
+                              'trabalhando\tprojeto--dois\t/tmp/projeto\thoje\tagente/dois\tTarefa dois\n'
+                              'concluido\tprojeto--tres\t/tmp/projeto\thoje\tagente/tres\tTarefa três\n'
+                              'interrompido\tprojeto--quatro\t/tmp/projeto\thoje\tagente/quatro\tTarefa quatro\n')
+        self.janela.atualizar()
+        self.esperar_consulta()
+        tarefas = [dict(sessao=n, viva=True) for n in ('projeto--um', 'projeto--dois', 'projeto--tres',
+                                                         'projeto--quatro', 'sem-lista')]
+        tarefas.append(dict(sessao='antiga', viva=False))
+        self.coordenadores_onde_parou(self.registro_coordenador('core', tarefas=tarefas))
+        coluna = self.carregar_coordenadores()
+        textos = {t['sessao']: coluna.itens[('tarefa', t['sessao'], 'core--coordenador')].text(1) for t in tarefas}
+        self.assertEqual(textos, {'projeto--um': 'Ⅱ Precisa da sua resposta', 'projeto--dois': '↻ Em execução',
+                                  'projeto--tres': '⌕ Pronto para conferir', 'projeto--quatro': '× Interrompida',
+                                  'sem-lista': '? sem dado', 'antiga': '○ Sem sessão ativa'})
+        filho = coluna.itens[('tarefa', 'projeto--um', 'core--coordenador')]
+        self.assertEqual(filho.parent(), coluna.itens[('coord', 'core--coordenador')])
+        self.assertEqual(filho.data(0, Qt.ItemDataRole.UserRole + 1), 'Ⅱ Precisa da sua resposta')
+        self.assertEqual(filho.data(0, Qt.ItemDataRole.AccessibleTextRole), 'projeto--um, Ⅱ Precisa da sua resposta')
+        coord = coluna.itens[('coord', 'core--coordenador')]
+        self.assertTrue(coord.data(0, Qt.ItemDataRole.UserRole + 1).startswith('○ aguardando retomada · '))
+        # A dica do Qt interpreta marcação: o texto do registro vai escapado.
+        self.coordenadores_onde_parou(self.registro_coordenador('core', projeto='/tmp/a<i>b', tarefas=tarefas))
+        self.carregar_coordenadores()
+        dica = coluna.itens[('coord', 'core--coordenador')].toolTip(0)
+        self.assertIn('a&lt;i&gt;b · Claude', dica)
+        self.assertNotIn('<i>', dica)
+
+    def test_faixa_so_voce_faz_so_com_coordenador_esperando(self):
+        self.coordenador_falso()
+        r = self.registro_coordenador
+        trabalhando = r('caderno', estado='trabalhando', viva=True, retomavel=False)
+        esperando = r('horta', estado='aguardando', viva=True, retomavel=False)
+        self.coordenadores_onde_parou(trabalhando, esperando)
+        coluna = self.carregar_coordenadores()
+        self.assertIs(self.janela.faixa, coluna.faixa_voce)
+        self.assertFalse(coluna.faixa_voce.isHidden())
+        self.assertEqual(coluna.faixa_voce.text(), 'Ⅱ Só você faz: responder ao coordenador de horta')
+        self.assertEqual(coluna.faixa_voce.textFormat(), Qt.TextFormat.PlainText)
+        self.assertNotIn('commit', coluna.faixa_voce.text())
+        self.coordenadores_onde_parou(trabalhando, esperando, r('mapa', estado='aguardando', viva=True))
+        self.carregar_coordenadores()
+        self.assertEqual(coluna.faixa_voce.text(),
+                         'Ⅱ Só você faz: responder a 2 coordenadores (horta, mapa)')
+        self.falhar_coordenadores()
+        self.carregar_coordenadores()
+        self.assertTrue(coluna.faixa_voce.isHidden(), 'com a consulta falha a faixa não afirma nada')
+        (self.raiz / 'coordenadores-erro').unlink()
+        self.coordenadores_onde_parou(trabalhando)
+        self.carregar_coordenadores()
+        self.assertTrue(coluna.faixa_voce.isHidden())
+        self.assertEqual(coluna.faixa_voce.text(), '')
+
+    def test_retomar_so_aparece_em_coordenador_parado(self):
+        self.coordenador_falso()
+        r = self.registro_coordenador
+        self.coordenadores_onde_parou(r('parado'), r('vivo', estado='trabalhando', viva=True, retomavel=False),
+                                      r('fechada', ciclo='encerrada', retomavel=False),
+                                      self.sem_ciclo(r('legado', estado='trabalhando', viva=True)))
+        coluna = self.carregar_coordenadores()
+        for sessao, aparece in (('parado', True), ('vivo', False), ('fechada', False), ('legado', False)):
+            with self.subTest(sessao=sessao):
+                self.escolher_coordenador(coluna, f'{sessao}--coordenador')
+                self.assertEqual(not coluna.retomar.isHidden(), aparece)
+                self.assertFalse(coluna.finalizar.isHidden() and not coluna.estreito)
+                self.assertNotIn('Retomar', [a.text() for a in coluna.menu.actions()])
+
+    def test_coluna_unica_abaixo_de_900_com_seletor_e_mais(self):
+        self.coordenador_falso()
+        self.coordenadores_falsos()
+        coluna = self.carregar_coordenadores()
+        self.escolher_coordenador(coluna, 'horta--coordenador')
+        self.janela.resize(700, 460)
+        self.janela.show()
+        QTest.qWaitForWindowExposed(self.janela)
+        self.janela.activateWindow()
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.assertLess(coluna.width(), 900)
+        self.assertTrue(coluna.estreito)
+        self.assertTrue(coluna.arvore.isHidden())
+        self.assertFalse(coluna.seletor.isHidden())
+        self.assertEqual(coluna.seletor.accessibleName(), 'Coordenador')
+        textos = [coluna.seletor.itemText(i) for i in range(coluna.seletor.count())]
+        self.assertEqual(textos, ['Ativos (2)', 'Ⅱ horta · esperando você', '↻ caderno · trabalhando'])
+        self.assertFalse(coluna.seletor.model().item(0).isEnabled())
+        self.assertEqual(coluna.seletor.currentData(), 'horta--coordenador')
+        self.assertFalse(coluna.tarefas.isHidden())
+        self.assertIn('projeto--um', coluna.tarefas.text())
+        self.assertTrue(coluna.ir.isHidden() and coluna.finalizar.isHidden())
+        self.assertFalse(coluna.mais.isHidden())
+        self.assertEqual(coluna.mais.accessibleName(), 'Mais ações do coordenador')
+        self.assertEqual([a.text() for a in coluna.menu.actions()], ['Ir para a janela', 'Finalizar atuação'])
+        self.assertTrue(coluna.menu.actions()[0].isEnabled())
+        self.assertEqual(coluna.caixa.height(), 48)
+        coluna.seletor.setCurrentIndex(2)
+        self.assertEqual(coluna.atual, 'caderno--coordenador')
+        self.assertEqual(coluna.chave(), ('coord', 'caderno--coordenador'))
+        coluna.menu.actions()[0].trigger()
+        aguardar(lambda: (self.raiz / 'acao.json').exists() and coluna.foco.state() == QProcess.ProcessState.NotRunning)
+        self.assertEqual(json.loads((self.raiz / 'acao.json').read_text()), ['--focar', 'caderno--coordenador'])
+        (self.raiz / 'acao.json').unlink()
+        # Atalhos de antes valem com os botões no menu.
+        QTest.keyClick(self.janela, Qt.Key.Key_J, Qt.KeyboardModifier.AltModifier)
+        aguardar(lambda: (self.raiz / 'acao.json').exists() and coluna.foco.state() == QProcess.ProcessState.NotRunning)
+        QTest.keyClick(self.janela, Qt.Key.Key_1, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(APP.focusWidget(), coluna.seletor)
+        QTest.keyClick(self.janela, Qt.Key.Key_M, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(APP.focusWidget(), coluna.caixa)
+        self.janela.resize(1200, 780)
+        APP.processEvents()
+        self.assertFalse(coluna.estreito)
+        self.assertFalse(coluna.arvore.isHidden())
+        self.assertTrue(coluna.seletor.isHidden() and coluna.mais.isHidden() and coluna.tarefas.isHidden())
+        self.assertFalse(coluna.ir.isHidden() or coluna.finalizar.isHidden())
+        self.assertEqual(coluna.caixa.height(), 64)
+        self.assertEqual(coluna.atual, 'caderno--coordenador')
+        QTest.keyClick(self.janela, Qt.Key.Key_1, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(APP.focusWidget(), coluna.arvore)
+        # Na coluna lateral de 300 px (janela de 1360 px ou mais), a aba também fica em coluna única.
+        self.janela.resize(1440, 900)
+        APP.processEvents()
+        self.assertIs(self.janela.area.widget(0), coluna)
+        self.assertLess(coluna.width(), 900)
+        self.assertTrue(coluna.estreito)
+
+    def test_nomes_acessiveis_e_atalhos_de_antes_continuam(self):
+        coluna = self.janela.coordenadores
+        nomes = {coluna.arvore: 'Coordenadores e as tarefas de cada um', coluna.caixa: 'Mensagem para o coordenador',
+                 coluna.retomar: 'Retomar atuação do coordenador',
+                 coluna.atualizar_dados: 'Atualizar a lista de coordenadores',
+                 coluna.onde_texto: 'Onde parou do coordenador', coluna.ultima: 'Última linha do coordenador',
+                 coluna.faixa_ultimo: 'Último coordenador'}
+        for peca, nome in nomes.items():
+            with self.subTest(nome=nome):
+                self.assertEqual(peca.accessibleName(), nome)
+        self.assertEqual(coluna.copiar.text(), 'Copiar e ir para a janela')
+        self.assertEqual(coluna.ir.text(), 'Ir para a janela')
+        self.assertEqual(coluna.finalizar.text(), 'Finalizar atuação')
+        self.assertEqual(coluna.novo.text(), 'Novo coordenador')
+        teclas = {a.key().toString() for a in self.janela.findChildren(janela.QShortcut)}
+        self.assertTrue({'Alt+1', 'Alt+M', 'Alt+J', 'Ctrl+N', 'Ctrl+Return', 'Ctrl+Enter'} <= teclas)
+        # A Central continua sem enviar texto ao terminal: Copiar só põe na área e foca.
+        self.assertNotIn('send-keys', Path(sys.modules['coordenadores'].__file__).read_text())
 
     def test_faixa_mostra_o_ultimo_aberto_e_leva_a_ele(self):
         from coordenadores import quando_curto
