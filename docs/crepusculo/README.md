@@ -19,13 +19,19 @@ O arquivamento não autoriza as demais tarefas descritas no pacote.
 Os três papéis de parede da seção 03 / Wallpapers do Atlas V3 estão em
 `temas/papeis-de-parede/crepusculo/`. São PNGs de 1600 × 900, extraídos sem
 conversão nem recompressão dos dados incorporados em [atlas.html](atlas.html).
-Cada um é uma opção para você escolher; nenhum é instalado nem aplicado sozinho.
+Esses três são opções para você escolher; nenhum é aplicado sozinho.
+
+A Maré lunar, criada pelo dono, é um PNG de 3840 × 2160 com a lua crescente e
+a jangada da logo sobre faixas de onda nas cores do tema. Ela é o padrão da
+tela de bloqueio desde 04/12/2026 e não muda o papel da área de trabalho nem o
+do login.
 
 | Imagem | Arquivo | SHA-256 |
 |---|---|---|
 | Estratos | [estratos.png](../../temas/papeis-de-parede/crepusculo/estratos.png) | `b26bd38d775ad32822ccce7e224aec8408f2fbb6343cb0435078e0c5c11f0fa2` |
 | Horizonte mineral | [horizonte-mineral.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) | `20c2a9d5f309b08e96fe37f33f10bcece7d50fe2a059f16f94fc03d6d4e8403b` |
 | Prisma noturno | [prisma-noturno.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | `34eb97a4d4424c1b8af2083284fbb16644fc28856918f6831aa06ca06a0faba3` |
+| Maré lunar | [mare-lunar.png](../../temas/papeis-de-parede/crepusculo/mare-lunar.png) | `a398687d789467d0c9e1fff48afa6df9c8874bed2854e58281ba90c0d01370f9` |
 
 Os acentos do tema estão na seção 7 da [especificação](especificacao.md#7-turquesa-e-coral).
 As imagens não definem versões diferentes da paleta: qualquer uma delas pode
@@ -47,6 +53,19 @@ O primeiro comando usa a imagem como papel de parede e gera as cores a partir
 dela. O segundo aplica a paleta fixa por cima, sem trocar o papel de parede.
 Para voltar às cores geradas pela imagem, rode de novo `jangada-tema` com o
 caminho do arquivo.
+
+### Maré lunar na tela de bloqueio
+
+O bloqueio usa a Maré lunar quando `JANGADA_PAPEL_BLOQUEIO` está vazio ou
+ausente em `~/.config/jangada/jangada.conf`, com o mesmo `JANGADA_PAPEL_AJUSTE`
+do papel de parede. Para trocar, ponha o caminho de outra imagem:
+
+```sh
+JANGADA_PAPEL_BLOQUEIO=$HOME/Imagens/Papeis/estratos.png
+```
+
+A troca vale na próxima sessão ou depois de `jangada-tema --aplicar-papel`. Se
+a imagem não abrir, o bloqueio usa o papel de parede da área de trabalho.
 
 ### Horizonte mineral na tela de login
 

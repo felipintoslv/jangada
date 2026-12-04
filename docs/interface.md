@@ -68,7 +68,7 @@ e os blocos de imagens por tela são preservados.
 verificações, cópias, destinos e recargas. Não gera arquivos, cria pasta
 temporária ou recarrega processos.
 
-O papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.cache/jangada/papel`) e a entrega ao swaybg e ao hyprlock; o tema de login faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
+O papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.cache/jangada/papel`) e a entrega ao swaybg; o hyprlock recebe a versão da imagem do bloqueio, `JANGADA_PAPEL_BLOQUEIO` (vazio usa a [Maré lunar](crepusculo/README.md#maré-lunar-na-tela-de-bloqueio), e uma imagem que não abre volta ao papel de parede). O tema de login usa o papel de parede e faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
 
 ### Terminal
 
