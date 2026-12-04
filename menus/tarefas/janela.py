@@ -812,7 +812,6 @@ class Janela(QMainWindow):
         for botao in self.secundarios:
             botao.setVisible(not recolher)
         self.mais_comandos.setVisible(recolher)
-        self.montar_mais_comandos()
         self.comandos.layout().invalidate()
         self.topo.invalidate()
         self.faixa_cotas.uma_linha(baixo)

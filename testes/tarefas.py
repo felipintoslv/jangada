@@ -61,6 +61,35 @@ def assentar():
     for _ in range(6):
         APP.processEvents()
 
+def geometria_1200x780(j):
+    """Geometria do topo e da aba Coordenadores, em coordenadas da janela.
+
+    Peças com texto que muda com o relógio entram só com a posição vertical e a altura.
+    """
+    coluna = j.coordenadores
+    def caixa(peca):
+        ponto = peca.mapTo(j, peca.rect().topLeft())
+        return (ponto.x(), ponto.y(), peca.width(), peca.height())
+    inteiras = {'cabecalho': j.cabecalho, 'comandos': j.comandos, 'faixa_cotas': j.faixa_cotas,
+                'resumo': j.resumo, 'centrais': j.centrais, 'arvore': coluna.arvore, 'painel': coluna.painel,
+                'nome': coluna.nome, 'ir': coluna.ir, 'finalizar': coluna.finalizar,
+                'onde_titulo': coluna.onde_titulo, 'onde_texto': coluna.onde_texto, 'caixa': coluna.caixa,
+                'copiar': coluna.copiar, 'ultima': coluna.ultima, 'contagem': coluna.contagem,
+                **{'cartao_' + e: c for e, c in j.cartoes.items()},
+                **{'comando_' + b.text(): b for b in (j.atualizar_botao, j.novo_projeto, coluna.novo, j.nova,
+                                                      j.painel, j.vigia)}}
+    verticais = {'status': j.status, 'situacao': coluna.situacao, 'aviso': coluna.aviso,
+                 'onde_em': coluna.onde_em, 'atualizado': coluna.atualizado, 'consultada': coluna.consultada,
+                 'status_coordenadores': coluna.status}
+    medidas = {nome: caixa(peca) for nome, peca in inteiras.items()}
+    medidas.update({nome: caixa(peca)[1::2] for nome, peca in verticais.items()})
+    return medidas
+
+
+# Medidas da Central na base 6701c24, antes do modo de janela baixa, com o exemplo da prévia em 1200x780.
+GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 51), 'comandos': (368, 20, 717, 51), 'faixa_cotas': (24, 83, 1152, 26), 'resumo': (24, 121, 1152, 74), 'centrais': (24, 207, 1152, 525), 'arvore': (24, 286, 330, 400), 'painel': (366, 286, 798, 446), 'nome': (366, 286, 520, 32), 'ir': (894, 286, 125, 32), 'finalizar': (1027, 286, 137, 32), 'onde_titulo': (366, 362, 80, 20), 'onde_texto': (366, 386, 798, 251), 'caixa': (366, 684, 605, 48), 'copiar': (979, 694, 185, 38), 'ultima': (366, 641, 469, 20), 'contagem': (851, 641, 313, 34), 'cartao_aguardando': (25, 122, 288, 72), 'cartao_trabalhando': (313, 122, 287, 72), 'cartao_interrompido': (600, 122, 288, 72), 'cartao_concluido': (888, 122, 287, 72), 'comando_Atualizar': (368, 26, 84, 38), 'comando_Novo projeto': (460, 26, 112, 38), 'comando_Novo coordenador': (580, 26, 150, 38), 'comando_Nova tarefa': (738, 26, 105, 38), 'comando_Painel de indicadores': (851, 26, 167, 38), 'comando_Vigia': (1026, 26, 59, 38), 'status': (744, 20), 'situacao': (322, 36), 'aviso': (322, 20), 'onde_em': (362, 20), 'atualizado': (663, 17), 'consultada': (663, 17), 'status_coordenadores': (692, 40)}
+
+
 def carga(tsv):
     sessoes = []
     for linha in tsv.splitlines():
@@ -5833,11 +5862,15 @@ while not (pasta / 'parar-clientes').exists():
                     self.assertEqual(cartao.baixo, baixo)
                     self.assertEqual(cartao.minimumHeight(), 0 if baixo else 72)
 
-    def test_1200x780_igual_depois_de_passar_pelo_modo_baixo(self):
+    def test_1200x780_igual_a_base_antes_e_depois_do_modo_baixo(self):
+        self.carregar_exemplo_da_previa()
         j = self.janela
         j.resize(1200, 780)
         j.show()
+        j.mostrar_coordenadores()
         assentar()
+        self.maxDiff = None
+        self.assertEqual(geometria_1200x780(j), GEOMETRIA_BASE_1200X780)
         antes = self.medidas_do_topo()
         self.assertEqual(antes[0], (24, 20, 24, 16))
         self.assertEqual(antes[1], 12)
@@ -5850,6 +5883,9 @@ while not (pasta / 'parar-clientes').exists():
         j.resize(1200, 780)
         assentar()
         self.assertEqual(self.medidas_do_topo(), antes)
+        j.mostrar_coordenadores()
+        assentar()
+        self.assertEqual(geometria_1200x780(j), GEOMETRIA_BASE_1200X780)
 
     def test_700x460_da_espaco_as_abas_e_mostra_acoes_onde_parou_e_caixa(self):
         coluna = self.carregar_exemplo_da_previa()
@@ -5905,6 +5941,52 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(coluna.compacto)
         self.assertTrue(coluna.detalhes.isHidden() and coluna.situacao.isVisible())
         self.assertEqual(coluna.rolagem_painel.horizontalScrollBar().maximum(), 0)
+
+    def test_foco_na_ultima_linha_passa_a_detalhes_ao_recolher(self):
+        coluna = self.carregar_exemplo_da_previa()
+        j = self.janela
+        j.resize(700, 700)
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        j.mostrar_coordenadores()
+        assentar()
+        coluna.ultima.setFocus()
+        assentar()
+        self.assertIs(APP.focusWidget(), coluna.ultima)
+        j.resize(700, 639)
+        assentar()
+        self.assertFalse(coluna.ultima.isVisible())
+        self.assertIs(APP.focusWidget(), coluna.detalhes)
+        # Aberto Detalhes, o foco volta à última linha e sai do modo baixo com ela.
+        coluna.detalhes.click()
+        coluna.ultima.setFocus()
+        j.resize(700, 640)
+        assentar()
+        self.assertIs(APP.focusWidget(), coluna.ultima)
+
+    def test_menu_mais_aberto_sobrevive_ao_redimensionamento(self):
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        assentar()
+        j.menu_comandos.popup(j.mais_comandos.mapToGlobal(j.mais_comandos.rect().bottomLeft()))
+        assentar()
+        self.assertTrue(j.menu_comandos.isVisible())
+        acoes = j.menu_comandos.actions()
+        QTest.keyClick(j.menu_comandos, Qt.Key.Key_Down)
+        QTest.keyClick(j.menu_comandos, Qt.Key.Key_Down)
+        escolhida = j.menu_comandos.activeAction()
+        self.assertIn(escolhida, acoes)
+        for largura, altura in ((800, 500), (900, 600), (700, 460)):
+            j.resize(largura, altura)
+            assentar()
+            self.assertTrue(j.menu_comandos.isVisible())
+            self.assertEqual(j.menu_comandos.actions(), acoes)
+            self.assertIs(j.menu_comandos.activeAction(), escolhida)
+        j.menu_comandos.hide()
 
     def test_detalhes_no_tab_depois_do_mais(self):
         coluna = self.carregar_exemplo_da_previa()

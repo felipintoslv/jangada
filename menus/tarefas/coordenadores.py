@@ -1274,6 +1274,10 @@ class Coordenadores(QWidget):
         if compacto == self.compacto:
             return
         foco = QApplication.focusWidget()
+        if compacto and foco is not None and (self.bloco_estado.isAncestorOf(foco)
+                                              or self.bloco_dados.isAncestorOf(foco)):
+            # O que vai recolher não segura o foco: ele passa ao botão que reabre.
+            foco = self.detalhes
         self.compacto = compacto
         if compacto:
             self.layout_conteudo.removeWidget(self.seletor)
