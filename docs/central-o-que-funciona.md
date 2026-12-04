@@ -56,7 +56,7 @@ Legenda:
 | Ir para a janela (Alt+J) | `menus/tarefas/coordenadores.py`, `ir_para_janela` | Real; simulado | `jangada-agentes --focar` com a sessão do coordenador; disponível com sessão viva |
 | Copiar e ir para a janela (Ctrl+Enter na caixa) | `menus/tarefas/coordenadores.py`, `copiar_e_ir` | Real; simulado | Copia e foca a janela; nada é colado nem enviado. Caixa de até 8 KiB, editável em qualquer estado; copiar exige sessão viva |
 | Novo coordenador (Ctrl+N) | `menus/tarefas/coordenadores.py`, `NovoCoordenador` e `abrir_coordenador`; o botão fica na barra de comandos do topo | Real; desligado na simulação | Escolhe projeto cadastrado e provedor: claude, codex ou agy (Hydrogen High). Reconfere os dados por nova consulta e roda `jangada-coordenador --projeto PASTA --provedor P --janela`. Lança a janela por `startDetached`, com canais independentes; Core cria ou retoma. Sessão viva recebe somente foco. Atuação aberta sem processo mostra Retomar atuação e permite escolher o provedor |
-| Faixa de cotas | `menus/tarefas/cotas.py`, `FaixaCotas` e `ConsultaCotas`; `menus/tarefas/janela.py`, `mostrar_cotas` | Real; leitura; na simulação mostra "Cotas: sem dado" e não consulta o Core | Linha fixa acima dos cartões, em todas as abas. Roda `jangada-router cotas` (sem `--atualizar`, sem `--permitir-remoto`) ao abrir e a cada 60 segundos, uma consulta por vez. Mostra o percentual de cada grupo por conta do agy, do Codex e "Claude: não medido aqui", o `renova_em` do menor percentual de cada provedor e "lido às HH:MM". Abaixo de 20% mostra texto, glifo Ⅱ e a cor de alerta das fichas. Grupo nulo mostra "sem dado" com o motivo (sem cache, cache vencido, consulta falhou, conta sem confiança). Se o Core mandar o campo opcional `ultimo` (última medida válida, já vencida; número de 0 a 100 e data com fuso), o grupo mostra esse número e a hora da medida, como `Gemini 95% (às 16:27)` ou `Gemini 95% (24/10 às 16:27)` quando não é de hoje, sem cor de alerta e sem "renova". Campo ausente ou inválido volta ao "sem dado". Só a faixa usa o `ultimo`: a cota Gemini do coordenador e as ações continuam lendo apenas o `percentual`. Core sem o comando, erro, prazo, saída grande ou JSON inválido mostram "Cotas: sem dado" e o motivo, sem diálogo. O comando de atualização aparece só como texto para o terminal. Em janela pequena usa até duas linhas, com formas resumidas e o texto inteiro na dica |
+| Faixa de cotas | `menus/tarefas/cotas.py`, `FaixaCotas` e `ConsultaCotas`; `menus/tarefas/janela.py`, `mostrar_cotas` | Real; leitura; na simulação mostra "Cotas: sem dado" e não consulta o Core | Linha fixa acima dos cartões, em todas as abas. Roda `jangada-router cotas` (sem `--atualizar`, sem `--permitir-remoto`) ao abrir e a cada 60 segundos, uma consulta por vez. Mostra o percentual de cada grupo por conta do agy, do Codex e "Claude: não medido aqui", o `renova_em` do menor percentual de cada provedor e "lido às HH:MM". Abaixo de 20% mostra texto, glifo Ⅱ e a cor de alerta das fichas. Grupo nulo mostra "sem dado" com o motivo (sem cache, cache vencido, consulta falhou, conta sem confiança). Se o Core mandar o campo opcional `ultimo` (última medida válida, já vencida; número de 0 a 100 e data com fuso), o grupo mostra esse número e a hora da medida, como `Gemini 95% (às 16:27)` ou `Gemini 95% (24/10 às 16:27)` quando não é de hoje, sem cor de alerta e sem "renova". Campo ausente ou inválido volta ao "sem dado". Só a faixa usa o `ultimo`: a cota Gemini do coordenador e as ações continuam lendo apenas o `percentual`. Core sem o comando, erro, prazo, saída grande ou JSON inválido mostram "Cotas: sem dado" e o motivo, sem diálogo. O comando de atualização aparece só como texto para o terminal. Em janela pequena usa até duas linhas, com formas resumidas e o texto inteiro na dica; abaixo de 640 de altura, uma linha só |
 | Novo coordenador > cota Gemini | `menus/tarefas/coordenadores.py`, `CotaCoordenadorAgy` sobre a consulta de `cotas.py` (`cota_coordenador_agy`) | Real; leitura | Ao abrir o diálogo, usa a consulta única `jangada-router cotas` (sem `--atualizar`, sem `--permitir-remoto`, prazo de 30 segundos, saída de até 1 MiB) e lê o `percentual` do grupo `gemini` do agy. Com a conta `principal`, só ela vale; sem ela, valem todas as contas, e com mais de uma o texto lista cada conta, como "Cota Gemini: conta1 94%, conta2 99%."; conta sem dado aparece como "sem dado" e não desliga nada. Os grupos `3p` e `gemini-argon-wtu` não decidem. Todo número do `cotas.json` passa por `numero_de_fora`, que aceita só int ou float de 0 a 100. Com alguma conta de 20% em diante, a opção agy fica ativa. Com todas as contas medidas abaixo de 20%, fica desligada com "Cota Gemini abaixo de 20%" e o `renova_em` mais cedo. Sem conta medida (grupo ausente, `percentual` nulo, comando ausente, erro, prazo ou JSON inválido), a opção continua disponível com "Cota Gemini sem dado: o Core confere antes de abrir" e o comando de atualização como texto para o terminal |
 | Novo coordenador > abertura sem sessão | `menus/tarefas/coordenadores.py`, `abrir_janela` e `conferir_abertura` | Real | Depois de "Abertura ou retomada solicitada", reconsulta a lista a cada segundo. Sem coordenador vivo do projeto e provedor em 20 segundos, troca o aviso por "O Core não abriu o coordenador", com a causa provável do provedor e o comando para rodar no terminal. O prazo é só do relógio e vence aos 20 segundos mesmo com consulta em curso; sem lista válida lida depois do pedido, o aviso diz que não foi possível conferir. Consulta que termina depois do vencimento não muda o aviso. Não captura a saída da janela |
 | Retomar | `menus/tarefas/coordenadores.py`, `retomar_atuacao` | Real; desligado na simulação e no registro sem campos de ciclo | Exige atuação aberta, sem sessão e com disponibilidade `retomavel=True`. Reconfere identidade, ciclo, disponibilidade e sessão; lança a janela separada da Central, com projeto e provedor registrados |
@@ -174,9 +174,27 @@ títulos, a linha "Tarefas" no painel e Ir para a janela,
 Finalizar atuação e Atualizar no menu **Mais**. Retomar e Copiar e ir para a
 janela ficam soltos. Alt+1 leva ao seletor, e Alt+J e Alt+M continuam valendo.
 Na largura maior, a lista volta e reserva pelo menos 190 pixels de altura.
-Quando nem o mínimo do painel cabe na altura da aba (em 700×460 sobram cerca de
-100 pixels abaixo das faixas e dos cartões), a aba inteira rola. Sem seleção,
-mostra apenas a orientação para escolher um coordenador, sem a caixa vazia.
+Quando nem o mínimo do painel cabe na altura da aba, a aba inteira rola. Sem
+seleção, mostra apenas a orientação para escolher um coordenador, sem a caixa
+vazia.
+
+Com menos de 640 pixels de altura, a janela entra no modo baixo e o topo se
+compacta (`Janela.resizeEvent`): margens de 8 pixels em cima e embaixo e 6 entre
+as faixas; comandos na linha do cabeçalho, e, abaixo de 1080 de largura, Novo
+projeto, Novo coordenador, Painel de indicadores e Vigia no menu **Mais**, com o
+mesmo texto, a mesma dica e o mesmo estado de cada botão (Ctrl+N continua
+valendo); faixa de cotas em uma linha, com a forma mais completa que couber,
+cortada com reticências quando nem a mais curta cabe, e o texto inteiro na dica;
+os quatro cartões viram botões baixos com número, glifo e nome curto (Responder,
+Em execução, Interrompidas, Conferir), com o nome inteiro na dica e no nome
+acessível, e o mesmo filtro. Na coluna única dos coordenadores, o seletor sobe
+para a linha das ações, e nome, situação, tarefas e a área compacta ficam atrás
+do botão **Detalhes ▸**, que começa recolhido e mantém o estado entre consultas
+até o modo mudar; o mínimo do "Onde parou" cai para 3 linhas. Com o exemplo da
+prévia em 700×460, a área das abas fica com 312 pixels e a aba Coordenadores
+mostra ações, "Onde parou" (4 linhas) e a caixa sem rolar. Os widgets são os
+mesmos, então foco, seleção e filtro passam pela troca; de 640 para cima o topo
+volta ao de antes.
 
 Em Projetos e fila, erros da consulta aparecem numa linha com a contagem.
 Detalhes dos erros abre o diálogo com o texto completo sob demanda.
@@ -190,8 +208,8 @@ Core foi acrescentada. As contagens vêm das sessões consultadas.
 
 | Elemento da prévia | Central após T3b | Fonte da implementação |
 |---|---|---|
-| Logo, título e comandos | Logo oficial; Nova tarefa cheia; comandos preservados, em duas linhas na janela estreita | `menus/tarefas/janela.py`, `Janela.__init__` e `resizeEvent` |
-| Quatro cartões de resumo | Contagem global por estado; clique filtra e segundo clique desfaz; foco pelo teclado | `menus/tarefas/aparencia.py`, `CartaoResumo`; `janela.py`, `filtrar_estado` |
+| Logo, título e comandos | Logo oficial; Nova tarefa cheia; comandos preservados, em duas linhas na janela estreita e numa linha com o menu Mais na janela baixa | `menus/tarefas/janela.py`, `Janela.__init__` e `resizeEvent` |
+| Quatro cartões de resumo | Contagem global por estado; clique filtra e segundo clique desfaz; foco pelo teclado; botões baixos com nome curto abaixo de 640 de altura | `menus/tarefas/aparencia.py`, `CartaoResumo`; `janela.py`, `filtrar_estado` |
 | Contagem por grupo | Total visível no título, sem perder o recolhimento quando o total muda | `menus/tarefas/janela.py`, `mostrar` e `filtrar_sessoes` |
 | Busca e filtro de projeto | Permanecem ausentes em Sessões; a busca dos detalhes da fila foi preservada | `menus/tarefas/operacional.py`, `buscar` |
 | Limpar filtros | Recupera a lista; vazio filtrado oferece o mesmo comando | `menus/tarefas/janela.py`, `limpar_busca` |

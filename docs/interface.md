@@ -284,7 +284,17 @@ própria, uma área compacta com a última linha, os horários e as contagens, e
 caixa de mensagem fixa na base. **Retomar** só aparece em coordenador parado. A faixa
 **Só você faz** aparece no alto da aba quando algum coordenador espera resposta.
 Com menos de 900 pixels de largura, a aba vira coluna única, com um seletor de
-coordenador no topo e as ações secundárias no menu **Mais**.
+coordenador no topo e as ações secundárias no menu **Mais**. Se a janela também
+tem menos de 640 pixels de altura, o seletor sobe para a linha das ações e o
+botão **Detalhes ▸** guarda nome, situação, tarefas e a área compacta, para que
+ações, "Onde parou" e a caixa caibam sem rolar.
+
+**Janela baixa.** Abaixo de 640 pixels de altura, o topo da Central se compacta:
+comandos na linha do cabeçalho (os secundários no menu **Mais** abaixo de 1080 de
+largura), faixa de cotas em uma linha com o texto inteiro na dica e cartões de
+contagem como botões baixos com número, glifo e nome curto, com o nome inteiro na
+dica e no nome acessível. Nada some: cada informação e cada ação continuam a um
+clique, pelo teclado.
 
 A aba distingue o ciclo da atuação da sessão em execução.
 Com `ciclo=aberta` e sem processo, mostra **aguardando retomada** e mantém as
