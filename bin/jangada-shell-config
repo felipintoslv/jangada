@@ -25,6 +25,9 @@ JANGADA_TERMINAL_SAUDACAO=
 JANGADA_PROJETOS="$HOME/Projetos"
 JANGADA_WORKTREES="$HOME/.local/share/jangada-worktrees"
 JANGADA_PAPEL=
+# Imagem da tela de bloqueio. Vazio usa a Maré lunar do tema Crepúsculo, na
+# pasta do Shell; o jangada-tema volta ao JANGADA_PAPEL se a imagem não abrir.
+JANGADA_PAPEL_BLOQUEIO=
 # Como o papel de parede ocupa uma tela de proporção diferente da imagem:
 # espelho (completa as laterais com o reflexo da borda), desfoque (com a
 # própria imagem ampliada e desfocada), cor (com a cor de fundo do tema) ou
@@ -62,6 +65,8 @@ if [[ -f "$JANGADA_CONFIG/jangada.conf" ]]; then
   done < <(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]*$//' "$JANGADA_CONFIG/jangada.conf")
   unset _chave _valor
 fi
+[[ -n "$JANGADA_PAPEL_BLOQUEIO" ]] \
+  || JANGADA_PAPEL_BLOQUEIO="$JANGADA_PATH/temas/papeis-de-parede/crepusculo/mare-lunar.png"
 if [[ -z "$JANGADA_REPO" && -d "$JANGADA_PROJETOS/jangada/.git" ]]; then
   JANGADA_REPO="$JANGADA_PROJETOS/jangada"
 fi
@@ -76,7 +81,7 @@ fi
 export JANGADA_VIDRO JANGADA_VIDRO_ALPHA
 export JANGADA_PATH JANGADA_CONFIG JANGADA_ESTADO JANGADA_SESSOES JANGADA_INTERFACE JANGADA_TERMINAL \
   JANGADA_TERMINAL_FUNDO JANGADA_TERMINAL_SAUDACAO JANGADA_PROJETOS JANGADA_WORKTREES JANGADA_PAPEL \
-  JANGADA_PAPEL_AJUSTE JANGADA_TEMA_ESQUEMA JANGADA_BARRA_POSICAO JANGADA_GPU \
+  JANGADA_PAPEL_BLOQUEIO JANGADA_PAPEL_AJUSTE JANGADA_TEMA_ESQUEMA JANGADA_BARRA_POSICAO JANGADA_GPU \
   JANGADA_REPO JANGADA_CANAL JANGADA_LOCAL_MODELO JANGADA_LOCAL_CTX JANGADA_LOCAL_VRAM_MIN \
   JANGADA_OLLAMA_URL
 
@@ -191,7 +196,7 @@ JANGADA_TMUX=(tmux -L jangada)
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   for _v in JANGADA_PATH JANGADA_CONFIG JANGADA_ESTADO JANGADA_INTERFACE JANGADA_TERMINAL \
     JANGADA_TERMINAL_FUNDO JANGADA_TERMINAL_SAUDACAO JANGADA_PROJETOS JANGADA_WORKTREES JANGADA_PAPEL \
-    JANGADA_PAPEL_AJUSTE JANGADA_TEMA_ESQUEMA JANGADA_BARRA_POSICAO JANGADA_GPU \
+    JANGADA_PAPEL_BLOQUEIO JANGADA_PAPEL_AJUSTE JANGADA_TEMA_ESQUEMA JANGADA_BARRA_POSICAO JANGADA_GPU \
     JANGADA_REPO JANGADA_CANAL; do
     printf '%s=%s\n' "$_v" "${!_v}"
   done

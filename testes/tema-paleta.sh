@@ -541,5 +541,173 @@ print(f'20261129-1200{numero:02d}')
         self.assertEqual(r.stderr, r_base.stderr)
 
 
+class PapelBloqueio(unittest.TestCase):
+    """Imagem do bloqueio separada do papel de parede, com comandos falsos."""
+
+    TELAS = [{'name': 'DP-1', 'width': 1920, 'height': 1080, 'transform': 0, 'disabled': False},
+             {'name': 'HDMI-A-1', 'width': 2560, 'height': 1080, 'transform': 0, 'disabled': False}]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='jangada-bloqueio-')
+        self.addCleanup(self.tmp.cleanup)
+        self.raiz = Path(self.tmp.name).resolve()
+        self.repo = self.raiz / 'produto'
+        self.config = self.raiz / 'config/jangada'
+        self.estado = self.raiz / 'estado/jangada'
+        (self.repo / 'bin').mkdir(parents=True)
+        (self.repo / 'install').mkdir()
+        for nome in ('jangada-tema', 'jangada-shell-config', 'jangada-sddm'):
+            shutil.copy2(RAIZ / 'bin' / nome, self.repo / 'bin' / nome)
+        (self.repo / 'bin/jangada-interface-processos').write_text(AJUDANTE)
+        shutil.copy2(RAIZ / 'install/lib.sh', self.repo / 'install/lib.sh')
+        shutil.copytree(RAIZ / 'default/matugen', self.repo / 'default/matugen')
+        shutil.copytree(RAIZ / 'default/sddm/jangada', self.repo / 'default/sddm/jangada')
+        self.padrao = self.repo / 'temas/papeis-de-parede/crepusculo/mare-lunar.png'
+        self.padrao.parent.mkdir(parents=True)
+        png(self.padrao)
+        self.imagens = self.raiz / 'imagens'
+        self.imagens.mkdir()
+        for nome in ('area.png', 'propria.png', 'ilegivel.png'):
+            png(self.imagens / nome)
+        self.config.mkdir(parents=True)
+        self.falsos = self.raiz / 'falsos'
+        self.falsos.mkdir()
+        falso = '#!/bin/sh\nprintf "%s\\n" "$*" >>"$ENSAIO/{0}"\n'
+        self.comando('matugen', '#!/bin/sh\nexit 0\n')
+        self.comando('swaybg', falso.format('swaybg'))
+        self.comando('setsid', '#!/bin/sh\n[ "$1" = -f ] && shift\nexec "$@"\n')
+        self.comando('hyprctl', '#!/bin/sh\n[ "$1" = monitors ] && cat "$ENSAIO/telas.json"\nexit 0\n')
+        # Imagens de 3840 x 2160; "ilegivel" não abre. A versão por tela é um
+        # arquivo vazio no último argumento, com a imagem de origem registrada.
+        self.comando('magick', '''#!/bin/sh
+case "$*" in *ilegivel*) exit 1;; esac
+if [ "$1" = identify ]; then
+  case "$*" in *-format*) echo '3840 2160';; esac
+  exit 0
+fi
+printf '%s\\n' "$1" >>"$ENSAIO/magick"
+for ultimo; do :; done
+: >"$ultimo"
+''')
+        (self.raiz / 'telas.json').write_text(json.dumps(self.TELAS))
+        self.ambiente = dict(os.environ, HOME=str(self.raiz / 'casa'),
+                             XDG_CONFIG_HOME=str(self.config.parent), XDG_STATE_HOME=str(self.estado.parent),
+                             XDG_CACHE_HOME=str(self.raiz / 'cache'), JANGADA_PATH=str(self.repo),
+                             ENSAIO=str(self.raiz), PATH=str(self.falsos) + ':' + os.environ['PATH'],
+                             HYPRLAND_INSTANCE_SIGNATURE='ensaio-confinado', WAYLAND_DISPLAY='ensaio-inexistente',
+                             JANGADA_SIMULAR='0', PYTHONDONTWRITEBYTECODE='1')
+        for nome in ('JANGADA_PAPEL', 'JANGADA_PAPEL_BLOQUEIO', 'JANGADA_PAPEL_AJUSTE', 'JANGADA_INTERFACE',
+                     'JANGADA_CONFIG', 'JANGADA_ESTADO'):
+            self.ambiente.pop(nome, None)
+
+    def comando(self, nome, texto):
+        arquivo = self.falsos / nome
+        arquivo.write_text(texto)
+        arquivo.chmod(0o755)
+
+    def conf(self, texto):
+        (self.config / 'jangada.conf').write_text(texto)
+
+    def valores(self):
+        r = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\\n%s\\n" "$JANGADA_PAPEL" "$JANGADA_PAPEL_BLOQUEIO"',
+                            'ensaio', str(self.repo / 'bin/jangada-shell-config')],
+                           env=self.ambiente, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split('\n')[:2]
+
+    def aplicar(self):
+        r = subprocess.run([str(self.repo / 'bin/jangada-tema'), '--aplicar-papel'], env=self.ambiente,
+                           cwd=self.raiz, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def fundos_bloqueio(self):
+        texto = (self.config / 'hyprlock/papeis.conf').read_text()
+        return dict(zip(re.findall(r'monitor = (.*)', texto), re.findall(r'path = (.*)', texto)))
+
+    def swaybg(self):
+        arquivo = self.raiz / 'swaybg'
+        return arquivo.read_text().splitlines() if arquivo.exists() else []
+
+    def versao(self, imagem, medida):
+        # Mesma chave do papel_para_tela: caminho e data da imagem.
+        chave = subprocess.run(['sha1sum'], input=f'{imagem} {int(imagem.stat().st_mtime)}',
+                               capture_output=True, text=True, check=True).stdout[:12]
+        return str(self.estado / 'papel' / f'{chave}-{medida}-espelho.png')
+
+    def conferir_area(self, area):
+        self.assertEqual(self.swaybg(), [f'-o * -i {area} -m fill -o DP-1 -i {area} -m fill '
+                                         f'-o HDMI-A-1 -i {self.versao(area, "2560x1080")} -m fill'])
+
+    def test_configuracao_resolve_o_bloqueio(self):
+        padrao = str(self.padrao)
+        self.assertEqual(self.valores(), ['', padrao])
+        for texto in ('JANGADA_INTERFACE=componentes\n', 'JANGADA_PAPEL=\nJANGADA_PAPEL_BLOQUEIO=\n'):
+            self.conf(texto)
+            self.assertEqual(self.valores(), ['', padrao])
+        propria = str(self.imagens / 'propria.png')
+        self.conf(f'JANGADA_PAPEL={self.imagens}/area.png\nJANGADA_PAPEL_BLOQUEIO={propria}\n')
+        self.assertEqual(self.valores(), [str(self.imagens / 'area.png'), propria])
+        self.conf('JANGADA_PAPEL_BLOQUEIO=/imagem/ausente.png\n')
+        self.assertEqual(self.valores(), ['', '/imagem/ausente.png'])
+
+    def test_padrao_no_bloqueio_e_area_de_trabalho_com_o_papel(self):
+        area = self.imagens / 'area.png'
+        self.conf(f'JANGADA_PAPEL={area}\n')
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(self.padrao),
+                                                  'HDMI-A-1': self.versao(self.padrao, '2560x1080')})
+        self.assertEqual((self.raiz / 'magick').read_text().splitlines(), [f'{self.padrao}[0]', f'{area}[0]'])
+        self.conferir_area(area)
+        self.assertEqual((self.config / 'jangada.conf').read_text(), f'JANGADA_PAPEL={area}\n')
+
+    def test_caminho_proprio_no_bloqueio(self):
+        area, propria = self.imagens / 'area.png', self.imagens / 'propria.png'
+        self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={propria}\n')
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(propria),
+                                                  'HDMI-A-1': self.versao(propria, '2560x1080')})
+        self.conferir_area(area)
+
+    def test_bloqueio_ausente_ou_ilegivel_usa_o_papel(self):
+        area = self.imagens / 'area.png'
+        esperado = {'DP-1': str(area), 'HDMI-A-1': self.versao(area, '2560x1080')}
+        self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={self.imagens}/ilegivel.png\n')
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), esperado)
+        self.conferir_area(area)
+        self.padrao.unlink()
+        (self.raiz / 'swaybg').unlink()
+        self.conf(f'JANGADA_PAPEL={area}\n')
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), esperado)
+        self.conferir_area(area)
+
+    def test_bloqueio_sem_papel_e_no_noctalia(self):
+        esperado = {'DP-1': str(self.padrao), 'HDMI-A-1': self.versao(self.padrao, '2560x1080')}
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), esperado)
+        self.assertEqual(self.swaybg(), [])
+        (self.config / 'hyprlock/papeis.conf').unlink()
+        self.conf(f'JANGADA_INTERFACE=noctalia\nJANGADA_PAPEL={self.imagens}/area.png\n')
+        self.aplicar()
+        self.assertEqual(self.fundos_bloqueio(), esperado)
+        self.assertEqual(self.swaybg(), [])
+
+    def test_login_continua_com_o_papel(self):
+        area = self.imagens / 'area.png'
+        (self.imagens / 'area.png').write_bytes(b'area')
+        self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={self.imagens}/propria.png\n')
+        destino = self.raiz / 'tema-login'
+        destino.mkdir()
+        r = subprocess.run(['bash', '-c', 'source "$0" --ajuda >/dev/null; preparar_tema "$1"',
+                            str(self.repo / 'bin/jangada-sddm'), str(destino)],
+                           env=self.ambiente, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((destino / 'fundo.png').read_bytes(), b'area')
+        conf = (destino / 'theme.conf.user').read_text()
+        self.assertIn(f'papel_origem={area}\n', conf)
+        self.assertNotIn('propria', conf)
+
+
 unittest.main(verbosity=2)
 PY

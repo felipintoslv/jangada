@@ -6,7 +6,7 @@
 #   jangada-tema paleta crepusculo  aplica a paleta sem trocar o papel de parede
 #   jangada-tema --cor "#hex"   gera as cores a partir de uma cor
 #   jangada-tema --escolher     escolhe uma imagem em ~/Imagens/Papeis (ou ~/Pictures/Wallpapers)
-#   jangada-tema --aplicar-papel  só aplica o papel de parede salvo (usado no início da sessão)
+#   jangada-tema --aplicar-papel  só aplica o papel de parede e o do bloqueio (início da sessão)
 set -euo pipefail
 # shellcheck source=bin/jangada-shell-config
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
@@ -128,9 +128,36 @@ gravar_papeis_hyprlock() {
   } >"$papeis_hyprlock"
 }
 
+# Fundos do bloqueio de tela: JANGADA_PAPEL_BLOQUEIO ajustada a cada tela. O
+# argumento é o papel de parede da área de trabalho, usado quando a imagem do
+# bloqueio falta ou o ImageMagick não a lê.
+gravar_bloqueio() {
+  local img="$JANGADA_PAPEL_BLOQUEIO" nome lt at caminho
+  # Sem o ImageMagick não há versões por tela; um arquivo antigo faria o
+  # bloqueio mostrar uma imagem anterior; vazio, vale o fundo do hyprlock.conf.
+  if ! command -v magick >/dev/null; then
+    : >"$papeis_hyprlock" 2>/dev/null || true
+    return 0
+  fi
+  if [[ -z "$img" || ! -f "$img" || ! -r "$img" ]] \
+    || ! magick identify -ping "${img}[0]" >/dev/null 2>&1; then
+    img="${1:-}"
+  fi
+  if [[ -z "$img" || ! -f "$img" ]]; then
+    : >"$papeis_hyprlock" 2>/dev/null || true
+    return 0
+  fi
+  while IFS=$'\t' read -r nome lt at; do
+    [[ -n "$nome" ]] || continue
+    caminho="$(papel_para_tela "$img" "$lt" "$at")" || caminho="$img"
+    printf '%s\t%s\n' "$nome" "$caminho"
+  done < <(telas) | gravar_papeis_hyprlock
+}
+
 aplicar_papel() {
-  local img="${1:-$JANGADA_PAPEL}" nome lt at caminho linha
+  local img="${1:-$JANGADA_PAPEL}" nome lt at caminho
   local -a args=()
+  gravar_bloqueio "$img"
   [[ -n "$img" && -f "$img" ]] || return 0
   # No Noctalia o papel de parede é dele; um swaybg disputaria o fundo.
   [[ "$JANGADA_INTERFACE" == noctalia ]] && return 0
@@ -139,18 +166,8 @@ aplicar_papel() {
     while IFS=$'\t' read -r nome lt at; do
       [[ -n "$nome" ]] || continue
       caminho="$(papel_para_tela "$img" "$lt" "$at")" || caminho="$img"
-      printf '%s\t%s\n' "$nome" "$caminho"
-    done < <(telas) | gravar_papeis_hyprlock
-    # O laço acima roda num subshell por causa do pipe, então os argumentos do
-    # swaybg são lidos de volta do arquivo que ele gravou.
-    while IFS= read -r linha; do
-      [[ "$linha" =~ ^[[:space:]]+monitor\ =\ (.*)$ ]] && nome="${BASH_REMATCH[1]}"
-      [[ "$linha" =~ ^[[:space:]]+path\ =\ (.*)$ ]] && args+=(-o "$nome" -i "${BASH_REMATCH[1]}" -m fill)
-    done <"$papeis_hyprlock"
-  else
-    # Sem o ImageMagick não há versões por tela; um arquivo antigo faria o
-    # bloqueio mostrar o papel de parede anterior.
-    : >"$papeis_hyprlock" 2>/dev/null || true
+      args+=(-o "$nome" -i "$caminho" -m fill)
+    done < <(telas)
   fi
   jangada_interface_sinalizar swaybg TERM
   JANGADA_INTERFACE_PROCESSO=papel setsid -f swaybg "${args[@]}" >/dev/null 2>&1
@@ -303,7 +320,8 @@ case "${1:-}" in
     # Sem imagem, o matugen escreve "path = Null" no hyprlock.conf; o hyprlock
     # tentaria abrir um arquivo chamado Null. Sem a linha, ele usa a cor.
     sed -i '/^[[:space:]]*path = Null$/d' "$JANGADA_CONFIG/hyprlock/hyprlock.conf" 2>/dev/null || true
-    : >"$papeis_hyprlock" 2>/dev/null || true
+    # Sem a imagem do bloqueio, o bloqueio fica só com a cor, como o hyprlock.conf.
+    gravar_bloqueio ""
     "$JANGADA_PATH/bin/jangada-vidro" --tema
     recarregar
     aviso_sddm ""
