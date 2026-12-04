@@ -279,8 +279,9 @@ A aba Coordenadores segue a proposta A+C da prévia de 02/12/2026
 (`docs/previas/coordenadores-20261202`): lista à esquerda, com a altura toda,
 em três grupos (**Ativos**, **Parados há mais de 7 dias** e **Encerrados**, os
 dois últimos recolhidos) e as tarefas embaixo de cada coordenador; à direita,
-as ações fixas no topo, "Onde parou" no meio, com rolagem própria, e a caixa de
-mensagem fixa na base. **Retomar** só aparece em coordenador parado. A faixa
+o nome e as ações fixas no topo, "Onde parou" como a maior área, com rolagem
+própria, uma área compacta com a última linha, os horários e as contagens, e a
+caixa de mensagem fixa na base. **Retomar** só aparece em coordenador parado. A faixa
 **Só você faz** aparece no alto da aba quando algum coordenador espera resposta.
 Com menos de 900 pixels de largura, a aba vira coluna única, com um seletor de
 coordenador no topo e as ações secundárias no menu **Mais**.
@@ -303,8 +304,9 @@ selecionado. No meio do painel, abaixo das ações, aparece o campo
 `onde_parou` do registro (a seção "O que falta" da última resposta, gravada
 pelo Core) como texto puro, sem caracteres de controle nem troca de direção,
 com as quebras de linha e a data "Registrado em" quando `onde_parou_em` é uma
-data com fuso. O meio rola sozinho; a última linha fica logo abaixo, em letra
-menor. Sem o campo, mostra "Onde parou: sem registro"; no agy, que
+data com fuso. O bloco ocupa a sobra do painel e rola sozinho; a última linha,
+os horários e as contagens ficam logo abaixo, em letra menor, uma linha cada, com
+o texto inteiro na dica. Sem o campo, mostra "Onde parou: sem registro"; no agy, que
 não envia a resposta final, diz isso. No alto da aba Sessões, uma faixa
 mostra o coordenador de atuação aberta mais recente ("Último coordenador:
 PROJETO (PROVEDOR), há N") e **Ver onde parou**, que o seleciona na aba
