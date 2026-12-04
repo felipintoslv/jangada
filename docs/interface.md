@@ -275,7 +275,17 @@ com `jangada-agente`.
 
 ### Atuação dos coordenadores
 
-A coluna de coordenadores distingue o ciclo da atuação da sessão em execução.
+A aba Coordenadores segue a proposta A+C da prévia de 02/12/2026
+(`docs/previas/coordenadores-20261202`): lista à esquerda, com a altura toda,
+em três grupos (**Ativos**, **Parados há mais de 7 dias** e **Encerrados**, os
+dois últimos recolhidos) e as tarefas embaixo de cada coordenador; à direita,
+as ações fixas no topo, "Onde parou" no meio, com rolagem própria, e a caixa de
+mensagem fixa na base. **Retomar** só aparece em coordenador parado. A faixa
+**Só você faz** aparece no alto da aba quando algum coordenador espera resposta.
+Com menos de 900 pixels de largura, a aba vira coluna única, com um seletor de
+coordenador no topo e as ações secundárias no menu **Mais**.
+
+A aba distingue o ciclo da atuação da sessão em execução.
 Com `ciclo=aberta` e sem processo, mostra **aguardando retomada** e mantém as
 tarefas. Resposta pronta (`concluido`) e hook encerrado não finalizam a atuação.
 O ciclo só termina por fechamento explícito no Core.
@@ -286,18 +296,19 @@ sinal tem 15 minutos ou mais, a Central mostra **trabalhando · sem sinal há N
 min** (ou horas, ou dias) e avisa que o cliente pode ter parado sem avisar. Ela
 não troca o estado: só a janela do coordenador confirma se ainda há trabalho.
 
-**Onde parou.** A lista põe primeiro as atuações abertas, da mais recente para
-a mais antiga pelo `atualizado`, e depois as demais na mesma ordem; sem
-escolha anterior, a primeira fica selecionada. Logo abaixo da situação, o
-painel mostra o campo `onde_parou` do registro (a seção "O que falta" da
-última resposta, gravada pelo Core) como texto puro, sem caracteres de
-controle nem troca de direção, com as quebras de linha, rolagem própria a
-partir de 200 pixels e a data "Registrado em" quando `onde_parou_em` é uma
-data com fuso. Sem o campo, mostra "Onde parou: sem registro"; no agy, que
+**Onde parou.** Dentro de cada grupo, a lista põe primeiro as atuações
+abertas, da mais recente para a mais antiga pelo `atualizado`, e depois as
+demais na mesma ordem; sem escolha anterior, o primeiro ativo fica
+selecionado. No meio do painel, abaixo das ações, aparece o campo
+`onde_parou` do registro (a seção "O que falta" da última resposta, gravada
+pelo Core) como texto puro, sem caracteres de controle nem troca de direção,
+com as quebras de linha e a data "Registrado em" quando `onde_parou_em` é uma
+data com fuso. O meio rola sozinho; a última linha fica logo abaixo, em letra
+menor. Sem o campo, mostra "Onde parou: sem registro"; no agy, que
 não envia a resposta final, diz isso. No alto da aba Sessões, uma faixa
 mostra o coordenador de atuação aberta mais recente ("Último coordenador:
-PROJETO (PROVEDOR), há N") e **Ver onde parou**, que o seleciona na coluna de
-coordenadores. A faixa some sem atuação aberta e quando a consulta falha, e
+PROJETO (PROVEDOR), há N") e **Ver onde parou**, que o seleciona na aba
+Coordenadores. A faixa some sem atuação aberta e quando a consulta falha, e
 não abre, retoma nem finaliza nada.
 
 **Retomar** usa projeto e provedor registrados. Em **Novo coordenador**, um
