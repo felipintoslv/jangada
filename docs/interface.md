@@ -308,7 +308,7 @@ mesma janela. Trocar provedor exige saída voluntária anterior. A Central e o
 login não iniciam coordenações automaticamente.
 
 **Provedores.** O seletor de **Novo coordenador** oferece `claude`, `codex` e
-`agy (Argon High)`. O Core abre o agy com modelo fixo e grava `provedor: "agy"`
+`agy (Hydrogen High)`. O Core abre o agy com modelo fixo e grava `provedor: "agy"`
 no registro; a Central mostra esse nome na lista e no painel. Um provedor que
 esta Central não conhece, trazido por um Core mais novo, não derruba a lista:
 a linha aparece com "provedor não reconhecido por esta Central", e Retomar e
@@ -366,19 +366,24 @@ cabe, ela usa uma forma resumida (o menor grupo de cada provedor e, por fim, a
 menor cota com a contagem de "sem dado"). A dica de ferramenta sempre traz o texto
 inteiro.
 
-**Cota do Argon.** Ao abrir Novo coordenador, a Central usa a consulta de `jangada-router cotas`
+**Cota Gemini.** Ao abrir Novo coordenador, a Central usa a consulta de `jangada-router cotas`
 da faixa (uma por vez; se há uma em andamento, espera por ela e não abre outra),
 em segundo plano, sem shell, sem `--atualizar` e sem `--permitir-remoto`, com prazo de
 30 segundos e limite de 1 MiB na saída. Esse comando só lê o que o Core já tem
-em disco e nunca consulta o agy. A Central usa o grupo `gemini-argon-wtu` do
-agy, da conta `principal`: se ela existe, só ela vale, e sem o grupo nela o
-resultado é sem dado. Sem `principal`, vale a única conta do agy. Com `percentual` de 20 ou mais, a opção
-fica ativa e mostra o valor. Abaixo de 20, a opção fica desligada com "Cota do
-Argon abaixo de 20%" e a data de `renova_em`, quando o Core a informa. Sem o
-grupo, com `percentual` nulo, com o comando ausente (Core anterior), com erro,
-prazo esgotado ou JSON inválido, a opção continua disponível e o diálogo avisa
-"Cota do Argon sem dado: o Core confere antes de abrir", seguido do comando que
-o dono roda no terminal para atualizar:
+em disco e nunca consulta o agy. A Central usa o `percentual` do grupo `gemini`
+do agy, que o Core calcula como a menor das janelas ativas. Os outros grupos
+(`3p`, o antigo `gemini-argon-wtu`) não decidem. Se a conta `principal` existe,
+só ela vale, e sem o grupo nela o resultado é sem dado. Sem `principal`, valem
+todas as contas do agy: com uma só, o texto traz o percentual
+("Cota Gemini: 94%."); com mais de uma, traz cada conta na ordem do `cotas.json`
+("Cota Gemini: conta1 94%, conta2 99%."), e conta sem o grupo ou com `percentual`
+nulo aparece como "sem dado" sem desligar nada. Com alguma conta de 20 ou mais,
+a opção fica ativa. Com todas as contas medidas abaixo de 20, a opção fica
+desligada com "Cota Gemini abaixo de 20%" e a data de `renova_em` mais cedo
+entre elas, quando o Core a informa. Sem conta medida, com o comando ausente
+(Core anterior), com erro, prazo esgotado ou JSON inválido, a opção continua
+disponível e o diálogo avisa "Cota Gemini sem dado: o Core confere antes de
+abrir", seguido do comando que o dono roda no terminal para atualizar:
 `jangada-router cotas --atualizar --permitir-remoto`. A Central não roda esse comando.
 
 **Abertura sem sessão.** Depois de "Abertura ou retomada solicitada", a Central
@@ -386,7 +391,7 @@ reconsulta a lista a cada segundo. Se em 20 segundos não aparecer coordenador
 vivo daquele projeto e provedor, o aviso passa a "O Core não abriu o coordenador",
 com a causa provável de cada provedor e o comando
 `jangada-coordenador --projeto PASTA --provedor P` para rodar no terminal. Para o
-agy a causa provável é cota ou catálogo do Argon: o Core confere os dois antes de
+agy a causa provável é cota Gemini ou catálogo do Hydrogen: o Core confere os dois antes de
 criar a sessão e, se falhar, só escreve o motivo na saída de erro. O prazo é só do relógio da Central e vence aos 20 segundos mesmo com uma
 consulta da lista em curso. Se nenhuma lista válida, lida depois do pedido, chegou
 antes do vencimento (consulta falhou, expirou ou veio inválida), o aviso passa a
