@@ -1,14 +1,17 @@
 """Janela Qt da conversa com o Vigia, sobre o motor de conversa.py.
 
-O retrato e as chamadas ao agy rodam em outra linha de execução; a linha
-principal só mostra texto simples. Abre pelo `jangada-vigia janela`.
+O retrato e as chamadas ao agy rodam em outra linha de execução. A linha
+principal mostra as respostas em Markdown sem HTML, sem imagem e sem recurso
+carregado; o resto é texto puro. Abre pelo `jangada-vigia janela`.
 """
 import argparse
 import fcntl
 import html
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -22,9 +25,11 @@ for _pasta in (RAIZ / 'menus/vigia', RAIZ / 'menus/tarefas', RAIZ / 'default'):
 sys.dont_write_bytecode = True
 
 from PyQt6.QtCore import QObject, QTimer, QUrl, Qt, pyqtSignal  # noqa: E402
-from PyQt6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut  # noqa: E402
+from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut,  # noqa: E402
+                         QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
+                         QTextDocumentFragment, QTextFormat)
 from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QPlainTextEdit,  # noqa: E402
-                             QSizePolicy, QVBoxLayout, QWidget)
+                             QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
 from aparencia import AvisoReserva, BotaoComMotivo, Cabecalho, botao, folha_de_estilo  # noqa: E402
 from conversa import Conversa, ErroConversa, filtrar  # noqa: E402
 from visual.fichas import carregar_com_diagnostico  # noqa: E402
@@ -39,6 +44,156 @@ TEMPO_RETRATO = 300
 AVISO_SAIDA = ('Sai da máquina: o retrato do sistema, já mascarado, e as suas perguntas, '
                'enviados ao agy (serviço do Google). Nada é aplicado no sistema.')
 SEM_PROPOSTA = 'Peça uma proposta primeiro.'
+LINK_RECUSADO = 'o link não foi aberto: só endereços http e https públicos abrem no navegador.'
+MARKDOWN = QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
+TAMANHO_TITULO = {1: 20, 2: 18}
+FONTE_CODIGO = ['JetBrains Mono', 'monospace']
+PARTE_NUMERICA = re.compile(r'0x[0-9a-f]*|[0-9]+')
+
+
+def link_permitido(url):
+    """Só http e https de endereço público: nada local, privado ou de enlace local."""
+    if not url.isValid() or url.scheme().lower() not in ('http', 'https'):
+        return False
+    host = url.host().lower().rstrip('.')
+    if not host or host == 'localhost' or host.endswith('.localhost'):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # O navegador lê 127.1, 0x7f.1 e 2130706433 como IP.
+        return not all(PARTE_NUMERICA.fullmatch(parte) for parte in host.split('.'))
+    enderecos = [ip]
+    if ip.version == 6:
+        enderecos += [ip.ipv4_mapped, ip.sixtofour, ip.teredo[1] if ip.teredo else None]
+    return all(e.is_global and not e.is_multicast for e in enderecos if e is not None)
+
+
+class DocumentoSemRecursos(QTextDocument):
+    """Documento que não carrega imagem, folha de estilo nem HTML, local ou remoto."""
+
+    def loadResource(self, tipo, url):
+        return None
+
+
+def _formato_suave(c):
+    formato = QTextCharFormat()
+    formato.setForeground(QColor(c['texto_suave']))
+    return formato
+
+
+def _formatar_markdown(doc, c):
+    """Aplica a identidade ao documento lido do Markdown.
+
+    Imagem vira texto e o destino de cada link aparece por extenso ao lado.
+    """
+    blocos, trechos, imagens, links = [], [], [], []
+    bloco = doc.begin()
+    while bloco.isValid():
+        formato_bloco = bloco.blockFormat()
+        nivel = formato_bloco.headingLevel()
+        codigo = formato_bloco.hasProperty(QTextFormat.Property.BlockCodeFence)
+        citacao = formato_bloco.hasProperty(QTextFormat.Property.BlockQuoteLevel)
+        if codigo or citacao:
+            novo_bloco = QTextBlockFormat(formato_bloco)
+            if codigo:
+                novo_bloco.setBackground(QColor(c['superficie_elevada']))
+                novo_bloco.setLeftMargin(8)
+                novo_bloco.setRightMargin(8)
+            else:
+                novo_bloco.setLeftMargin(16)
+                novo_bloco.setRightMargin(0)
+            blocos.append((bloco.position(), novo_bloco))
+        iterador = bloco.begin()
+        while not iterador.atEnd():
+            trecho = iterador.fragment()
+            iterador += 1
+            formato = trecho.charFormat()
+            inicio, fim = trecho.position(), trecho.position() + trecho.length()
+            if formato.isAnchor():
+                destino = formato.anchorHref()
+                if links and links[-1][1] == inicio and links[-1][2] == destino:
+                    links[-1][1] = fim
+                    links[-1][3] += trecho.text()
+                else:
+                    links.append([inicio, fim, destino, trecho.text()])
+            if formato.isImageFormat():
+                imagem = formato.toImageFormat()
+                alt = str(formato.property(QTextFormat.Property.ImageAltText) or '').strip()
+                imagens.append((inicio, f'[imagem não exibida: {alt or "sem descrição"} ({imagem.name()})]'))
+                continue
+            novo = QTextCharFormat(formato)
+            if nivel:
+                novo.clearProperty(QTextFormat.Property.FontSizeAdjustment)
+                novo.setProperty(QTextFormat.Property.FontPixelSize, TAMANHO_TITULO.get(nivel, 16))
+                novo.setFontWeight(QFont.Weight.DemiBold)
+            if codigo or formato.fontFixedPitch():
+                novo.setFontFamilies(FONTE_CODIGO)
+                novo.setFontFixedPitch(True)
+                novo.setProperty(QTextFormat.Property.FontPixelSize, 13)
+                novo.setBackground(QColor(c['superficie_elevada']))
+            if citacao:
+                novo.setForeground(QColor(c['texto_suave']))
+            if formato.isAnchor():
+                novo.setForeground(QColor(c['primaria']))
+                novo.setFontUnderline(True)
+            trechos.append((inicio, fim, novo))
+        bloco = bloco.next()
+    cursor = QTextCursor(doc)
+    for posicao, formato_bloco in blocos:
+        cursor.setPosition(posicao)
+        cursor.setBlockFormat(formato_bloco)
+    for inicio, fim, formato in trechos:
+        cursor.setPosition(inicio)
+        cursor.setPosition(fim, QTextCursor.MoveMode.KeepAnchor)
+        cursor.setCharFormat(formato)
+    # De trás para a frente, para as posições guardadas continuarem certas;
+    # no empate, a imagem sai antes do destino do link que termina ali.
+    insercoes = [(posicao, 1, texto) for posicao, texto in imagens]
+    insercoes += [(fim, 0, f' ({destino})') for _, fim, destino, texto in links if texto.strip() != destino]
+    for posicao, imagem, texto in sorted(insercoes, reverse=True):
+        cursor.setPosition(posicao)
+        if imagem:
+            cursor.setPosition(posicao + 1, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(texto, _formato_suave(c))
+
+
+def documento_mensagem(quem, texto, formatado, c):
+    """Rótulo em texto puro e, abaixo, a fala: Markdown formatado ou texto puro."""
+    doc = DocumentoSemRecursos()
+    if formatado:
+        doc.setMarkdown(filtrar(texto), MARKDOWN)
+        _formatar_markdown(doc, c)
+    cursor = QTextCursor(doc)
+    if formatado:
+        # O primeiro bloco é dividido no início: o texto dele fica com o formato original.
+        cursor.insertBlock(doc.begin().blockFormat(), QTextCharFormat())
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        cursor.setBlockFormat(QTextBlockFormat())
+    else:
+        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+        cursor.insertText(texto, QTextCharFormat())
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+    rotulo = _formato_suave(c)
+    rotulo.setFontWeight(QFont.Weight.DemiBold)
+    cursor.insertText(f'{quem}:', rotulo)
+    return doc
+
+
+class Historico(QTextBrowser):
+    """Histórico da conversa: seleciona e copia, sem carregar recurso nem seguir link."""
+
+    def __init__(self):
+        super().__init__()
+        self.setDocument(DocumentoSemRecursos(self))
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.setSearchPaths([])
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction
+                                     | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+
+    def loadResource(self, tipo, url):
+        return None
 
 
 class Pendentes:
@@ -165,6 +320,8 @@ class Janela(QWidget):
         self.pendentes = Pendentes()
         self.linha = None
         self.linhas = []
+        self.mensagens = []
+        self.abridor = QDesktopServices.openUrl
         self.geracao = 0
         self.segundos = 0
         self.espera = ''
@@ -198,10 +355,10 @@ class Janela(QWidget):
         self.aviso.linkActivated.connect(self.abrir_riscos)
         layout.addWidget(self.aviso)
 
-        self.historico = QPlainTextEdit()
+        self.historico = Historico()
         self.historico.setObjectName('historico')
-        self.historico.setReadOnly(True)
         self.historico.setAccessibleName('Conversa com o Vigia')
+        self.historico.anchorClicked.connect(self.abrir_link)
         layout.addWidget(self.historico, 1)
 
         situacao = QHBoxLayout()
@@ -271,7 +428,8 @@ class Janela(QWidget):
         c = self.fichas[modo]
         self.aviso_reserva.atualizar(self.diagnostico_fichas, modo)
         self.setStyleSheet(folha_de_estilo(c, modo) + f"""
-            QPlainTextEdit#historico, QPlainTextEdit#pergunta {{ font-family: Inter; font-size: 14px; }}
+            QTextBrowser#historico, QPlainTextEdit#pergunta {{ font-family: Inter; font-size: 14px; }}
+            QTextBrowser#historico:focus {{ border: 2px solid {c['primaria']}; }}
             QLabel#aviso_saida {{ background: {c['superficie_elevada']}; padding: 8px 12px;
                 border-radius: 8px; font-size: 13px; }}
             QLabel#situacao {{ color: {c['texto_suave']}; }}
@@ -281,6 +439,38 @@ class Janela(QWidget):
         self.aviso.setText(f'{html.escape(AVISO_SAIDA)} <a href="riscos" style="color:{c["primaria"]}">'
                            'Riscos e contenção</a>')
         self.cabecalho.pintar(c)
+        self.mostrar_historico()
+
+    def cores(self):
+        return self.fichas['light' if self.modo.currentIndex() == 1 else 'dark']
+
+    def mostrar_historico(self):
+        """Refaz o histórico com as cores do modo atual, na mesma rolagem."""
+        barra = self.historico.verticalScrollBar()
+        valor = barra.value()
+        self.historico.document().clear()
+        for mensagem in self.mensagens:
+            self._acrescentar(*mensagem)
+        barra.setValue(valor)
+
+    def _acrescentar(self, quem, texto, formatado):
+        cursor = QTextCursor(self.historico.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        bloco = QTextBlockFormat()
+        if self.historico.document().isEmpty():
+            cursor.setBlockFormat(bloco)
+        else:
+            bloco.setTopMargin(12)
+            cursor.insertBlock(bloco, QTextCharFormat())
+        cursor.insertFragment(QTextDocumentFragment(documento_mensagem(quem, texto, formatado, self.cores())))
+
+    def abrir_link(self, url):
+        """Abre no navegador só por clique do dono e só http e https públicos."""
+        if link_permitido(url):
+            self.mostrar_erro('')
+            self.abridor(url)
+        else:
+            self.mostrar_erro(LINK_RECUSADO)
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
@@ -314,10 +504,9 @@ class Janela(QWidget):
         self.segundos += 1
         self.mostrar_estado()
 
-    def falar(self, quem, texto):
-        if self.historico.toPlainText():
-            self.historico.appendPlainText('')
-        self.historico.appendPlainText(f'{quem}:\n{texto}')
+    def falar(self, quem, texto, formatado=False):
+        self.mensagens.append((quem, texto, formatado))
+        self._acrescentar(quem, texto, formatado)
         barra = self.historico.verticalScrollBar()
         barra.setValue(barra.maximum())
 
@@ -357,7 +546,7 @@ class Janela(QWidget):
         self.linha = None
         self.relogio.stop()
         if resultado == 'ok':
-            self.falar('Vigia', texto)
+            self.falar('Vigia', texto, formatado=True)
         else:
             self.mostrar_erro(texto)
             if tipo == 'abertura' and self.tentativa is not None:
@@ -399,8 +588,12 @@ class Janela(QWidget):
     def salvar_proposta(self):
         if self.tentativa is None:
             return
+        conversa = self.tentativa.conversa
+        # Grava o Markdown original, nunca o texto formatado, e sem controle nem marca de direção.
+        if conversa.ultima_proposta:
+            conversa.ultima_proposta = filtrar(conversa.ultima_proposta)
         try:
-            destino = self.tentativa.conversa.salvar_proposta()
+            destino = conversa.salvar_proposta()
         except ErroConversa as erro:
             self.mostrar_erro(str(erro))
             return

@@ -49,9 +49,19 @@ Vigia. Na simulação da Central o botão fica desligado.
   higienizado como na conversa do terminal) e manda a primeira mensagem.
   Retrato e agy rodam fora da linha da interface; a janela mostra a espera
   com os segundos e o botão **Cancelar**.
-- O histórico é texto simples: HTML vindo do agy ou do retrato aparece como
-  texto, e sequências de controle são removidas. Um aviso fixo diz o que sai da máquina, com
-  link para [Riscos e contenção](riscos.md).
+- As respostas do Vigia aparecem em Markdown formatado (títulos, negrito,
+  itálico, listas, código e citações); as falas do dono e os rótulos ficam
+  em texto puro. HTML vindo do agy ou do retrato aparece como texto, e
+  sequências de controle e caracteres de direção são removidos antes de
+  formatar. Imagem não é carregada: vira texto com o endereço, e nenhum
+  recurso local ou remoto é lido.
+- Ao lado de cada link aparece o endereço real, por extenso. Só o clique do
+  dono abre um link, e só `http` ou `https` de endereço público, no
+  navegador; `localhost`, IP local ou privado e outros esquemas (`file:`,
+  `javascript:`, `data:`, `mailto:`) não abrem.
+- **Salvar proposta** grava o Markdown original, não o texto formatado. Um
+  aviso fixo diz o que sai da máquina, com link para
+  [Riscos e contenção](riscos.md).
 - **Enviar** (Ctrl+Enter) manda a pergunta; **Pedir proposta** equivale a
   `/proposta`; **Salvar proposta** só fica ativo com proposta e grava em
   `vigia/propostas/` apenas quando clicado.

@@ -21,9 +21,10 @@ try:
 except ImportError:
     print('PyQt6 ausente; testes da janela do vigia ignorados')
     sys.exit(1 if os.environ.get('CI') else 0)
-from PyQt6.QtCore import QTimer, Qt  # noqa: E402
+from PyQt6.QtCore import QPoint, QTimer, QUrl, Qt  # noqa: E402
+from PyQt6.QtGui import QTextCursor, QTextDocument, QTextFormat  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QPlainTextEdit  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QTextBrowser  # noqa: E402
 import janela as modulo  # noqa: E402
 
 AGY_FALSO = r'''#!@PYTHON@
@@ -52,6 +53,9 @@ if modo == "orfao":
 resposta = f"resposta {n + 1}"
 if modo == "html":
     resposta = "<b>negrito</b> <img src='file:///etc/passwd'> \x1b[31mvermelho\x1b[0m \x1b]0;titulo\x07fim"
+if modo == "arquivo":
+    with open(os.environ["AGY_FALSO_RESPOSTA"], encoding="utf-8") as f:
+        resposta = f.read()
 print(json.dumps({"conversation_id": "conv-abc123", "status": "SUCCESS", "response": resposta}))
 '''
 
@@ -178,12 +182,14 @@ with tempfile.TemporaryDirectory() as pasta:
         except FileNotFoundError:
             return []
 
+    resposta_falsa = tmp / 'resposta.md'
+
     def nova(modos='ok', modo_vigia='ok', retrato=None):
         log_agy.unlink(missing_ok=True)
         log_vigia.unlink(missing_ok=True)
         os.environ['VIGIA_FALSO_MODO'] = modo_vigia
         ambiente = dict(os.environ, PATH=f'{bin_falso}:/usr/bin:/bin', AGY_FALSO_LOG=str(log_agy),
-                        AGY_FALSO_MODOS=modos)
+                        AGY_FALSO_MODOS=modos, AGY_FALSO_RESPOSTA=str(resposta_falsa))
         j = modulo.Janela(vigia, estado, retrato, ambiente=ambiente)
         j.show()
         return j
@@ -193,6 +199,22 @@ with tempfile.TemporaryDirectory() as pasta:
 
     def texto(j):
         return j.historico.toPlainText()
+
+    def trechos(j):
+        """(texto, formato do caractere, formato do bloco) de cada trecho do histórico."""
+        lista = []
+        bloco = j.historico.document().begin()
+        while bloco.isValid():
+            iterador = bloco.begin()
+            while not iterador.atEnd():
+                trecho = iterador.fragment()
+                lista.append((trecho.text(), trecho.charFormat(), bloco))
+                iterador += 1
+            bloco = bloco.next()
+        return lista
+
+    def formatos(j, contendo=''):
+        return [formato for parte, formato, _ in trechos(j) if contendo in parte]
 
     # Abre, mostra a espera e a primeira resposta
     j = nova()
@@ -403,13 +425,173 @@ with tempfile.TemporaryDirectory() as pasta:
     # HTML e sequência de controle aparecem como texto
     j = nova('html')
     conferir('resposta com HTML chega', aguardar(lambda: 'negrito' in texto(j)))
-    conferir('histórico é texto simples', isinstance(j.historico, QPlainTextEdit))
+    conferir('histórico não segue link nem tem caminho de busca',
+             isinstance(j.historico, QTextBrowser) and not j.historico.openLinks()
+             and not j.historico.openExternalLinks() and j.historico.searchPaths() == [])
     conferir('HTML aparece literal', "<b>negrito</b> <img src='file:///etc/passwd'>" in texto(j))
+    conferir('HTML não vira negrito nem imagem', formatos(j, '<b>negrito</b>')
+             and not any(f.fontWeight() > 400 for f in formatos(j, '<b>negrito</b>'))
+             and not any(f.isImageFormat() for f in formatos(j)))
     conferir('sequência de controle removida', '\x1b' not in texto(j) and '\x07' not in texto(j)
              and 'vermelho' in texto(j))
     conferir('rótulos de situação e erro em texto simples',
              j.situacao.textFormat() == Qt.TextFormat.PlainText and j.erro.textFormat() == Qt.TextFormat.PlainText)
     j.close()
+
+    # Markdown formatado nas respostas do Vigia; falas do dono e rótulos em texto puro
+    resposta_falsa.write_text(
+        '## Título da proposta\n\n'
+        'Texto com **negrito**, *itálico* e `jangada-vigia lista`.\n\n'
+        '- primeiro item\n- segundo item\n\n'
+        '```sh\njangada-vigia diagnostico\n```\n\n'
+        '> citação do retrato\n\n'
+        'Veja [a documentação](https://exemplo.org/doc) e <https://exemplo.org/igual>.\n\n'
+        f'![mapa local](file://{tmp}/imagem.png) ![mapa relativo](imagem.png) '
+        '![mapa remoto](https://exemplo.org/x.png)\n\n'
+        '<b>cru</b> <img src="file:///etc/passwd"> <a href="https://exemplo.org">ancora</a> '
+        '<script>alert(1)</script> <style>body{}</style>\n\n'
+        '[arquivo](file:///etc/passwd) [script](javascript:alert(1)) [local](http://localhost:8080/) '
+        '[privado](http://192.168.0.1/) [dados](data:text/html,oi) [correio](mailto:a@b.org)\n\n'
+        'Fim\x1b[31m vermelho\x1b[0m ‮direção‬ ⁦isolado⁩.\n', encoding='utf-8')
+    (tmp / 'imagem.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+    (tmp / 'folha.css').write_text('body { color: red }')
+    pedidos_base = []
+    originais = {classe: classe.loadResource for classe in (QTextBrowser, QTextDocument)}
+    for classe in originais:
+        classe.loadResource = lambda self, tipo, url: pedidos_base.append((tipo, url.toString()))
+    try:
+        j = nova('arquivo,ok,arquivo')
+        abertos = []
+        j.abridor = lambda url: abertos.append(url.toString())
+        conferir('resposta em Markdown chega', aguardar(lambda: 'Título da proposta' in texto(j)))
+        j.historico.viewport().grab()
+        conferir('sem símbolos crus de Markdown', not any(marca in texto(j) for marca in ('##', '**', '```', '`jangada', '> citação', '- primeiro')))
+        titulo = [(f, b) for parte, f, b in trechos(j) if parte == 'Título da proposta']
+        conferir('título em fonte maior e com peso',
+                 titulo and titulo[0][1].blockFormat().headingLevel() == 2
+                 and titulo[0][0].intProperty(QTextFormat.Property.FontPixelSize) > 14
+                 and titulo[0][0].fontWeight() >= 600)
+        conferir('negrito com peso', formatos(j, 'negrito') and formatos(j, 'negrito')[0].fontWeight() >= 700)
+        conferir('itálico inclinado', formatos(j, 'itálico') and formatos(j, 'itálico')[0].fontItalic())
+        conferir('itens de lista', all(b.textList() is not None for parte, _, b in trechos(j) if 'item' in parte)
+                 and 'primeiro item\nsegundo item' in texto(j))
+        conferir('código em bloco e em linha em fonte monoespaçada',
+                 all(f.fontFixedPitch() and 'JetBrains Mono' in (f.fontFamilies() or [])
+                     for f in formatos(j, 'jangada-vigia diagnostico') + formatos(j, 'jangada-vigia lista'))
+                 and len(formatos(j, 'jangada-vigia')) == 2)
+        conferir('citação recuada e em texto suave',
+                 [b.blockFormat().hasProperty(QTextFormat.Property.BlockQuoteLevel)
+                  and f.foreground().color().name() == j.cores()['texto_suave']
+                  for parte, f, b in trechos(j) if parte == 'citação do retrato'] == [True])
+        conferir('rótulo Vigia em texto puro, sem link nem imagem',
+                 'Vigia:\nTítulo da proposta' in texto(j)
+                 and not any(f.isAnchor() or f.isImageFormat() for f in formatos(j, 'Vigia:')))
+        conferir('link com texto diferente mostra o destino ao lado',
+                 'a documentação (https://exemplo.org/doc)' in texto(j)
+                 and formatos(j, 'a documentação')[0].anchorHref() == 'https://exemplo.org/doc'
+                 and not formatos(j, '(https://exemplo.org/doc)')[0].isAnchor())
+        conferir('link igual ao destino não repete o endereço', texto(j).count('https://exemplo.org/igual') == 1)
+        conferir('esquemas recusados também mostram o destino',
+                 all(f'{rotulo} ({destino})' in texto(j) for rotulo, destino in (
+                     ('arquivo', 'file:///etc/passwd'), ('script', 'javascript:alert(1)'),
+                     ('dados', 'data:text/html,oi'), ('correio', 'mailto:a@b.org'))))
+        conferir('imagem local, relativa e remota viram texto, sem imagem no documento',
+                 f'[imagem não exibida: mapa local (file://{tmp}/imagem.png)]' in texto(j)
+                 and '[imagem não exibida: mapa relativo (imagem.png)]' in texto(j)
+                 and '[imagem não exibida: mapa remoto (https://exemplo.org/x.png)]' in texto(j)
+                 and not any(f.isImageFormat() for f in formatos(j)))
+        conferir('HTML do agy aparece como texto',
+                 all(cru in texto(j) for cru in ('<b>cru</b>', '<img src="file:///etc/passwd">',
+                                                 '<a href="https://exemplo.org">ancora</a>',
+                                                 '<script>alert(1)</script>', '<style>body{}</style>'))
+                 and not any(f.isAnchor() for f in formatos(j, 'ancora'))
+                 and not any(f.fontWeight() > 400 for f in formatos(j, 'cru')))
+        conferir('controle e caracteres de direção removidos antes de formatar',
+                 'vermelho' in texto(j) and 'direção' in texto(j)
+                 and not any(ch in texto(j) for ch in '\x1b‪‫‬‭‮⁦⁧⁨⁩'))
+
+        historico = j.historico
+        recursos = [(QTextDocument.ResourceType.ImageResource, QUrl.fromLocalFile(str(tmp / 'imagem.png'))),
+                    (QTextDocument.ResourceType.ImageResource, QUrl('imagem.png')),
+                    (QTextDocument.ResourceType.ImageResource, QUrl('https://exemplo.org/x.png')),
+                    (QTextDocument.ResourceType.StyleSheetResource, QUrl.fromLocalFile(str(tmp / 'folha.css'))),
+                    (QTextDocument.ResourceType.HtmlResource, QUrl.fromLocalFile(str(tmp / 'folha.css')))]
+        conferir('carregamento de recurso devolve vazio para imagem, folha de estilo e HTML',
+                 all(historico.loadResource(tipo, url) is None
+                     and historico.document().loadResource(tipo, url) is None
+                     and historico.document().resource(tipo, url) is None for tipo, url in recursos))
+        conferir('nenhum carregador do Qt foi chamado (contador no carregador falso)', pedidos_base == [])
+
+        def clicar_link(rotulo):
+            cursor = historico.document().find(rotulo)
+            posicao = QTextCursor(historico.document())
+            posicao.setPosition(cursor.selectionStart() + 1)
+            historico.setTextCursor(posicao)
+            historico.ensureCursorVisible()
+            APP.processEvents()
+            ponto = historico.cursorRect(posicao).center() + QPoint(2, 0)
+            QTest.mouseClick(historico.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, ponto)
+            APP.processEvents()
+
+        clicar_link('a documentação')
+        conferir('clique em link https abre no navegador pelo abridor', abertos == ['https://exemplo.org/doc']
+                 and j.erro.isHidden())
+        for rotulo, destino in (('arquivo', 'file:///etc/passwd'), ('script', 'javascript:alert(1)'),
+                                ('local', 'http://localhost:8080/'), ('privado', 'http://192.168.0.1/'),
+                                ('dados', 'data:text/html,oi'), ('correio', 'mailto:a@b.org')):
+            abertos.clear()
+            j.mostrar_erro('')
+            clicar_link(f'{rotulo} ({destino})')
+            conferir(f'clique em link {rotulo} não abre e avisa',
+                     abertos == [] and j.erro.text() == f'Erro: {modulo.LINK_RECUSADO}')
+
+        historico.selectAll()
+        historico.copy()
+        copiado = APP.clipboard().text()
+        conferir('texto formatado pode ser selecionado e copiado',
+                 historico.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+                 and 'Título da proposta' in copiado and 'jangada-vigia diagnostico' in copiado
+                 and '## ' not in copiado)
+
+        j.pergunta.setPlainText('**não formata** `nada` <b>x</b>')
+        j.enviar_botao.click()
+        conferir('fala do dono em texto puro',
+                 aguardar(lambda: 'resposta 2' in texto(j))
+                 and 'Você:\n**não formata** `nada` <b>x</b>' in texto(j)
+                 and not any(f.fontWeight() > 400 for f in formatos(j, 'não formata')))
+        j.modo.setCurrentIndex(1 - j.modo.currentIndex())
+        conferir('troca de modo refaz o histórico com as cores do modo',
+                 formatos(j, 'a documentação')[0].foreground().color().name() == j.cores()['primaria']
+                 and 'Você:\n**não formata**' in texto(j) and texto(j).count('Título da proposta') == 1)
+        j.proposta_botao.click()
+        conferir('proposta em Markdown chega', aguardar(lambda: texto(j).count('Título da proposta') == 2))
+        j.salvar_botao.click()
+        salvas = sorted(propostas.iterdir(), key=lambda arq: arq.stat().st_mtime) if propostas.exists() else []
+        gravado = salvas[-1].read_text(encoding='utf-8') if salvas else ''
+        conferir('proposta salva é o Markdown original',
+                 '## Título da proposta' in gravado and '**negrito**' in gravado
+                 and '```sh\njangada-vigia diagnostico\n```' in gravado
+                 and '[a documentação](https://exemplo.org/doc)' in gravado)
+        conferir('proposta salva sem controle nem caractere de direção',
+                 'vermelho' in gravado and not any(
+                     ch in gravado for ch in '\x1b\x07‪‫‬‭‮⁦⁧⁨⁩'))
+        j.historico.viewport().grab()
+        conferir('nenhum recurso carregado ao desenhar o histórico', pedidos_base == [])
+        j.close()
+    finally:
+        for classe, original in originais.items():
+            classe.loadResource = original
+
+    # Endereços que o clique abre ou recusa
+    for endereco in ('https://exemplo.org/x', 'http://exemplo.org:8080/a?b=1', 'https://8.8.8.8/'):
+        conferir(f'link permitido: {endereco}', modulo.link_permitido(QUrl(endereco)))
+    for endereco in ('http://localhost/', 'http://LOCALHOST./', 'https://a.localhost/', 'http://127.0.0.1/',
+                     'http://127.1/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::1]/',
+                     'http://[::ffff:127.0.0.1]/', 'http://10.0.0.1/', 'http://172.16.0.1/', 'http://192.168.1.1/',
+                     'http://169.254.169.254/', 'http://[fe80::1]/', 'http://[fd00::1]/', 'http://0.0.0.0/',
+                     'http://100.64.0.1/', 'http://224.0.0.1/', 'file:///etc/passwd', 'javascript:alert(1)',
+                     'data:text/html,oi', 'mailto:a@b.org', 'ftp://exemplo.org/', 'https://'):
+        conferir(f'link recusado: {endereco}', not modulo.link_permitido(QUrl(endereco)))
 
     # Erro do agy aparece na janela, sem fechar
     j = nova('falha')
