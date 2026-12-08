@@ -13,12 +13,18 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 
 RAIZ = Path(__file__).resolve().parents[2]
+# Fim da lista: o módulo janela de tarefas não pode tomar o lugar do Vigia.
+if str(RAIZ / "menus/tarefas") not in sys.path:
+    sys.path.append(str(RAIZ / "menus/tarefas"))
+from dados import raiz_core  # noqa: E402
+
 INSTRUCAO = RAIZ / "docs/vigia/conversa-instrucao.md"
 # Um argumento do Linux tem até 128 KiB (MAX_ARG_STRLEN); o texto vai inteiro
 # em -p=, então cada envio fica abaixo de 100 KiB.
@@ -53,14 +59,64 @@ SEM_CAMINHO = re.compile(r"[\d.,:/+-]+|I/O|TCP/IP|UDP/IP|[Nn]/[Aa]|[YySs]/[Nn]"
 RCLONE = re.compile(r"(rclone(?:\[\d+\])?:[ \t]*(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?[ \t]+)?"
                     r"(?:ERROR|NOTICE|INFO|DEBUG)[ \t]*:[ \t]*)([^\n]*?)(?=: |\n|$)")
 PEDIDO_PROPOSTA = (
-    "Escreva agora a proposta final, curta, nas quatro partes combinadas: "
-    "O que mudar, Por quê (com os FATOS e as seções do retrato), O que testar "
-    "e Como desfazer. Se não houver mudança a propor, diga isso. Nada de sudo, "
-    "instalação, remoção ou reinício.")
+    "Escreva agora a proposta final, curta. Se não houver mudança a propor, diga "
+    "isso em duas ou três linhas, sem títulos. Se houver, use os quatro títulos "
+    "combinados: O que mudar, Por quê (citando as seções do retrato ou a fonte; "
+    "as marcas FATO e HIPÓTESE servem aqui se ajudarem a separar o que se sabe do "
+    "que se supõe), O que testar e Como desfazer. Todo comando vem em bloco "
+    "próprio, com O que faz, Risco e Como voltar, e quem roda é o dono.")
 
 
 class ErroConversa(Exception):
     """Falha com mensagem pronta para mostrar ao dono."""
+
+
+def _link_para_fora(pasta):
+    """Motivo para recusar a pasta: link simbólico que sai dela ou parte ilegível."""
+    erros = []
+    for atual, pastas, arquivos in os.walk(pasta, onerror=erros.append):
+        for nome in pastas + arquivos:
+            caminho = os.path.join(atual, nome)
+            if os.path.islink(caminho):
+                alvo = os.path.realpath(caminho)
+                if os.path.commonpath([pasta, alvo]) != pasta:
+                    return f"{os.path.relpath(caminho, pasta)} é link simbólico para fora dela"
+    if erros:
+        return "não foi possível conferir todo o conteúdo"
+    return None
+
+
+def pastas_docs(ambiente, raiz_shell=RAIZ):
+    """Pares (camada, pasta docs) do Shell e do Core para o --add-dir do agy e avisos.
+
+    A raiz de cada camada é resolvida (o Core pode estar instalado por link),
+    mas a pasta docs precisa ser diretório real, sem link simbólico que leve
+    para fora dela. Pasta que falta fica de fora sem aviso.
+    """
+    valor = ambiente.get("JANGADA_CORE_PATH")
+    core = Path(valor).expanduser() if valor else raiz_core()
+    candidatas = [("Shell", raiz_shell)] + ([("Core", core)] if core else [])
+    pastas, avisos = [], []
+    for nome, raiz in candidatas:
+        docs = os.path.join(os.path.realpath(raiz), "docs")
+        try:
+            modo = os.lstat(docs).st_mode
+        except FileNotFoundError:
+            continue
+        except OSError as erro:
+            avisos.append(f"documentação do {nome} não foi passada ao agy: {erro.strerror}")
+            continue
+        if stat.S_ISLNK(modo):
+            motivo = "a pasta docs é link simbólico"
+        elif not stat.S_ISDIR(modo):
+            motivo = "docs não é diretório"
+        else:
+            motivo = _link_para_fora(docs)
+        if motivo:
+            avisos.append(f"documentação do {nome} não foi passada ao agy: {motivo}")
+        elif docs not in (p for _, p in pastas):
+            pastas.append((nome, docs))
+    return pastas, avisos
 
 
 def filtrar(texto):
@@ -357,6 +413,8 @@ class Conversa:
         self.pasta = None
         self.gerado_em = None
         self.ultima_proposta = None
+        self.pastas_docs = []
+        self.avisos = []
         self._ocupada = threading.Lock()
         # A janela encerra pela linha principal enquanto outra linha chama o
         # agy: a trava protege o processo em curso e a marca de encerrada.
@@ -374,11 +432,22 @@ class Conversa:
             instrucao = self.instrucao.read_text(encoding="utf-8")
         except OSError as erro:
             raise ErroConversa(f"não foi possível ler a instrução fixa: {erro}") from None
+        pastas, self.avisos = pastas_docs(self.ambiente)
+        self.pastas_docs = [pasta for _, pasta in pastas]
+        if pastas:
+            nomes = " e ".join(f"docs do {nome}" for nome, _ in pastas)
+            instrucao += f"\n\nPastas adicionadas nesta conversa, só para leitura: {nomes}.\n"
+        else:
+            instrucao += "\n\nNenhuma pasta de documentação do jangada foi adicionada nesta conversa.\n"
         abertura = montar_abertura(instrucao, retrato, self.ambiente)
         self.gerado_em = retrato.get("gerado_em")
         if self.pasta is None:
             self._criar_pasta()
-        return self._enviar(abertura)
+        resposta = self._enviar(abertura)
+        # A janela mostra só o texto devolvido: o aviso vai junto, antes da resposta.
+        if self.avisos:
+            resposta = "\n".join(f"Aviso do Jangada: {a}." for a in self.avisos) + "\n\n" + resposta
+        return resposta
 
     def _criar_pasta(self):
         """Pasta de trabalho vazia do agy, dentro da pasta do Vigia (regra 1)."""
@@ -474,6 +543,9 @@ class Conversa:
         # como pergunta. Sem modo interativo, o agy não pede confiança na pasta.
         comando = [programa, "--mode", "plan", "--sandbox", "--output-format", "json",
                    "--print-timeout", f"{max(1, self.tempo_limite - 30)}s"]
+        # Só leitura: o modo plano não edita arquivos, nem nas pastas adicionadas.
+        for pasta in self.pastas_docs:
+            comando += ["--add-dir", pasta]
         if self.id:
             comando += ["--conversation", self.id]
         comando.append(argumento)
