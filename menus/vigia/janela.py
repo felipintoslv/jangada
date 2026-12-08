@@ -28,7 +28,7 @@ sys.dont_write_bytecode = True
 from PyQt6.QtCore import QObject, QTimer, QUrl, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut,  # noqa: E402
                          QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
-                         QTextDocumentFragment, QTextFormat)
+                         QTextDocumentFragment, QTextFormat, QTextImageFormat)
 from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QPlainTextEdit,  # noqa: E402
                              QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
 from aparencia import AvisoReserva, BotaoComMotivo, Cabecalho, botao, folha_de_estilo  # noqa: E402
@@ -51,6 +51,9 @@ SUFIXOS_LOCAIS = ('local', 'localhost', 'lan', 'home', 'internal', 'intranet', '
 MARKDOWN = QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
 TAMANHO_TITULO = {1: 20, 2: 18}
 FONTE_CODIGO = ['JetBrains Mono', 'monospace']
+# Os mesmos caracteres que filtrar() tira; o leitor de Markdown pode recriá-los por entidade (&#x202E;).
+INVISIVEIS = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]')
+ENTIDADE_NUMERICA = re.compile(r'&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));')
 PARTE_NUMERICA = re.compile(r'0x[0-9a-f]*|[0-9]+')
 
 
@@ -100,6 +103,58 @@ class DocumentoSemRecursos(QTextDocument):
 
     def loadResource(self, tipo, url):
         return None
+
+
+def _decodificar(entidade):
+    numero = int(entidade.group(1), 16) if entidade.group(1) else int(entidade.group(2))
+    return chr(numero) if numero <= 0x10FFFF and not 0xD800 <= numero <= 0xDFFF else ''
+
+
+def limpar_endereco(endereco):
+    """Destino de link ou imagem sem controle nem direção, também os escritos por entidade.
+
+    O Qt deixa as entidades do destino por extenso; o CommonMark as decodifica.
+    """
+    return INVISIVEIS.sub('', ENTIDADE_NUMERICA.sub(_decodificar, endereco))
+
+
+def _limpar_documento(doc):
+    """Tira controle, direção e invisíveis do texto, dos destinos de link e das imagens já lidos."""
+    trocas = []
+    bloco = doc.begin()
+    while bloco.isValid():
+        iterador = bloco.begin()
+        while not iterador.atEnd():
+            trecho = iterador.fragment()
+            iterador += 1
+            formato = trecho.charFormat()
+            novo = QTextImageFormat(formato.toImageFormat()) if formato.isImageFormat() else QTextCharFormat(formato)
+            mudou = False
+            if formato.isAnchor():
+                limpo = limpar_endereco(formato.anchorHref())
+                mudou |= limpo != formato.anchorHref()
+                novo.setAnchorHref(limpo)
+            if formato.isImageFormat():
+                limpo = limpar_endereco(novo.name())
+                mudou |= limpo != novo.name()
+                novo.setName(limpo)
+            for propriedade in (QTextFormat.Property.ImageAltText, QTextFormat.Property.ImageTitle):
+                valor = formato.property(propriedade)
+                if isinstance(valor, str) and INVISIVEIS.search(valor):
+                    novo.setProperty(propriedade, INVISIVEIS.sub('', valor))
+                    mudou = True
+            texto = INVISIVEIS.sub('', trecho.text())
+            if mudou or texto != trecho.text():
+                trocas.append((trecho.position(), trecho.position() + trecho.length(), texto, novo))
+        bloco = bloco.next()
+    cursor = QTextCursor(doc)
+    for inicio, fim, texto, formato in reversed(trocas):
+        cursor.setPosition(inicio)
+        cursor.setPosition(fim, QTextCursor.MoveMode.KeepAnchor)
+        if texto:
+            cursor.insertText(texto, formato)
+        else:
+            cursor.removeSelectedText()
 
 
 def _formato_suave(c):
@@ -189,6 +244,7 @@ def documento_mensagem(quem, texto, formatado, c):
     doc = DocumentoSemRecursos()
     if formatado:
         doc.setMarkdown(filtrar(texto), MARKDOWN)
+        _limpar_documento(doc)
         _formatar_markdown(doc, c)
     cursor = QTextCursor(doc)
     if formatado:

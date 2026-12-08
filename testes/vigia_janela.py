@@ -609,6 +609,44 @@ with tempfile.TemporaryDirectory() as pasta:
         for classe, original in originais.items():
             classe.loadResource = original
 
+    # Entidades numéricas não trazem de volta controle nem direção
+    resposta_falsa.write_text(
+        'Corpo &#8238;um&#x202E;dois&#x2066;tres&#x1b;quatro&#x7;cinco.\n\n'
+        '[li&#8238;nk](https://exemplo.org/a&#x202E;b&#8238;c) [lo&#x2066;cal](http://local&#x1b;host&#x7;/)\n\n'
+        '![al&#x202E;t&#x7;](https://exemplo.org/i&#x2066;m&#8238;.png)\n', encoding='utf-8')
+    j = nova('arquivo')
+    abertos = []
+    j.abridor = lambda url: abertos.append(url.toString())
+    j.resolver = lambda host, *args, **kwargs: [(0, 0, 0, '', ('93.184.215.14', 0))]
+    conferir('resposta com entidades chega', aguardar(lambda: 'cinco' in texto(j)))
+    proibidos = '\x00\x07\x1b‎‏‪‫‬‭‮⁦⁧⁨⁩'
+    hrefs = [f.anchorHref() for f in formatos(j) if f.isAnchor()]
+    conferir('entidades de controle e direção não aparecem no texto', 'Corpo umdoistresquatrocinco.' in texto(j)
+             and not any(ch in texto(j) for ch in proibidos))
+    conferir('destino do link e da imagem limpos, exibidos e guardados',
+             hrefs == ['https://exemplo.org/abc', 'http://localhost/']
+             and '(https://exemplo.org/abc)' in texto(j) and '(http://localhost/)' in texto(j)
+             and '(https://exemplo.org/im.png)' in texto(j) and '&#' not in texto(j)
+             and not any(ch in ''.join(hrefs) for ch in proibidos))
+    historico = j.historico
+    for rotulo, aberto in (('li (', ['https://exemplo.org/abc']), ('lo (', [])):
+        abertos.clear()
+        j.mostrar_erro('')
+        cursor = historico.document().find(rotulo)
+        posicao = QTextCursor(historico.document())
+        posicao.setPosition(cursor.selectionStart() + 1)
+        historico.setTextCursor(posicao)
+        historico.ensureCursorVisible()
+        APP.processEvents()
+        QTest.mouseClick(historico.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         historico.cursorRect(posicao).center() + QPoint(2, 0))
+        aguardar(lambda: abertos, 2)
+        conferir(f'link com entidade segue a regra pelo destino limpo ({rotulo[:2]})', abertos == aberto
+                 and (bool(aberto) or j.erro.text() == f'Erro: {modulo.LINK_RECUSADO}'))
+    conferir('entidade inválida no destino some', modulo.limpar_endereco('https://e.org/&#xD800;a&#x110000;b') ==
+             'https://e.org/ab')
+    j.close()
+
     # Endereços que o clique abre ou recusa
     for endereco in ('https://exemplo.org/x', 'http://exemplo.org:8080/a?b=1', 'https://8.8.8.8/'):
         conferir(f'link permitido: {endereco}', modulo.link_permitido(QUrl(endereco)))
