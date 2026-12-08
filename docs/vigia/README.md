@@ -57,8 +57,12 @@ Vigia. Na simulação da Central o botão fica desligado.
   recurso local ou remoto é lido.
 - Ao lado de cada link aparece o endereço real, por extenso. Só o clique do
   dono abre um link, e só `http` ou `https` de endereço público, no
-  navegador; `localhost`, IP local ou privado e outros esquemas (`file:`,
-  `javascript:`, `data:`, `mailto:`) não abrem.
+  navegador; `localhost`, IP local ou privado, nome sem ponto, sufixos
+  locais (`.local`, `.lan`, `.home`, `.internal`, `.intranet`, `.corp`,
+  `.home.arpa`) e outros esquemas (`file:`, `javascript:`, `data:`,
+  `mailto:`) não abrem. No clique, a janela resolve o nome e só abre se
+  todos os endereços forem públicos; como o navegador resolve de novo, isso
+  reduz, sem eliminar, o risco de troca de endereço.
 - **Salvar proposta** grava o Markdown original, não o texto formatado. Um
   aviso fixo diz o que sai da máquina, com link para
   [Riscos e contenção](riscos.md).

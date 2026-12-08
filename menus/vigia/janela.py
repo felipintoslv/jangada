@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -45,28 +46,53 @@ AVISO_SAIDA = ('Sai da máquina: o retrato do sistema, já mascarado, e as suas 
                'enviados ao agy (serviço do Google). Nada é aplicado no sistema.')
 SEM_PROPOSTA = 'Peça uma proposta primeiro.'
 LINK_RECUSADO = 'o link não foi aberto: só endereços http e https públicos abrem no navegador.'
+LINK_NAO_PUBLICO = 'o link não foi aberto: o nome aponta para endereço local ou privado, ou não foi resolvido.'
+SUFIXOS_LOCAIS = ('local', 'localhost', 'lan', 'home', 'internal', 'intranet', 'corp', 'home.arpa')
 MARKDOWN = QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
 TAMANHO_TITULO = {1: 20, 2: 18}
 FONTE_CODIGO = ['JetBrains Mono', 'monospace']
 PARTE_NUMERICA = re.compile(r'0x[0-9a-f]*|[0-9]+')
 
 
-def link_permitido(url):
-    """Só http e https de endereço público: nada local, privado ou de enlace local."""
-    if not url.isValid() or url.scheme().lower() not in ('http', 'https'):
-        return False
-    host = url.host().lower().rstrip('.')
-    if not host or host == 'localhost' or host.endswith('.localhost'):
-        return False
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        # O navegador lê 127.1, 0x7f.1 e 2130706433 como IP.
-        return not all(PARTE_NUMERICA.fullmatch(parte) for parte in host.split('.'))
+def endereco_publico(ip):
     enderecos = [ip]
     if ip.version == 6:
         enderecos += [ip.ipv4_mapped, ip.sixtofour, ip.teredo[1] if ip.teredo else None]
     return all(e.is_global and not e.is_multicast for e in enderecos if e is not None)
+
+
+def nome_do_link(url):
+    return url.host(QUrl.ComponentFormattingOption.FullyEncoded).lower().rstrip('.')
+
+
+def link_permitido(url):
+    """Só http e https de endereço público: nada local, privado ou de enlace local.
+
+    Confere só o texto do endereço; o nome é resolvido no clique, por nome_publico.
+    """
+    if not url.isValid() or url.scheme().lower() not in ('http', 'https'):
+        return False
+    host = nome_do_link(url)
+    if not host:
+        return False
+    try:
+        return endereco_publico(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    partes = host.split('.')
+    if len(partes) < 2 or any(host == sufixo or host.endswith('.' + sufixo) for sufixo in SUFIXOS_LOCAIS):
+        return False
+    # O navegador lê 127.1, 0x7f.1 e 2130706433 como IP.
+    return not all(PARTE_NUMERICA.fullmatch(parte) for parte in partes)
+
+
+def nome_publico(host, resolver):
+    """Todos os endereços do nome são públicos; falha de resolução recusa."""
+    try:
+        enderecos = {resposta[4][0].split('%')[0] for resposta in resolver(host, None)}
+        return bool(enderecos) and all(endereco_publico(ipaddress.ip_address(e)) for e in enderecos)
+    except (OSError, UnicodeError, ValueError, TypeError, IndexError):
+        return False
 
 
 class DocumentoSemRecursos(QTextDocument):
@@ -305,6 +331,7 @@ class Tentativa:
 class Ponte(QObject):
     """Leva o resultado da linha de trabalho para a linha da interface."""
     terminou = pyqtSignal(int, str, str, str)
+    link_resolvido = pyqtSignal(QUrl, bool)
 
 
 class Janela(QWidget):
@@ -322,12 +349,14 @@ class Janela(QWidget):
         self.linhas = []
         self.mensagens = []
         self.abridor = QDesktopServices.openUrl
+        self.resolver = socket.getaddrinfo
         self.geracao = 0
         self.segundos = 0
         self.espera = ''
         self.fichas, self.diagnostico_fichas = carregar_com_diagnostico()
         self.ponte = Ponte()
         self.ponte.terminou.connect(self.receber)
+        self.ponte.link_resolvido.connect(self.abrir_resolvido)
         self.setWindowTitle('Jangada · Vigia')
         self.resize(1000, 720)
         self.setMinimumSize(700, 460)
@@ -465,12 +494,39 @@ class Janela(QWidget):
         cursor.insertFragment(QTextDocumentFragment(documento_mensagem(quem, texto, formatado, self.cores())))
 
     def abrir_link(self, url):
-        """Abre no navegador só por clique do dono e só http e https públicos."""
-        if link_permitido(url):
-            self.mostrar_erro('')
+        """Abre no navegador só por clique do dono e só http e https públicos.
+
+        O nome é resolvido aqui, no clique, fora da linha da interface; o
+        navegador resolve de novo, então isso reduz sem eliminar a troca de endereço.
+        """
+        if not link_permitido(url):
+            self.mostrar_erro(LINK_RECUSADO)
+            return
+        self.mostrar_erro('')
+        host = nome_do_link(url)
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            self.abridor(url)
+            return
+        resolver = self.resolver
+
+        def resolver_nome():
+            publico = nome_publico(host, resolver)
+            try:
+                self.ponte.link_resolvido.emit(url, publico)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=resolver_nome, name='vigia-link', daemon=True).start()
+
+    def abrir_resolvido(self, url, publico):
+        if publico:
             self.abridor(url)
         else:
-            self.mostrar_erro(LINK_RECUSADO)
+            self.mostrar_erro(LINK_NAO_PUBLICO)
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)

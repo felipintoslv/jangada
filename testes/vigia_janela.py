@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -462,7 +463,19 @@ with tempfile.TemporaryDirectory() as pasta:
     try:
         j = nova('arquivo,ok,arquivo')
         abertos = []
+        resolvidos = []
+        tabela = {'exemplo.org': ['93.184.215.14'], 'nome-local.com.br': ['127.0.0.1'],
+                  'nome-privado.com.br': ['192.168.0.10'], 'nome-ipv6.com.br': ['fe80::1%eth0', 'fd00::5'],
+                  'nome-misto.com.br': ['8.8.8.8', '10.0.0.1'],
+                  'nome-publico.com.br': ['8.8.8.8', '2001:4860:4860::8888']}
+
+        def resolver_falso(host, porta, *args, **kwargs):
+            resolvidos.append(host)
+            if host not in tabela:
+                raise socket.gaierror(socket.EAI_NONAME, 'nome desconhecido')
+            return [(0, 0, 0, '', (endereco, 0)) for endereco in tabela[host]]
         j.abridor = lambda url: abertos.append(url.toString())
+        j.resolver = resolver_falso
         conferir('resposta em Markdown chega', aguardar(lambda: 'Título da proposta' in texto(j)))
         j.historico.viewport().grab()
         conferir('sem símbolos crus de Markdown', not any(marca in texto(j) for marca in ('##', '**', '```', '`jangada', '> citação', '- primeiro')))
@@ -533,9 +546,22 @@ with tempfile.TemporaryDirectory() as pasta:
             QTest.mouseClick(historico.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, ponto)
             APP.processEvents()
 
+        conferir('exibir a resposta não resolve nenhum nome', resolvidos == [])
         clicar_link('a documentação')
-        conferir('clique em link https abre no navegador pelo abridor', abertos == ['https://exemplo.org/doc']
-                 and j.erro.isHidden())
+        conferir('clique em link https abre no navegador pelo abridor',
+                 aguardar(lambda: abertos, 5) and abertos == ['https://exemplo.org/doc']
+                 and resolvidos == ['exemplo.org'] and j.erro.isHidden())
+        for nome in ('nome-local', 'nome-privado', 'nome-ipv6', 'nome-misto', 'nome-falha'):
+            abertos.clear()
+            j.mostrar_erro('')
+            j.abrir_link(QUrl(f'https://{nome}.com.br/x'))
+            conferir(f'nome resolvido para endereço não público não abre ({nome})',
+                     aguardar(lambda: j.erro.text() == f'Erro: {modulo.LINK_NAO_PUBLICO}', 5)
+                     and abertos == [] and resolvidos[-1] == f'{nome}.com.br')
+        j.abrir_link(QUrl('https://nome-publico.com.br/x'))
+        conferir('nome resolvido só para endereços públicos abre',
+                 aguardar(lambda: abertos, 5) and abertos == ['https://nome-publico.com.br/x'] and j.erro.isHidden())
+        resolvidos.clear()
         for rotulo, destino in (('arquivo', 'file:///etc/passwd'), ('script', 'javascript:alert(1)'),
                                 ('local', 'http://localhost:8080/'), ('privado', 'http://192.168.0.1/'),
                                 ('dados', 'data:text/html,oi'), ('correio', 'mailto:a@b.org')):
@@ -544,6 +570,7 @@ with tempfile.TemporaryDirectory() as pasta:
             clicar_link(f'{rotulo} ({destino})')
             conferir(f'clique em link {rotulo} não abre e avisa',
                      abertos == [] and j.erro.text() == f'Erro: {modulo.LINK_RECUSADO}')
+        conferir('link recusado pelo endereço não chega a resolver nome', resolvidos == [])
 
         historico.selectAll()
         historico.copy()
@@ -590,7 +617,10 @@ with tempfile.TemporaryDirectory() as pasta:
                      'http://[::ffff:127.0.0.1]/', 'http://10.0.0.1/', 'http://172.16.0.1/', 'http://192.168.1.1/',
                      'http://169.254.169.254/', 'http://[fe80::1]/', 'http://[fd00::1]/', 'http://0.0.0.0/',
                      'http://100.64.0.1/', 'http://224.0.0.1/', 'file:///etc/passwd', 'javascript:alert(1)',
-                     'data:text/html,oi', 'mailto:a@b.org', 'ftp://exemplo.org/', 'https://'):
+                     'data:text/html,oi', 'mailto:a@b.org', 'ftp://exemplo.org/', 'https://',
+                     'http://roteador/', 'http://roteador./', 'http://impressora.local/', 'http://nas.lan/',
+                     'http://x.home/', 'http://x.internal/', 'http://x.intranet/', 'http://x.corp/',
+                     'http://x.home.arpa/', 'http://a.b.localhost/'):
         conferir(f'link recusado: {endereco}', not modulo.link_permitido(QUrl(endereco)))
 
     # Erro do agy aparece na janela, sem fechar
