@@ -87,6 +87,26 @@ def _link_para_fora(pasta):
     return None
 
 
+def _motivo_docs(docs):
+    """Motivo para não passar a pasta docs ao agy, ou None se ela serve."""
+    try:
+        modo = os.lstat(docs).st_mode
+    except FileNotFoundError:
+        return "a pasta docs sumiu"
+    except OSError as erro:
+        return erro.strerror or "não foi possível conferir a pasta docs"
+    if stat.S_ISLNK(modo):
+        return "a pasta docs é link simbólico"
+    if not stat.S_ISDIR(modo):
+        return "docs não é diretório"
+    return _link_para_fora(docs)
+
+
+def _aviso_docs(nome, motivo, quando="não foi passada"):
+    # O motivo leva nome de arquivo, que pode trazer sequências de controle.
+    return filtrar(f"documentação do {nome} {quando} ao agy: {motivo}")
+
+
 def pastas_docs(ambiente, raiz_shell=RAIZ):
     """Pares (camada, pasta docs) do Shell e do Core para o --add-dir do agy e avisos.
 
@@ -100,21 +120,11 @@ def pastas_docs(ambiente, raiz_shell=RAIZ):
     pastas, avisos = [], []
     for nome, raiz in candidatas:
         docs = os.path.join(os.path.realpath(raiz), "docs")
-        try:
-            modo = os.lstat(docs).st_mode
-        except FileNotFoundError:
+        if not os.path.lexists(docs):
             continue
-        except OSError as erro:
-            avisos.append(f"documentação do {nome} não foi passada ao agy: {erro.strerror}")
-            continue
-        if stat.S_ISLNK(modo):
-            motivo = "a pasta docs é link simbólico"
-        elif not stat.S_ISDIR(modo):
-            motivo = "docs não é diretório"
-        else:
-            motivo = _link_para_fora(docs)
+        motivo = _motivo_docs(docs)
         if motivo:
-            avisos.append(f"documentação do {nome} não foi passada ao agy: {motivo}")
+            avisos.append(_aviso_docs(nome, motivo))
         elif docs not in (p for _, p in pastas):
             pastas.append((nome, docs))
     return pastas, avisos
@@ -415,7 +425,9 @@ class Conversa:
         self.gerado_em = None
         self.ultima_proposta = None
         self.pastas_docs = []
+        self._pastas = []
         self.avisos = []
+        self._avisos_pendentes = []
         self._ocupada = threading.Lock()
         # A janela encerra pela linha principal enquanto outra linha chama o
         # agy: a trava protege o processo em curso e a marca de encerrada.
@@ -434,7 +446,9 @@ class Conversa:
         except OSError as erro:
             raise ErroConversa(f"não foi possível ler a instrução fixa: {erro}") from None
         pastas, self.avisos = pastas_docs(self.ambiente)
+        self._pastas = pastas
         self.pastas_docs = [pasta for _, pasta in pastas]
+        self._avisos_pendentes = list(self.avisos)
         if pastas:
             nomes = " e ".join(f"docs do {nome}" for nome, _ in pastas)
             instrucao += f"\n\nPastas adicionadas nesta conversa, só para leitura: {nomes}.\n"
@@ -444,11 +458,18 @@ class Conversa:
         self.gerado_em = retrato.get("gerado_em")
         if self.pasta is None:
             self._criar_pasta()
-        resposta = self._enviar(abertura)
-        # A janela mostra só o texto devolvido: o aviso vai junto, antes da resposta.
-        if self.avisos:
-            resposta = "\n".join(f"Aviso do Jangada: {a}." for a in self.avisos) + "\n\n" + resposta
-        return resposta
+        return self._enviar(abertura)
+
+    def _conferir_pastas(self):
+        """Tira a pasta docs que deixou de servir desde a conferência anterior."""
+        for nome, pasta in list(self._pastas):
+            motivo = _motivo_docs(pasta)
+            if motivo:
+                self._pastas.remove((nome, pasta))
+                aviso = _aviso_docs(nome, motivo, "deixou de ser passada")
+                self.avisos.append(aviso)
+                self._avisos_pendentes.append(aviso)
+        self.pastas_docs = [pasta for _, pasta in self._pastas]
 
     def _criar_pasta(self):
         """Pasta de trabalho vazia do agy, dentro da pasta do Vigia (regra 1)."""
@@ -530,9 +551,17 @@ class Conversa:
         if not self._ocupada.acquire(blocking=False):
             raise ErroConversa("o agy ainda está respondendo a pergunta anterior")
         try:
-            return self._chamar("-p=" + texto)
+            self._conferir_pastas()
+            resposta = self._chamar("-p=" + texto)
         finally:
             self._ocupada.release()
+        # A janela mostra só o texto devolvido: o aviso vai junto, antes da
+        # resposta, e fica pendente até uma resposta chegar.
+        if self._avisos_pendentes:
+            resposta = ("\n".join(f"Aviso do Jangada: {a}." for a in self._avisos_pendentes)
+                        + "\n\n" + resposta)
+            self._avisos_pendentes = []
+        return resposta
 
     def _chamar(self, argumento):
         if not self.pasta or not os.path.isdir(self.pasta):

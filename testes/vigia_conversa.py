@@ -455,6 +455,47 @@ with tempfile.TemporaryDirectory() as pasta:
     conferir('docs com link só para dentro dela: passa',
              pastas == [docs_shell, os.path.realpath(dentro / 'docs')] and 'Aviso' not in resposta)
 
+    controle = tmp / 'core-link-controle'
+    (controle / 'docs').mkdir(parents=True)
+    (controle / 'docs' / 'x\x1b[31mvermelho\x1b]0;titulo falso\x07fim').symlink_to(segredo)
+    resposta, pastas, _ = abrir_com_core(controle)
+    conferir('aviso com nome de link com ANSI e OSC sai filtrado',
+             pastas == [docs_shell] and 'link simbólico para fora dela' in resposta
+             and '\x1b' not in resposta and '\x07' not in resposta and 'titulo falso' not in resposta)
+
+    # Pastas docs mudadas depois da abertura: conferidas de novo a cada chamada
+    def core_mutavel(nome):
+        raiz = tmp / nome
+        (raiz / 'docs').mkdir(parents=True)
+        (raiz / 'docs/README.md').write_text('x\n')
+        c = nova(JANGADA_CORE_PATH=str(raiz))
+        c.iniciar({'gerado_em': 'x'})
+        return c, raiz, os.path.realpath(raiz / 'docs')
+
+    c, raiz, docs_mutavel = core_mutavel('core-muda-link')
+    conferir('pasta mutável passa na abertura', pastas_add_dir(chamadas()[0]['argv']) == [docs_shell, docs_mutavel])
+    (raiz / 'docs/fora\x1b]0;x\x07').symlink_to(segredo.parent)
+    resposta = c.perguntar('e agora?')
+    conferir('link para fora criado depois da abertura: pasta sai da pergunta seguinte',
+             pastas_add_dir(chamadas()[1]['argv']) == [docs_shell])
+    conferir('link para fora depois da abertura: aviso filtrado antes da resposta',
+             resposta.startswith('Aviso do Jangada: documentação do Core deixou de ser passada ao agy:')
+             and 'link simbólico para fora dela' in resposta and '\x1b' not in resposta
+             and '\x07' not in resposta and resposta.endswith('resposta 2'))
+    resposta = c.perguntar('e depois?')
+    conferir('aviso dado uma vez e pasta continua de fora',
+             resposta == 'resposta 3' and pastas_add_dir(chamadas()[2]['argv']) == [docs_shell])
+    c.encerrar()
+
+    c, raiz, _ = core_mutavel('core-vira-link')
+    (raiz / 'docs').rename(raiz / 'docs-antiga')
+    (raiz / 'docs').symlink_to(raiz / 'docs-antiga')
+    resposta = c.perguntar('e agora?')
+    conferir('docs trocada por link depois da abertura: sai da pergunta e avisa',
+             pastas_add_dir(chamadas()[1]['argv']) == [docs_shell]
+             and 'a pasta docs é link simbólico' in resposta)
+    c.encerrar()
+
     # agy ausente
     c = motor.Conversa(pasta_propostas=propostas, pasta_conversas=conversas, ambiente=dict(env, PATH='/nada'))
     msg = erro_de(c.iniciar, retrato)

@@ -107,7 +107,9 @@ construção.
   existem. A raiz pode ser link; a pasta `docs` precisa ser diretório real.
   Pasta que é link simbólico, que não é diretório, que tem dentro um link
   simbólico para fora dela ou que não pôde ser conferida inteira não é
-  passada, e a conversa abre com "Aviso do Jangada" dizendo qual e por quê. O
+  passada. A conferência se repete antes de cada chamada: a pasta que deixa
+  de atender sai das chamadas seguintes. A resposta seguinte começa com
+  "Aviso do Jangada" dizendo qual e por quê, já sem sequências de controle. O
   `--mode plan` não edita arquivos, e o `--add-dir` não cria escrita nova
   fora das exceções da regra 1 (conferido em 08/12/2026: o `settings.json`
   do agy ficou com o mesmo hash antes e depois).
