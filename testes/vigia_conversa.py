@@ -154,7 +154,8 @@ with tempfile.TemporaryDirectory() as pasta:
     conferir('instrução proíbe mandar dado mascarado nas buscas',
              'Nas buscas, nunca mande texto do retrato com marca de mascaramento' in enviado)
     conferir('instrução: comando com O que faz, Risco e Como voltar',
-             '"O que faz:", "Risco:" e "Como voltar:"' in enviado
+             '"- O que faz: ...", "- Risco: ..." e' in enviado
+             and '> - O que faz:' in enviado and '> - Como voltar:' in enviado
              and 'Atenção: este comando altera o sistema.' in enviado)
     conferir('retrato em memória não muda', 'dados-rais.xlsx' in retrato['log_sistema']['erros'])
 
@@ -331,7 +332,7 @@ with tempfile.TemporaryDirectory() as pasta:
     conferir('proposta sem mudança: duas ou três linhas, sem títulos',
              'duas ou três linhas, sem títulos' in pedido and 'Nada de sudo' not in pedido)
     conferir('proposta: comando com O que faz, Risco e Como voltar',
-             'O que faz, Risco e Como voltar' in pedido)
+             'itens de lista: "- O que faz: ...", "- Risco: ..." e "- Como voltar: ..."' in pedido)
     arquivo = c.salvar_proposta()
     conferir('salvar grava em vigia/propostas/AAAAMMDD-HHMMSS.md',
              arquivo.parent == propostas and len(arquivo.stem) == 15 and arquivo.suffix == '.md')

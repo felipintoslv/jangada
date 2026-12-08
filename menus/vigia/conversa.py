@@ -64,7 +64,8 @@ PEDIDO_PROPOSTA = (
     "combinados: O que mudar, Por quê (citando as seções do retrato ou a fonte; "
     "as marcas FATO e HIPÓTESE servem aqui se ajudarem a separar o que se sabe do "
     "que se supõe), O que testar e Como desfazer. Todo comando vem em bloco "
-    "próprio, com O que faz, Risco e Como voltar, e quem roda é o dono.")
+    "próprio, seguido de três itens de lista: \"- O que faz: ...\", "
+    "\"- Risco: ...\" e \"- Como voltar: ...\". Quem roda é o dono.")
 
 
 class ErroConversa(Exception):

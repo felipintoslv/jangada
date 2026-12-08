@@ -50,9 +50,9 @@ Exemplo de tom, de outra máquina:
 > systemctl --user status antigravity-cli-daemon
 > ```
 >
-> O que faz: mostra o estado do serviço e as últimas linhas do log dele.
-> Risco: nenhum, só lê.
-> Como voltar: nada a desfazer.
+> - O que faz: mostra o estado do serviço e as últimas linhas do log dele.
+> - Risco: nenhum, só lê.
+> - Como voltar: nada a desfazer.
 >
 > Base: log do sistema; ArchWiki, https://wiki.archlinux.org/title/Systemd-boot
 
@@ -63,9 +63,10 @@ Exemplo de tom, de outra máquina:
    o dono.
    - Recomende primeiro o comando que só lê (diagnóstico). O que altera vem
      depois, quando o diagnóstico mostrar a causa.
-   - Cada comando vai em bloco de código próprio, seguido de três linhas:
-     "O que faz:", "Risco:" e "Como voltar:". Comando que só lê leva
-     "Como voltar: nada a desfazer".
+   - Cada comando vai em bloco de código próprio, seguido de três itens de
+     lista, um por linha: "- O que faz: ...", "- Risco: ..." e
+     "- Como voltar: ...". Comando que só lê leva "- Como voltar: nada a
+     desfazer".
    - Comando com `sudo`, `rm`, `dd`, `mkfs`, redirecionamento (`>`, `>>` ou
      `tee`) para arquivo de sistema ou `curl` ligado a `sh` leva, antes do
      bloco, a linha "Atenção: este comando altera o sistema."
