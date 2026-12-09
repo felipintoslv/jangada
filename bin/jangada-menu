@@ -75,17 +75,17 @@ case "$opcao" in
   "Bloquear tela"|"Bloquear") exec "$b/jangada-bloquear" ;;
   "Suspender") systemctl suspend ;;
   "Reiniciar")
-    if printf '%s\n' "Não" "Sim, reiniciar" | menu "confirmar" | grep -q "Sim"; then
+    if grep -q "Sim" < <(printf '%s\n' "Não" "Sim, reiniciar" | menu "confirmar"); then
       systemctl reboot
     fi
     ;;
   "Desligar")
-    if printf '%s\n' "Não" "Sim, desligar" | menu "confirmar" | grep -q "Sim"; then
+    if grep -q "Sim" < <(printf '%s\n' "Não" "Sim, desligar" | menu "confirmar"); then
       systemctl poweroff
     fi
     ;;
   "Sair da sessão")
-    if printf '%s\n' "Não" "Sim, sair da sessão" | menu "confirmar" | grep -q "Sim"; then
+    if grep -q "Sim" < <(printf '%s\n' "Não" "Sim, sair da sessão" | menu "confirmar"); then
       hyprctl dispatch 'hl.dsp.exit()'
     fi
     ;;

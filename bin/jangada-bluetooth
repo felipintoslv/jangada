@@ -12,7 +12,7 @@ menu_fuzzel() {
 }
 
 esta_ligado() {
-  bluetoothctl show 2>/dev/null | grep -qi "Powered: yes"
+  grep -qi "Powered: yes" < <(bluetoothctl show 2>/dev/null)
 }
 
 icone_dispositivo() {

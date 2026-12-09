@@ -27,12 +27,12 @@ obter_cabeada() {
 
 obter_wifi() {
   command -v nmcli >/dev/null 2>&1 || return 0
-  if ! nmcli radio wifi 2>/dev/null | grep -qi "enabled"; then
+  if ! grep -qi "enabled" < <(nmcli radio wifi 2>/dev/null); then
     printf '   󰤮  Wi-Fi desativado (Clique para ativar)\n'
     return 0
   fi
 
-  if ! nmcli -t -f TYPE device 2>/dev/null | grep -q "^wifi$"; then
+  if ! grep -q "^wifi$" < <(nmcli -t -f TYPE device 2>/dev/null); then
     return 0
   fi
 
