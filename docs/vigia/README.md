@@ -63,6 +63,10 @@ Vigia. Na simulação da Central o botão fica desligado.
   `mailto:`) não abrem. No clique, a janela resolve o nome e só abre se
   todos os endereços forem públicos; como o navegador resolve de novo, isso
   reduz, sem eliminar, o risco de troca de endereço.
+- Limite conhecido: quando o texto de um link traz uma entidade HTML, como
+  `[li&#8238;nk](url)`, o leitor do Qt parte o link e o endereço aparece no
+  meio do texto (`li (url)nk`); `&amp;` no endereço também não vira `&`.
+  Isso só afeta a exibição: o endereço continua limpo e conferido no clique.
 - **Salvar proposta** grava o Markdown original, não o texto formatado. Um
   aviso fixo diz o que sai da máquina, com link para
   [Riscos e contenção](riscos.md).

@@ -629,19 +629,36 @@ with tempfile.TemporaryDirectory() as pasta:
              and '(https://exemplo.org/im.png)' in texto(j) and '&#' not in texto(j)
              and not any(ch in ''.join(hrefs) for ch in proibidos))
     historico = j.historico
-    for rotulo, aberto in (('li (', ['https://exemplo.org/abc']), ('lo (', [])):
+    for destino, aberto in (('https://exemplo.org/abc', ['https://exemplo.org/abc']), ('http://localhost/', [])):
         abertos.clear()
         j.mostrar_erro('')
-        cursor = historico.document().find(rotulo)
+        # O Qt parte o texto do link na entidade: o link se acha pelo destino, sem supor onde fica o texto.
+        cursor = QTextCursor()
+        bloco = historico.document().begin()
+        while bloco.isValid() and cursor.isNull():
+            iterador = bloco.begin()
+            while not iterador.atEnd():
+                trecho = iterador.fragment()
+                if trecho.charFormat().isAnchor() and trecho.charFormat().anchorHref() == destino:
+                    cursor = QTextCursor(historico.document())
+                    cursor.setPosition(trecho.position())
+                    cursor.setPosition(trecho.position() + trecho.length(), QTextCursor.MoveMode.KeepAnchor)
+                    break
+                iterador += 1
+            bloco = bloco.next()
+        conferir(f'link com entidade achado pelo destino ({destino})', not cursor.isNull())
+        if cursor.isNull():
+            continue
         posicao = QTextCursor(historico.document())
         posicao.setPosition(cursor.selectionStart() + 1)
         historico.setTextCursor(posicao)
         historico.ensureCursorVisible()
         APP.processEvents()
-        QTest.mouseClick(historico.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                         historico.cursorRect(posicao).center() + QPoint(2, 0))
+        ponto = historico.cursorRect(posicao).center() + QPoint(2, 0)
+        conferir(f'clique cai sobre o link ({destino})', historico.anchorAt(ponto) == destino)
+        QTest.mouseClick(historico.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, ponto)
         aguardar(lambda: abertos, 2)
-        conferir(f'link com entidade segue a regra pelo destino limpo ({rotulo[:2]})', abertos == aberto
+        conferir(f'link com entidade segue a regra pelo destino limpo ({destino})', abertos == aberto
                  and (bool(aberto) or j.erro.text() == f'Erro: {modulo.LINK_RECUSADO}'))
     conferir('entidade inválida no destino some', modulo.limpar_endereco('https://e.org/&#xD800;a&#x110000;b') ==
              'https://e.org/ab')
