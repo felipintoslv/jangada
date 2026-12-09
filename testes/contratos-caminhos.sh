@@ -45,7 +45,7 @@ conferir "todo caminho da lista existe e fica dentro do repositório" [ -z "$ach
 # A configuração do usuário carrega os módulos por require("default.hypr.*").
 faltam=""
 for m in $(grep -ho 'require("default\.hypr\.[a-z_]*")' config/hypr/*.lua default/hypr/*.lua | sed 's/.*hypr\.//; s/")//' | sort -u); do
-  caminhos | grep -qxF "default/hypr/$m.lua" || faltam+=" $m"
+  grep -qxF "default/hypr/$m.lua" < <(caminhos) || faltam+=" $m"
 done
 conferir "todo módulo de require(\"default.hypr.*\") está na lista:$faltam" [ -z "$faltam" ]
 

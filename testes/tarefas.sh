@@ -75,7 +75,7 @@ echo JANGADA_CENTRAL=agentes >"$XDG_CONFIG_HOME/jangada/jangada.conf"
 for opcao in '' --anterior --nova --waybar; do
   JANGADA_PATH="$tmp/jangada" bin/jangada-tarefas ${opcao:+"$opcao"} >"$tmp/saida"
   grep -qx -- '--real' "$tmp/saida"
-  grep -A1 -x -- '--estado' "$tmp/saida" | grep -qxF "$XDG_STATE_HOME/jangada/agentes"
+  grep -qxF "$XDG_STATE_HOME/jangada/agentes" < <(grep -A1 -x -- '--estado' "$tmp/saida")
   if [[ "$opcao" == --nova || "$opcao" == --waybar ]]; then
     grep -qx -- "$opcao" "$tmp/saida"
   else

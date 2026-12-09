@@ -66,7 +66,7 @@ export PATH="$falsos:$PATH"
 # instalada é um clone dela, como na máquina.
 origem="$tmp/origem"; instalado="$tmp/instalado"
 mkdir -p "$origem/migrations"
-cp -r "$repo_jangada/bin" "$origem/"
+cp -R "$repo_jangada/bin" "$origem/"
 echo "migrações" >"$origem/migrations/README.md"
 git -C "$origem" init --quiet -b main
 git -C "$origem" add -A
