@@ -34,6 +34,14 @@ de 5120 × 2160 do mesmo desenho. Ela é o padrão da tela de bloqueio desde
 | Maré lunar | [mare-lunar.png](../../temas/papeis-de-parede/crepusculo/mare-lunar.png) | `a398687d789467d0c9e1fff48afa6df9c8874bed2854e58281ba90c0d01370f9` |
 | Maré lunar 21:9 | [mare-lunar-21x9.png](../../temas/papeis-de-parede/crepusculo/mare-lunar-21x9.png) | `ba0dfb0cf09a8f55084cd8f9ddaa3a80ec04fcb3ca6211881c3d6392c3cc0525` |
 
+| Estratos | Horizonte mineral |
+|---|---|
+| ![Papel de parede Estratos](../../temas/papeis-de-parede/crepusculo/estratos.png) | ![Papel de parede Horizonte mineral](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) |
+
+| Prisma noturno | Maré lunar (16:9; versão 21:9 no link da tabela) |
+|---|---|
+| ![Papel de parede Prisma noturno](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | ![Papel de parede Maré lunar](../../temas/papeis-de-parede/crepusculo/mare-lunar.png) |
+
 Os acentos do tema estão na seção 7 da [especificação](especificacao.md#7-turquesa-e-coral).
 As imagens não definem versões diferentes da paleta: qualquer uma delas pode
 ser combinada com a mesma paleta fixa `crepusculo`.

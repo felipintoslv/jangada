@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="646" viewBox="0 0 1200 646" role="img" aria-label="Jangada Shell: arquitetura da camada gráfica">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#220A1B"/>
+      <stop offset="100%" stop-color="#180F1B"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E08AA8"/>
+      <stop offset="50%" stop-color="#FF7168"/>
+      <stop offset="100%" stop-color="#32E6C4"/>
+    </linearGradient>
+    <marker id="arrowPrimary" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#E08AA8"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#32E6C4"/>
+    </marker>
+    <marker id="arrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FFC857"/>
+    </marker>
+    <marker id="arrowCoral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FF7168"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#96D6A8"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1200" height="646" rx="18" fill="url(#bgGrad)"/>
+  <rect x="1" y="1" width="1198" height="644" rx="17" fill="none" stroke="#8A6680" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="16" y="0" width="1168" height="4" rx="2" fill="url(#accentBar)"/>
+  
+  <g transform="translate(34,26) scale(1.65)" fill="#E08AA8">
+    <path d="M15 2 C8 0 2 5 2 11.5 C2 18 7 23 14 22 C8 19 6 14 6.5 9 C7 6 10 3 15 2 Z"/>
+    <rect x="12.5" y="6" width="1.5" height="11.5"/>
+    <path d="M14 6.5 C15.4 10.8 18.3 13.6 21.2 15.5 H14 Z"/>
+    <rect x="9.5" y="17.5" width="12.5" height="2" rx="0.5"/>
+  </g>
+
+  <text x="86" y="45" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="22" font-weight="700" fill="#EADBC9">Jangada Shell: arquitetura da camada gráfica</text>
+  <text x="86" y="67" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="13.5" fill="#A3A8BD">Sessão Hyprland isolada em Lua, tema Crepúsculo e aplicativos PyQt6 separados do Core</text>
+  <rect x="34" y="92" width="1132" height="350" rx="14" fill="#300A24" fill-opacity="0.82" stroke="#8A6680" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="54" y="118" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="700" letter-spacing="0.8" fill="#E08AA8">CAMADA DO SHELL (~/.local/share/jangada)</text>
+  <rect x="54" y="134" width="340" height="136" rx="12" fill="#442035" stroke="#85BAFF" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="54" y="146" width="4" height="112" rx="2" fill="#85BAFF"/>
+  <text x="72" y="162" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Sessão gráfica (Hyprland Lua)</text>
+  <text x="72" y="184" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">API hl.* (config, atalhos, regras)</text>
+  <text x="72" y="204" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Vidro fosco configurável (jangada-vidro)</text>
+  <text x="72" y="224" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Sessão própria em jangada.desktop</text>
+  <text x="72" y="244" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Nunca escreve em ~/.config/hypr</text>
+  <rect x="54" y="286" width="340" height="136" rx="12" fill="#442035" stroke="#32E6C4" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="54" y="298" width="4" height="112" rx="2" fill="#32E6C4"/>
+  <text x="72" y="314" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Barra, menus e login</text>
+  <text x="72" y="336" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Waybar: recursos, rede, contador de agentes</text>
+  <text x="72" y="356" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Fuzzel e Mako: menus e notificações</text>
+  <text x="72" y="376" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">SDDM e Hyprlock: login e bloqueio</text>
+  <text x="72" y="396" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Alacritty e Ghostty com cores sincronizadas</text>
+  <rect x="430" y="134" width="340" height="288" rx="12" fill="#442035" stroke="#E08AA8" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="430" y="146" width="4" height="264" rx="2" fill="#E08AA8"/>
+  <text x="448" y="162" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Tema e identidade visual</text>
+  <text x="448" y="184" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Paleta fixa Crepúsculo (escuro e claro)</text>
+  <text x="448" y="204" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">ou geração automática por imagem (matugen)</text>
+  <text x="448" y="244" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Publicação atômica com conferência</text>
+  <text x="448" y="264" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">de contraste mínimo 4,5:1 (fichas.json)</text>
+  <text x="448" y="304" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Papéis de parede em temas/:</text>
+  <text x="448" y="324" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Estratos, Horizonte mineral,</text>
+  <text x="448" y="344" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Prisma noturno e Maré lunar (16:9 e 21:9)</text>
+  <text x="448" y="384" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Paleta de reserva automática com aviso</text>
+  <rect x="806" y="134" width="340" height="136" rx="12" fill="#442035" stroke="#FFC857" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="806" y="146" width="4" height="112" rx="2" fill="#FFC857"/>
+  <text x="824" y="162" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Central de tarefas (PyQt6)</text>
+  <text x="824" y="184" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Acompanha sessões por estado e prioridade</text>
+  <text x="824" y="204" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Aba Coordenadores com resumo Onde parou</text>
+  <text x="824" y="224" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Aba Indicadores: custo, revisores e cotas</text>
+  <text x="824" y="244" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Ações de entrega com confirmação explícita</text>
+  <rect x="806" y="286" width="340" height="136" rx="12" fill="#442035" stroke="#C9B6F2" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="806" y="298" width="4" height="112" rx="2" fill="#C9B6F2"/>
+  <text x="824" y="314" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Jangada Vigia (PyQt6 e terminal)</text>
+  <text x="824" y="336" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Diagnóstico somente leitura sob pedido</text>
+  <text x="824" y="356" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Retrato JSON mascarado de dados pessoais</text>
+  <text x="824" y="376" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Conversa com agy; Markdown sem HTML nem imagens</text>
+  <text x="824" y="396" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Proposta salva só por comando ou clique</text>
+  <line x1="430" y1="200" x2="398" y2="200" stroke="#E08AA8" stroke-width="2" marker-end="url(#arrowPrimary)"/>
+  <line x1="430" y1="354" x2="398" y2="354" stroke="#E08AA8" stroke-width="2" marker-end="url(#arrowPrimary)"/>
+  <line x1="770" y1="200" x2="802" y2="200" stroke="#E08AA8" stroke-width="2" marker-end="url(#arrowPrimary)"/>
+  <line x1="770" y1="354" x2="802" y2="354" stroke="#E08AA8" stroke-width="2" marker-end="url(#arrowPrimary)"/>
+  <line x1="224" y1="442" x2="224" y2="498" stroke="#32E6C4" stroke-width="2" marker-end="url(#arrowTeal)"/>
+  <line x1="616" y1="471" x2="1166" y2="471" stroke="#FFC857" stroke-dasharray="7 5" stroke-width="1.5" stroke-opacity="0.8"/>
+  <line x1="976" y1="442" x2="976" y2="498" stroke="#FFC857" stroke-width="2" marker-end="url(#arrowGold)"/>
+  <rect x="656" y="457" width="388" height="28" rx="14" fill="#180F1B" stroke="#FFC857" stroke-opacity="0.75" stroke-width="1.2"/>
+  <text x="850" y="475" text-anchor="middle" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-size="11.5" fill="#FFC857">Fronteira pelo PATH: Shell funciona sem o Core</text>
+  <rect x="34" y="502" width="550" height="114" rx="12" fill="#3A152C" stroke="#32E6C4" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="34" y="514" width="4" height="90" rx="2" fill="#32E6C4"/>
+  <text x="52" y="530" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Isolamento no sistema do usuário</text>
+  <text x="52" y="552" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Ajustes pessoais: ~/.config/jangada</text>
+  <text x="52" y="572" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Estado e registros: ~/.local/state/jangada</text>
+  <text x="52" y="592" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Cópia de segurança antes de alterar arquivos existentes</text>
+  <rect x="616" y="502" width="550" height="114" rx="12" fill="#3A152C" stroke="#FFC857" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="616" y="514" width="4" height="90" rx="2" fill="#FFC857"/>
+  <text x="634" y="530" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Jangada Core (instalado separadamente)</text>
+  <text x="634" y="552" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Comandos chamados pelo nome via PATH (agentes, indicadores)</text>
+  <text x="634" y="572" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Sessões isoladas em tmux e bubblewrap, validação e delegação</text>
+  <text x="634" y="592" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Sem o Core instalado, o Shell segue sem dados de sessões</text>
+</svg>

@@ -40,6 +40,8 @@ ele. Com `--retrato ARQUIVO` usa um retrato que já está em
 
 ## Janela da conversa (fase 2c)
 
+![Janela de conversa do Jangada Vigia](../imagens/vigia-conversa-escuro.png)
+
 `jangada-vigia janela` abre a mesma conversa numa janela Qt, sobre o motor
 de `menus/vigia/conversa.py`. O botão **Vigia**, no topo da Central de
 tarefas, roda esse comando em processo próprio: fechar a Central não fecha o

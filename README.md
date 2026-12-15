@@ -18,6 +18,22 @@ comandos do Core só pelo nome, via `PATH`, e funciona sem ele, sem os dados de
 sessões. A raiz do Core, quando a Central precisa dela, vem de
 `JANGADA_CORE_PATH`.
 
+## Imagens do sistema
+
+Capturas da Central de tarefas no modo de simulação (dados sintéticos) e janela do Vigia com a paleta Crepúsculo.
+
+![Central de tarefas no modo escuro com a paleta Crepúsculo](docs/imagens/central-sessoes-escuro.png)
+
+![Central de tarefas no modo claro com a paleta Crepúsculo](docs/imagens/central-sessoes-claro.png)
+
+![Aba Coordenadores da Central de tarefas](docs/imagens/central-coordenadores-escuro.png)
+
+![Aba Indicadores da Central de tarefas](docs/imagens/central-indicadores-escuro.png)
+
+![Janela de conversa do Jangada Vigia](docs/imagens/vigia-conversa-escuro.png)
+
+![Arquitetura do Jangada Shell e fronteira com o Core](docs/imagens/arquitetura-shell.svg)
+
 ## Princípios
 
 - **Isolamento:** sessão própria; configuração em `~/.config/jangada`,
