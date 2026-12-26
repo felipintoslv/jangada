@@ -155,6 +155,112 @@ rm -f "$XDG_CONFIG_HOME/jangada/allowed_signers"
 git -C "$origem" reset --quiet --hard "$c1"
 
 
+echo "== barra depois da atualização"
+
+# waybar falsa: o processo tem o nome e os argumentos da de verdade e anota
+# quando sobe. O hyprctl e o notify-send são falsos, e o JANGADA_CONFIG
+# temporário separa esta barra da que estiver aberta na máquina.
+# O Core manda RTMIN+10 a todo processo chamado waybar quando um agente muda de
+# estado, e a falsa morreria com ele. Ignorado aqui, o sinal já nasce ignorado
+# nos filhos, inclusive na barra que a atualização abre.
+trap '' RTMIN+10
+cat >"$falsos/waybar" <<EOF
+#!/bin/bash
+echo "\$\$" >>"$tmp/barras"
+read -r -t 50 _ <> <(:)
+EOF
+for c in hyprctl notify-send; do printf '#!/bin/sh\nexit 0\n' >"$falsos/$c"; done
+chmod +x "$falsos"/{waybar,hyprctl,notify-send}
+encerrar_barras() { local p; while read -r p; do kill "$p" 2>/dev/null; done < <(cat "$tmp/barras" 2>/dev/null); return 0; }
+trap 'encerrar_barras; rm -rf "$tmp"' EXIT
+export HYPRLAND_INSTANCE_SIGNATURE=teste-update
+unset WAYLAND_DISPLAY
+pessoal="$XDG_CONFIG_HOME/jangada/waybar"
+mkdir -p "$pessoal" "$origem/menus" "$origem/default"
+cp "$repo_jangada/waybar/config.jsonc" "$pessoal/"
+echo '/* meu */' >"$pessoal/style.css"
+cp -R "$repo_jangada/waybar" "$origem/"
+cp -R "$repo_jangada/menus/miniplayer" "$origem/menus/"
+ln -s ../waybar "$origem/default/waybar"
+publicar() { git -C "$origem" add -A; git -C "$origem" commit --quiet -m "$1"; }
+publicar "feat(teste): barra"
+atualizar <<<s
+
+subidas() { wc -l <"$tmp/barras"; }
+no_ar() { tail -n 1 "$tmp/barras"; }
+esperar_subida() { local i; for ((i = 0; i < 50; i++)); do (($(subidas) > $1)) && return 0; sleep 0.1; done; return 1; }
+# Sobe uma barra pelo comando de verdade; os argumentos são variáveis para ela.
+subir() {
+  encerrar_barras; : >"$tmp/barras"
+  env "$@" setsid -f "$instalado/bin/jangada-barra" </dev/null >/dev/null 2>&1
+  esperar_subida 0
+}
+# Atualiza e confere que a barra no ar não foi tocada.
+intacta() {
+  local antes; antes="$(no_ar)"
+  atualizar <<<"${2:-s}"
+  sleep 0.6
+  conferir "$1: a barra não é tocada" bash -c '[ "$1" = 1 ] && kill -0 "$2"' _ "$(subidas)" "$antes"
+}
+# Atualiza e confere que a barra foi trocada por outra, solta do terminal.
+trocada() {
+  local antes; antes="$(no_ar)"
+  atualizar <<<s
+  esperar_subida 1
+  conferir "$1: a barra é reiniciada uma vez" \
+    bash -c '[ "$1" = 2 ] && ! kill -0 "$2" 2>/dev/null && kill -0 "$3"' _ "$(subidas)" "$antes" "$(no_ar)"
+}
+
+conferir "barra falsa no ar" subir
+kill -s RTMIN+10 "$(no_ar)"; sleep 0.2
+conferir "o sinal do Core não derruba a barra falsa" kill -0 "$(no_ar)"
+conferir "sem barra no ar, a atualização anterior não abriu nenhuma" bash -c '! grep -q "reiniciando a barra" "$1"' _ "$tmp/saida"
+intacta "sem novidade"
+echo x >"$origem/outro.txt"; publicar "feat(teste): fora da barra"
+intacta "mudança fora da barra"
+conferir "mudança fora da barra: foi aplicada" test -e "$instalado/outro.txt"
+echo '/* novo */' >>"$origem/waybar/base.css"; publicar "feat(teste): estilo da barra"
+intacta "mudança na barra recusada" n
+trocada "mudança em waybar/"
+conferir "a barra nova fica fora da sessão do terminal" \
+  [ "$(ps -o sid= -p "$(no_ar)" | tr -d ' ')" != "$(ps -o sid= -p $$ | tr -d ' ')" ]
+for arquivo in bin/jangada-barra menus/miniplayer/barra.py; do
+  subir
+  echo '# novo' >>"$origem/$arquivo"; publicar "feat(teste): $arquivo"
+  trocada "mudança em $arquivo"
+done
+n=900
+for arquivo in config.jsonc style.css; do
+  subir
+  n=$((n + 1))
+  comentario='// novo'; [[ "$arquivo" == style.css ]] && comentario='/* novo */'
+  printf 'echo "%s" >>"$XDG_CONFIG_HOME/jangada/waybar/%s"\n' "$comentario" "$arquivo" >"$origem/migrations/$n-barra.sh"
+  publicar "feat(teste): migração de $arquivo"
+  trocada "migração que muda o $arquivo pessoal"
+done
+
+mudar() { echo "/* $1 */" >>"$origem/waybar/base.css"; publicar "feat(teste): $1"; }
+subir
+echo 'JANGADA_INTERFACE=noctalia' >"$XDG_CONFIG_HOME/jangada/jangada.conf"
+mudar "modo noctalia"; intacta "modo noctalia"
+rm -f "$XDG_CONFIG_HOME/jangada/jangada.conf"
+subir HYPRLAND_INSTANCE_SIGNATURE=outra-sessao
+mudar "barra de outra sessão"; intacta "barra de outra sessão"
+subir
+cp "$falsos/pacman" "$tmp/pacman-certo"
+printf '#!/bin/sh\nexit 1\n' >"$falsos/pacman"
+mudar "pacman falhou"; intacta "pacman falhou"
+conferir "pacman falhou: avisa que a barra mudou" grep -q 'a barra mudou e não foi reiniciada' "$tmp/saida"
+cp "$tmp/pacman-certo" "$falsos/pacman"
+encerrar_barras; : >"$tmp/barras"
+mudar "sem barra no ar"
+atualizar <<<s
+sleep 0.6
+conferir "sem barra no ar: nenhuma é aberta" [ "$(subidas)" = 0 ]
+unset HYPRLAND_INSTANCE_SIGNATURE
+rm -rf "$pessoal"
+
+
 echo "== install.sh só da cópia instalada"
 
 # Cópia só com o install.sh, a lib, a configuração e uma etapa que só marca

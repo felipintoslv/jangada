@@ -4,8 +4,8 @@
 # Ordem: busca do repositório (aplicada só com a sua confirmação), lista de
 # atualizações, confirmação quando houver mudança no Hyprland, pacman -Syu
 # (snap-pac cria os snapshots), AUR, migrações e, por fim, recarga com
-# conferência de erros. Depois confere o initramfs e o driver NVIDIA e roda os
-# ganchos pos-update do usuário.
+# conferência de erros e reinício da barra, se ela mudou. Depois confere o
+# initramfs e o driver NVIDIA e roda os ganchos pos-update do usuário.
 #
 # A cópia instalada acompanha o ramo JANGADA_CANAL (main ou estavel).
 set -euo pipefail
@@ -110,6 +110,33 @@ confirmar_novidades() {
 # Opções do avanço da cópia instalada. As assinaturas são conferidas commit a
 # commit em assinaturas_ok; o --verify-signatures do merge só olharia o último.
 opcoes_merge=(--ff-only --quiet)
+
+# Resumo do que a barra usa: um arquivo por linha, com o hash do conteúdo.
+resumo_barra() {
+  find -L "$JANGADA_PATH/waybar" "$JANGADA_PATH/menus/miniplayer" "$JANGADA_PATH/bin/jangada-barra" \
+    "$JANGADA_CONFIG/waybar/config.jsonc" "$JANGADA_CONFIG/waybar/style.css" \
+    -type f ! -path '*/__pycache__/*' -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum 2>/dev/null || true
+}
+barra_antes="$(resumo_barra)"
+barra_mudou() { [[ "$(resumo_barra)" != "$barra_antes" ]]; }
+
+# Atualização interrompida: na próxima, a barra já não terá mudança a ver.
+avisar_barra() {
+  ! barra_mudou || echo "!! a barra mudou e não foi reiniciada; depois de concluir a atualização, rode setsid -f jangada-barra"
+}
+
+# A waybar só lê a configuração ao subir, e o hyprctl reload não a reinicia. Só
+# a barra do jangada nesta sessão conta: sem ela no ar, nada é aberto.
+reiniciar_barra() {
+  [[ "$JANGADA_INTERFACE" != noctalia ]] || return 0
+  barra_mudou || return 0
+  # shellcheck source=bin/jangada-interface-processos
+  source "$JANGADA_PATH/bin/jangada-interface-processos" || return 0
+  [[ -n "$(jangada_interface_pids waybar)" ]] || return 0
+  echo "==> reiniciando a barra"
+  (cd "$HOME" && setsid -f "$JANGADA_PATH/bin/jangada-barra" </dev/null >/dev/null 2>&1) \
+    || echo "!! não consegui reiniciar a barra; rode setsid -f jangada-barra"
+}
 
 codigo_ok=1
 echo "==> repositório jangada (canal $JANGADA_CANAL)"
@@ -219,7 +246,7 @@ if [[ -n "$hypr" ]]; then
   grep -E "^($(paste -sd'|' <<<"$hypr")) " <<<"$todas_atualizacoes" | sed 's/^/   /'
   echo "   notas de versão: https://github.com/hyprwm/Hyprland/releases"
   read -r -p "continuar com a atualização completa? [s/N] " r || r=n
-  [[ "${r,,}" == s* ]] || { echo "atualização cancelada"; exit 0; }
+  [[ "${r,,}" == s* ]] || { echo "atualização cancelada"; avisar_barra; exit 0; }
 fi
 
 if [[ "$(findmnt -no FSTYPE /)" != "btrfs" ]] || ! pacman -Qq snap-pac >/dev/null 2>&1; then
@@ -255,6 +282,7 @@ if [[ -z "$falhou" ]]; then
   if [[ -z "$falhou" && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     echo "==> recarregando o Hyprland"
     "$JANGADA_PATH/bin/jangada-recarregar" || echo "!! há erros de configuração; veja acima"
+    reiniciar_barra
   fi
 fi
 
@@ -264,6 +292,7 @@ if [[ -n "$falhou" ]]; then
   # sessão que funciona por uma quebrada.
   echo "!! a atualização pelo $falhou falhou; migrações e recarga do Hyprland não foram feitas"
   echo "   o sistema pode estar com atualização parcial: resolva e rode jangada-sistema-update de novo"
+  avisar_barra
 fi
 
 # Os módulos do kernel em execução somem de /usr/lib/modules quando o kernel é atualizado.
