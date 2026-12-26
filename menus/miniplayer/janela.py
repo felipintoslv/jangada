@@ -20,7 +20,7 @@ from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
                              QVBoxLayout, QWidget)
 
-from abrir import QOBINE, Abridor, achar_desktop  # noqa: E402
+from abrir import QOBINE, Abridor, como_abrir  # noqa: E402
 from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
@@ -203,7 +203,7 @@ class Miniplayer(QWidget):
     def _atualizar_acao(self, atual, estado):
         """O clique leva ao reprodutor na tela ou, sem música, ao qobine."""
         if estado.sem_faixa:
-            pode = self.monitor.tem_qobine() or achar_desktop(QOBINE.entrada)
+            pode = self.monitor.tem_qobine() or como_abrir(QOBINE.entrada)
             nome = QOBINE.nome if pode else ''
         else:
             atual.conhecer()

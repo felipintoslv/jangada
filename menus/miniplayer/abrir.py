@@ -1,5 +1,5 @@
 """Leva à janela do reprodutor: foco pelo Hyprland, Raise do MPRIS ou abertura
-pelo arquivo .desktop, nessa ordem.
+do programa, nessa ordem.
 
 O DesktopEntry vem do reprodutor, já conferido em dados.programa; aqui ele só é
 comparado por igualdade ou usado como nome de arquivo.
@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import time
 
 from PyQt6.QtCore import QObject, QProcess, QTimer
@@ -15,6 +16,8 @@ from PyQt6.QtCore import QObject, QProcess, QTimer
 from dados import Programa
 
 QOBINE = Programa('qobine', 'io.github.sofusa.qobine')
+# O pacote qobine não instala .desktop: só para ele, vale também o executável.
+EXECUTAVEL_QOBINE = 'qobine-gtk'
 PRAZO_HYPRCTL = 1000
 LIMITE_CLIENTES = 4 * 1024 * 1024
 # Até a janela aparecer, outro clique não acharia nada e abriria o programa de novo.
@@ -55,6 +58,15 @@ def achar_desktop(entrada):
     return ''
 
 
+def como_abrir(entrada):
+    """O comando que abre o programa, em lista, ou vazia se não houver como."""
+    arquivo = achar_desktop(entrada)
+    if arquivo:
+        return ['gio', 'launch', arquivo]
+    executavel = shutil.which(EXECUTAVEL_QOBINE) if entrada == QOBINE.entrada else None
+    return [executavel] if executavel else []
+
+
 def rodar(pai, comando, retorno):
     """Comando assíncrono e com prazo; retorno recebe a saída, ou None se falhou."""
     processo = QProcess(pai)
@@ -79,11 +91,11 @@ def rodar(pai, comando, retorno):
     processo.start(comando[0], comando[1:])
 
 
-def abrir_solto(arquivo):
-    """Abre o .desktop num processo que continua se o miniplayer fechar."""
+def abrir_solto(comando):
+    """Abre o programa num processo que continua se o miniplayer fechar."""
     processo = QProcess()
-    processo.setProgram('gio')
-    processo.setArguments(['launch', arquivo])
+    processo.setProgram(comando[0])
+    processo.setArguments(comando[1:])
     processo.setWorkingDirectory(os.path.expanduser('~'))
     for definir in (processo.setStandardInputFile, processo.setStandardOutputFile, processo.setStandardErrorFile):
         definir(QProcess.nullDevice())
@@ -125,6 +137,6 @@ class Abridor(QObject):
 
     def _abrir(self, entrada):
         agora = time.monotonic()
-        arquivo = achar_desktop(entrada)
-        if arquivo and agora - self._abertos.get(entrada, float('-inf')) >= ESPERA_ABRIR and abrir_solto(arquivo):
+        comando = como_abrir(entrada)
+        if comando and agora - self._abertos.get(entrada, float('-inf')) >= ESPERA_ABRIR and abrir_solto(comando):
             self._abertos[entrada] = agora

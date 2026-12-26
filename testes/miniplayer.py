@@ -1044,7 +1044,7 @@ printf '%s|' "$@" >>"$CLIQUES/hyprctl.log"; echo >>"$CLIQUES/hyprctl.log"
 """
 # Fica vivo, como o programa aberto: o teste confere que ele não depende do miniplayer.
 GIO_FALSO = """#!/bin/sh
-echo "$$|$PPID|$*" >>"$CLIQUES/gio.log"
+echo "$$|$PPID|${0##*/} $*" >>"$CLIQUES/gio.log"
 exec sleep 20
 """
 
@@ -1056,8 +1056,11 @@ def testar_clique(tmp):
         for programa, conteudo in (('hyprctl', HYPRCTL_FALSO), ('gio', GIO_FALSO)):
             (falsos / programa).write_text(conteudo)
             (falsos / programa).chmod(0o755)
+        # Só os falsos no PATH: um qobine-gtk instalado na máquina seria aberto.
+        for programa in ('cat', 'sleep'):
+            (falsos / programa).symlink_to(shutil.which(programa))
         caminho = os.environ['PATH']
-        os.environ.update(CLIQUES=nome, PATH=f'{nome}:{caminho}')
+        os.environ.update(CLIQUES=nome, PATH=nome)
         try:
             cliques(tmp, falsos)
         finally:
@@ -1160,7 +1163,7 @@ def cliques(tmp, falsos):
     (aplicativos / 'org.tocador.desktop').write_text('')
     conferir('sem janela e com CanRaise, Raise', clicar() == ([], [], ['Raise']))
     falso.props['CanRaise'] = False
-    abriu = ([], [f'launch {aplicativos}/org.tocador.desktop'], [])
+    abriu = ([], [f'gio launch {aplicativos}/org.tocador.desktop'], [])
     conferir('sem CanRaise, abre pelo .desktop', clicar() == abriu)
     solto = linhas(falsos / 'gio.log')[0].split('|')
     conferir('o programa aberto não é filho do miniplayer', int(solto[1]) != os.getpid()
@@ -1207,7 +1210,7 @@ def cliques(tmp, falsos):
     (aplicativos / f'{qobine}.desktop').write_text('')
     janela.atualizar()
     conferir('nada tocando: dica do qobine', janela.titulo.toolTip() == '<qt>Abrir qobine</qt>')
-    conferir('nada tocando: abre o qobine', clicar() == ([], [f'launch {aplicativos}/{qobine}.desktop'], []))
+    conferir('nada tocando: abre o qobine', clicar() == ([], [f'gio launch {aplicativos}/{qobine}.desktop'], []))
     clientes('org.tocador', qobine)
     conferir('nada tocando e qobine aberto: foca a janela dele', clicar() == foco(11))
     (aplicativos / f'{qobine}.desktop').unlink()
@@ -1220,7 +1223,50 @@ def cliques(tmp, falsos):
     falso = aberto
     conferir('e recebe o foco', clicar(janela.capa) == foco(11))
     aberto.sair()
+    esperar(lambda: monitor.atual is None)
+    janela.atualizar()
+
+    # Sem .desktop, o executável do qobine, e só para ele.
+    conferir('sem o executável: sem oferta e sem ação', janela.titulo.toolTip() == '' and not janela.capa.isEnabled()
+             and clicar() == nada)
+    clientes()
+    executavel = falsos / abrir.EXECUTAVEL_QOBINE
+    executavel.write_text(GIO_FALSO)
+    executavel.chmod(0o755)
+    janela.atualizar()
+    conferir('com o executável: dica, cursor e nome acessível', janela.titulo.toolTip() == '<qt>Abrir qobine</qt>'
+             and janela.titulo.cursor().shape() == mao and janela.capa.accessibleName() == 'Abrir qobine'
+             and janela.capa.isEnabled())
+    janela.abridor._abertos.clear()
+    direto = ([], ['qobine-gtk '], [])
+    conferir('dois cliques seguidos abrem um qobine-gtk só', feitos(lambda: [
+        QTest.mouseClick(janela.titulo, esquerdo), QTest.mouseDClick(janela.titulo, esquerdo)]) == direto)
+    conferir('outro clique logo depois não abre de novo', clicar() == nada)
+    janela.abridor._abertos.clear()
+    (aplicativos / f'{qobine}.desktop').write_text('')
+    conferir('com .desktop, ele vale primeiro', clicar() == ([], [f'gio launch {aplicativos}/{qobine}.desktop'], []))
+    (aplicativos / f'{qobine}.desktop').unlink()
+    falso = ReprodutorFalso('io.github.sofusa.qobine', DesktopEntry=qobine)
+    esperar(lambda: monitor.atual is not None and monitor.atual.programa is not None)
+    janela.abridor._abertos.clear()
+    conferir('qobine tocando sem janela: abre pelo executável', clicar() == direto)
+    falso.sair()
+    falso = ReprodutorFalso('outro', DesktopEntry='org.outro')
+    esperar(lambda: monitor.atual is not None and monitor.atual.nome == falso.nome and monitor.atual.programa is not None)
+    janela.abridor._abertos.clear()
+    conferir('outro reprodutor não abre o qobine-gtk', clicar() == nada)
+    falso.sair()
     janela.hide()
+
+    (falsos / 'gio.log').unlink(missing_ok=True)
+    processo = subprocess.Popen(som.com_morte_do_pai([sys.executable, '-B', '-c', CLICA_E_FECHA, str(pasta)], os.getpid()),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    esperar(lambda: processo.poll() is not None, 15000)
+    saida = processo.communicate(timeout=10)[0]
+    QTest.qWait(200)
+    abertos = [linha.split('|')[0] for linha in linhas(falsos / 'gio.log')]
+    conferir('o qobine aberto continua depois de o miniplayer fechar', (processo.poll(), saida, len(abertos)) == (0, '', 1)
+             and Path(f'/proc/{abertos[0]}/cmdline').read_bytes().startswith(b'sleep'))
 
 
 PW_DUMP_FALSO = """#!/bin/sh
@@ -1632,6 +1678,25 @@ import janela, som
 def montar(monitor, cava):
     peca = janela_original(monitor, cava=cava)
     peca.escuta.barras.connect(lambda _: peca.close())
+    return peca
+janela_original, janela.Miniplayer = janela.Miniplayer, montar
+sys.exit(janela.main())
+'''
+CLICA_E_FECHA = '''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import janela
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtTest import QTest
+def montar(monitor, cava):
+    peca = janela_original(monitor, cava='')
+    def fechar():
+        if os.path.exists(os.environ['CLIQUES'] + '/gio.log'):
+            peca.close()
+    peca.relogio = QTimer(peca, interval=50)
+    peca.relogio.timeout.connect(fechar)
+    peca.relogio.start()
+    QTimer.singleShot(200, lambda: QTest.mouseClick(peca.titulo, Qt.MouseButton.LeftButton))
     return peca
 janela_original, janela.Miniplayer = janela.Miniplayer, montar
 sys.exit(janela.main())

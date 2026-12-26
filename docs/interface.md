@@ -165,9 +165,8 @@ e sem SUPER.
 
 O programa só é aberto pelo arquivo `.desktop` de mesmo nome que o
 `DesktopEntry` do reprodutor, em `~/.local/share/applications` ou nas pastas do
-sistema. O pacote `qobine` 2026.12.03 não instala esse arquivo: sem um
-`io.github.sofusa.qobine.desktop` numa dessas pastas, o clique leva ao qobine
-aberto, mas não o abre.
+sistema. A exceção é o qobine, cujo pacote não instala esse arquivo: sem o
+`io.github.sofusa.qobine.desktop`, o clique abre o executável `qobine-gtk`.
 
 **Reprodutor.** Serve qualquer programa que publique o estado pelo MPRIS. A
 ordem é o qobine com faixa escolhida, o que está tocando, um que tenha faixa e,
