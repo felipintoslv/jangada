@@ -320,13 +320,13 @@ pw-metadata -n settings 0 clock.allowed-rates
 
 ## Central de tarefas v0.1
 
-Capturas no modo de simulação com a paleta Crepúsculo (modos escuro e claro e aba Indicadores):
+Capturas no modo de simulação com a paleta turquesa (modos escuro e claro e aba Indicadores).
 
-![Central de tarefas no modo escuro com a paleta Crepúsculo](imagens/central-sessoes-escuro.png)
+![Central de tarefas no modo escuro com a paleta turquesa](imagens/central-sessoes-escuro.png)
 
-![Central de tarefas no modo claro com a paleta Crepúsculo](imagens/central-sessoes-claro.png)
+![Central de tarefas no modo claro com a paleta turquesa](imagens/central-sessoes-claro.png)
 
-![Aba Indicadores da Central de tarefas](imagens/central-indicadores-escuro.png)
+![Aba Indicadores da Central de tarefas com a paleta turquesa](imagens/central-indicadores-escuro.png)
 
 `jangada-tarefas`, `SUPER + SHIFT + A` e `SUPER + CTRL + A` abrem a central.
 A aparência segue o guia [`identidade-visual.md`](identidade-visual.md).
@@ -457,7 +457,7 @@ com `jangada-agente`.
 
 ### Atuação dos coordenadores
 
-![Aba Coordenadores da Central de tarefas](imagens/central-coordenadores-escuro.png)
+![Aba Coordenadores da Central de tarefas com a paleta turquesa](imagens/central-coordenadores-escuro.png)
 
 A aba Coordenadores segue a proposta A+C da prévia de 02/12/2026
 (`docs/previas/coordenadores-20261202`): lista à esquerda, com a altura toda,
