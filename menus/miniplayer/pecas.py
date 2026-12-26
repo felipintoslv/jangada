@@ -2,7 +2,7 @@
 import html
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QAbstractButton, QLabel, QSizePolicy, QSlider, QStyle,
                              QStyleOptionSlider, QWidget)
 
@@ -213,83 +213,16 @@ class Icone(QWidget):
         pintor.end()
 
 
-class Brilho(QWidget):
-    """Halo da cor primária atrás da capa, com a força do pulso."""
-
-    ALCANCE = 10
-
-    def __init__(self, area, raio, pai):
-        super().__init__(pai)
-        self.setGeometry(area.adjusted(-self.ALCANCE, -self.ALCANCE, self.ALCANCE, self.ALCANCE))
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.raio = raio
-        self.forca = 0.0
-        self.cor = QColor()
-        self._halo = None
-
-    def aplicar_cores(self, cores):
-        self.cor = QColor(cores['primaria'])
-        self._halo = None
-        self.update()
-
-    def definir_pulso(self, forca):
-        if forca != self.forca:
-            self.forca = forca
-            self.update()
-
-    def _desenhar(self):
-        """O halo é desenhado uma vez; cada quadro só muda a opacidade."""
-        escala = self.devicePixelRatioF()
-        halo = QPixmap(self.size() * escala)
-        halo.setDevicePixelRatio(escala)
-        halo.fill(Qt.GlobalColor.transparent)
-        pintor = QPainter(halo)
-        pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pintor.setPen(Qt.PenStyle.NoPen)
-        # Camadas somadas: quanto mais perto da capa, mais opaco.
-        cor = QColor(self.cor)
-        cor.setAlphaF(0.14)
-        pintor.setBrush(cor)
-        area = QRectF(self.rect())
-        for recuo in range(self.ALCANCE + 1):
-            raio = self.raio + self.ALCANCE - recuo
-            pintor.drawRoundedRect(area.adjusted(recuo, recuo, -recuo, -recuo), raio, raio)
-        pintor.end()
-        return halo
-
-    def paintEvent(self, _evento):
-        if not self.forca or not self.cor.isValid():
-            return
-        if self._halo is None or self._halo.devicePixelRatio() != self.devicePixelRatioF():
-            self._halo = self._desenhar()
-        pintor = QPainter(self)
-        pintor.setOpacity(self.forca)
-        pintor.drawPixmap(0, 0, self._halo)
-        pintor.end()
-
-
 class Capa(QWidget):
     """Capa do álbum, ou uma nota musical quando não há imagem aceita."""
 
     RAIO = 8
 
-    def __init__(self, lado, repouso=None, pai=None):
+    def __init__(self, lado, pai=None):
         super().__init__(pai)
         self.setFixedSize(lado, lado)
-        self.repouso = repouso or lado
-        self.pulso = 0.0
         self.definir(None)
         self.cores = {}
-
-    def area(self):
-        """O quadro desenhado: menor em repouso, o espaço inteiro no auge."""
-        folga = (self.width() - self.repouso) * (1 - self.pulso) / 2
-        return QRectF(self.rect()).adjusted(folga, folga, -folga, -folga)
-
-    def definir_pulso(self, forca):
-        if forca != self.pulso:
-            self.pulso = forca
-            self.update()
 
     def definir(self, imagem):
         self.imagem = imagem
@@ -303,7 +236,7 @@ class Capa(QWidget):
     def paintEvent(self, _evento):
         if not self.cores:
             return
-        area = self.area()
+        area = QRectF(self.rect())
         recorte = QPainterPath()
         recorte.addRoundedRect(area, self.RAIO, self.RAIO)
         pintor = QPainter(self)

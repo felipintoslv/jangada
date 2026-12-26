@@ -17,7 +17,7 @@ grim
 slurp
 brightnessctl
 playerctl
-cava               # barras e pulso do miniplayer
+cava               # barras do som no miniplayer
 wireplumber
 networkmanager     # nmcli e nmtui, usados pelo jangada-rede e pelo módulo de rede
 bluez              # serviço do bluetooth; o instalador não o liga, veja o README

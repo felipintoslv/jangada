@@ -174,10 +174,8 @@ numa área vazia ele pode ficar com o foco. Se a resolução mudar com a janela
 aberta, esconder e mostrar a recoloca no canto. Uma posição arrastada não é
 guardada.
 
-**Barras e pulso.** Com o `cava` instalado, 48 barras seguem a música, dos
-graves aos agudos, e a capa cresce com um brilho em volta a cada batida, no
-máximo três vezes por segundo. A batida vem dos graves e se ajusta ao nível da
-música; com pouco grave, como em voz e violão, conta o conjunto das barras.
+**Barras.** Com o `cava` instalado, 48 barras seguem a música, dos graves aos
+agudos.
 
 O Cava ouve só o reprodutor na tela, achado no PipeWire pelo PID ou, na falta
 dele, pelo nome do programa. Se houver dúvida, como num navegador com duas abas

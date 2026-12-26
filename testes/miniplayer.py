@@ -2,7 +2,7 @@
 """Testa o miniplayer sem tela, sem rede e fora do barramento da sessão em uso.
 
 A primeira parte cobre limpeza dos dados, escolha do reprodutor, cores e busca
-da capa, além das barras, do pulso e da escolha do nó de som. A segunda roda
+da capa, além das barras e da escolha do nó de som. A segunda roda
 dentro de `dbus-run-session`, com reprodutores MPRIS, Cava e `pw-dump` falsos. Sem esse programa ela sai como "pulado"; com `dbus-run-session` em
 JANGADA_TESTES_EXIGIR, a falta reprova.
 """
@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import shutil
 import signal
 import subprocess
@@ -406,73 +405,6 @@ def testar_vigiado():
     conferir('comando ausente termina com erro', rodar(os.getpid(), '/nao/existe').returncode != 0)
 
 
-def testar_pulso():
-    def pulsar(graves, quadro=1 / 30):
-        return medir([[grave] * 6 + [0.0] * 42 for grave in graves], quadro)
-
-    def medir(quadros, quadro=1 / 30):
-        """Valores do pulso e os instantes em que um começa."""
-        pulso, valores, inicios = animacao.Pulso(), [], set()
-        for i, barras in enumerate(quadros):
-            valores.append(pulso.medir(barras, i * quadro))
-            inicios.add(pulso._inicio)
-        return valores, sorted(inicios - {float('-inf')})
-
-    for nivel in (0.0, 0.3, 1.0):
-        conferir(f'som constante em {nivel} não pulsa', not any(pulsar([nivel] * 300)[0]))
-    batida = [0.8 if i % 15 == 0 else 0.2 for i in range(300)]
-    valores, inicios = pulsar(batida)
-    conferir('duas batidas por segundo, dois pulsos por segundo', len(inicios) == 19)
-    conferir('subida imediata até o auge', valores[14] < 0.1 and valores[15] == 1.0)
-    conferir('queda suave', all(0.8 < b / a < 0.85 for a, b in zip(valores[15:28], valores[16:29])))
-    _, inicios = pulsar([0.9 if i % 10 == 0 else 0.1 for i in range(1000)], quadro=0.01)
-    conferir('batidas a cada 100 ms: no máximo um pulso a cada 333 ms',
-             len(inicios) > 10 and all(b - a >= 0.333 for a, b in zip(inicios, inicios[1:])))
-    subida, inicios = pulsar([0.2] * 60 + [0.26, 0.35, 0.7] + [0.2] * 5)
-    conferir('subida em três quadros é um pulso só, até o topo', len(inicios) == 1 and max(subida) == 1.0)
-    valores, inicios = pulsar([0.5, 0.51] * 100)
-    conferir('flutuação pequena não pulsa', not inicios and not any(valores))
-
-    sorteio = random.Random(7)
-    # O silêncio do Cava são zeros exatos, já cobertos acima.
-    for nivel in (0.03, 0.1, 0.5):
-        quadros = [[max(0.0, nivel + sorteio.uniform(-0.01, 0.01)) for _ in range(48)] for _ in range(900)]
-        conferir(f'nível {nivel} com ruído de 0,01 não pulsa', not any(medir(quadros)[0]))
-
-    for nivel in (0.0, 0.01, 0.02):
-        quadros = [[max(0.0, nivel + sorteio.uniform(-0.01, 0.01)) for _ in range(48)] for _ in range(9000)]
-        conferir(f'som quase nulo, nível {nivel} com ruído: menos de um pulso a cada 20 segundos',
-                 len(medir(quadros)[1]) < 15)
-
-    def voz_e_violao():
-        """Trinta segundos: graves perto de 0,03 e um toque de cordas a cada 0,8 s."""
-        for i in range(900):
-            toque = 0.8 ** (i % 24)
-            yield [max(0.0, valor + sorteio.uniform(-0.01, 0.01)) for valor in
-                   [0.03] * 6 + [0.08 + 0.3 * toque] * 24 + [0.03 + 0.05 * toque] * 18]
-
-    def auge(valores, inicios):
-        """Média do ponto mais alto de cada pulso, até três quadros depois do começo."""
-        return sum(max(valores[round(t * 30):][:3]) for t in inicios) / max(1, len(inicios))
-    valores, inicios = medir(voz_e_violao())
-    conferir('voz e violão, sem graves: cada toque pulsa, com força', 35 <= len(inicios) <= 38
-             and auge(valores, inicios) > 0.85)
-    fraca = [[0.12 if i % 15 == 0 else 0.03] * 6 + [0.0] * 42 for i in range(300)]
-    valores, inicios = medir(fraca)
-    conferir('batida fraca de graves pulsa como a forte', len(inicios) == 19 and auge(valores, inicios) == 1)
-    com_graves = [[0.4] * 6 + [0.8 if i % 15 == 0 else 0.1] * 42 for i in range(300)]
-    conferir('com graves fortes, só eles marcam a batida', not any(medir(com_graves)[0]))
-
-    pulso = animacao.Pulso()
-    for i in range(60):
-        pulso.medir([0.9 if i % 15 == 0 else 0.3] * 48, i / 30)
-    alto = pulso._graves.pico
-    pulso.esquecer()
-    primeiro = pulso.medir([0.05] * 48, 10)
-    conferir('esquecer recomeça médias e picos', alto > 0.8 and pulso._graves.pico == pulso._geral.pico == animacao.PICO_MINIMO
-             and primeiro < 0.4)
-
-
 def testar_faixa():
     picos = [0.0] * 48
     picos[20] = 1.0
@@ -484,8 +416,6 @@ def testar_faixa():
     faixa = animacao.FaixaAnimacao(ligada=True)
     faixa.resize(380, 40)
     faixa.aplicar_cores(dados.CORES_PADRAO)
-    pulsos = []
-    faixa.pulsou.connect(pulsos.append)
 
     def colunas():
         """Alturas desenhadas, medidas no meio de cada barra."""
@@ -508,11 +438,11 @@ def testar_faixa():
     degraus = [a for a, b in zip(vistos, vistos[1:]) if a != b]
     conferir('sem quadros novos, as barras descem aos poucos até o repouso',
              len(degraus) > 10 and degraus == sorted(degraus, reverse=True) and not any(faixa.alturas))
-    conferir('em repouso, nenhum relógio ligado e pulso em zero', not faixa._relogio.isActive() and pulsos[-1] == 0)
+    conferir('em repouso, nenhum relógio ligado', not faixa._relogio.isActive())
 
 
-def testar_auge():
-    """Capa e halo no auge, sem tocar a borda nem os textos."""
+def testar_capa_parada():
+    """Com barras ou sem elas, a capa tem 126 px e o som não a muda."""
     class MonitorParado(QObject):
         mudou = pyqtSignal()
         atual = None
@@ -520,31 +450,25 @@ def testar_auge():
         def definir_visivel(self, _visivel):
             pass
 
-    janela = modulo.Miniplayer(MonitorParado(), capa.BuscaCapa(gerente=GerenteFalso()), cava='/nada')
-    conferir('com o Cava, janela de 380 por 190', (janela.width(), janela.height()) == (380, 190)
-             and janela.animacao.height() == 40)
-    janela.show()
-    QTest.qWait(50)
-    conferir('a faixa das barras fica na base', janela.animacao.geometry() == QRect(0, 150, 380, 40))
-    antes = janela.grab().toImage()
-    conferir('capa em repouso: 116, centrada nos 126', janela.capa.area().getRect() == (5, 5, 116, 116)
-             and janela.capa.geometry() == QRect(12, 12, 126, 126))
-    janela.animacao.pulsou.emit(1.0)
-    depois = janela.grab().toImage()
-    conferir('capa no auge: 126', janela.capa.area().getRect() == (0, 0, 126, 126))
-    mudou = [(x, y) for x in range(380) for y in range(190) if antes.pixel(x, y) != depois.pixel(x, y)]
-    textos = janela.titulo.mapTo(janela, QPoint(modulo.RECUO, 0)).x()
-    conferir('o brilho não toca a borda, os textos nem as barras',
-             min(x for x, _ in mudou) >= 1 and min(y for _, y in mudou) >= 1
-             and max(x for x, _ in mudou) < textos and max(y for _, y in mudou) < 150)
-    fundo, ao_lado = QColor(janela.cores['superficie']), depois.pixelColor(8, 75)
-    conferir('o brilho aparece em volta da capa', pecas.contraste(ao_lado, fundo) > 2)
-    janela.animacao.pulsou.emit(0.0)
-    conferir('sem pulso, a janela volta ao que era', janela.grab().toImage() == antes)
-    janela.hide()
-    sem = modulo.Miniplayer(MonitorParado(), capa.BuscaCapa(gerente=GerenteFalso()))
-    conferir('sem o Cava: 380 por 150 e capa de 126',
-             (sem.width(), sem.height()) == (380, 150) and sem.capa.area().getRect() == (0, 0, 126, 126))
+    figura = QImage.fromData(imagem(300, 300))
+    lados = []
+    for cava, altura in (('/nada', 190), ('', 150)):
+        janela = modulo.Miniplayer(MonitorParado(), capa.BuscaCapa(gerente=GerenteFalso()), cava=cava)
+        janela.capa.definir(figura)
+        janela.show()
+        QTest.qWait(50)
+        conferir(f'janela de 380 por {altura}, capa de 126', (janela.width(), janela.height()) == (380, altura)
+                 and janela.capa.geometry() == QRect(12, 12, 126, 126))
+        lados.append(janela.grab(QRect(0, 0, 380, 150)).toImage())
+        if cava:
+            conferir('a faixa das barras fica na base', janela.animacao.geometry() == QRect(0, 150, 380, 40))
+            for nome, quadro in (('música forte', [1.0] * 48), ('batida de graves', [1.0] * 6 + [0.0] * 42),
+                                 ('silêncio', [0.0] * 48)):
+                janela.animacao.receber(quadro)
+                conferir(f'{nome}: a capa e o que a cerca não mudam',
+                         janela.grab(QRect(0, 0, 380, 150)).toImage() == lados[0])
+        janela.hide()
+    conferir('a capa é a mesma com e sem as barras', lados[0] == lados[1])
 
 
 def testar_opcao(tmp):
@@ -1166,7 +1090,7 @@ def testar_som(falsos):
     janela.show()
     conferir('à vista e tocando, o Cava liga e as barras sobem',
              esperar(lambda: any(faixa.alturas)) and len(falsos.vivos()) == 1)
-    conferir('a batida chega à capa', esperar(lambda: janela.capa.pulso > 0.8 and janela.brilho.forca > 0.8))
+    capa_tocando = janela.capa.grab().toImage()
     cava = falsos.cavas()[0]
     conferir('a configuração chega pela entrada padrão e pode ser relida',
              cava['args'] == ['-p', '/dev/stdin'] and cava['igual'])
@@ -1184,13 +1108,10 @@ def testar_som(falsos):
     QTest.qWait(150)
     conferir('trocar de faixa mantém o mesmo Cava', len(falsos.cavas()) == 1 and len(falsos.vivos()) == 1)
 
-    conferir('trocar de faixa mantém o nível da música', faixa.pulso._graves.pico > 0.8)
     tocador.mudar(PlaybackStatus='Paused')
     conferir('pausar encerra o Cava', esperar(lambda: not falsos.vivos()))
-    conferir('pausar esquece o nível da música', faixa.pulso._graves.media is None
-             and faixa.pulso._graves.pico == animacao.PICO_MINIMO)
-    conferir('pausado, as barras descem ao repouso', esperar(
-        lambda: not any(faixa.alturas) and janela.capa.pulso == 0) and janela.height() == 190)
+    conferir('pausado, as barras descem ao repouso e a capa é a mesma', esperar(lambda: not any(faixa.alturas))
+             and janela.height() == 190 and janela.capa.grab().toImage() == capa_tocando)
     tocador.mudar(PlaybackStatus='Playing')
     conferir('voltar a tocar liga outro', esperar(lambda: len(falsos.vivos()) == 1 and len(falsos.cavas()) == 2))
     janela.alternar()
@@ -1201,15 +1122,11 @@ def testar_som(falsos):
     conferir('mostrar liga de novo', esperar(lambda: len(falsos.vivos()) == 1 and len(falsos.cavas()) == 3))
 
     primeiro = falsos.vivos()
-    niveis = []
-    esperar(lambda: faixa.pulso._graves.media is not None)
-    janela.escuta.trocou.connect(lambda: niveis.append(faixa.pulso._graves.media))
     falsos.dump([cliente(1, os.getpid()), no('alsa_playback.segundo', 1)])
     segundo = ReprodutorFalso('qobine')
     conferir('trocar de reprodutor troca o Cava', esperar(
         lambda: len(falsos.cavas()) == 4 and 'source = alsa_playback.segundo' in falsos.cavas()[-1]['config']
         and len(falsos.vivos()) == 1) and falsos.vivos() != primeiro)
-    conferir('trocar de reprodutor esquece o nível da música', niveis == [None])
     segundo.sair()
     tocador.sair()
     conferir('reprodutor que sai leva o Cava junto', esperar(lambda: not falsos.vivos()))
@@ -1521,9 +1438,8 @@ def principal():
         testar_no()
         testar_linhas()
         testar_vigiado()
-        testar_pulso()
         testar_faixa()
-        testar_auge()
+        testar_capa_parada()
         testar_opcao(tmp)
         testar_gancho(tmp)
         lancador = shutil.which('dbus-run-session')

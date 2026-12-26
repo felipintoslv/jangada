@@ -134,7 +134,6 @@ class Escuta(QObject):
     """
 
     barras = pyqtSignal(list)
-    trocou = pyqtSignal()
 
     def __init__(self, cava, pai=None):
         super().__init__(pai)
@@ -158,7 +157,6 @@ class Escuta(QObject):
             return
         if reprodutor is not self._alvo:
             self._parar()
-            self.trocou.emit()
         self._alvo, self._faixa, self._falhas = reprodutor, faixa, 0
         if reprodutor is not None and self._processo is None:
             self._procurar()

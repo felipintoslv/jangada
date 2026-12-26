@@ -14,7 +14,7 @@ _PASTA = str(Path(__file__).resolve().parent)
 if _PASTA not in sys.path:
     sys.path.insert(0, _PASTA)
 
-from PyQt6.QtCore import QObject, QRect, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
+from PyQt6.QtCore import QObject, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
 from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection, QDBusMessage  # noqa: E402
 from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
@@ -24,7 +24,7 @@ from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
 from mpris import PRAZO, Monitor  # noqa: E402
-from pecas import BotaoMidia, Brilho, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
+from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
 from som import Escuta, achar_cava  # noqa: E402
 
 CLASSE = 'org.jangada.miniplayer'
@@ -35,13 +35,11 @@ LARGURA, ALTURA, MARGEM = 380, 150, 12
 # mesmo tanto para alinhar com ele; com 5 px de vão, a capa fica a 16 deles.
 RECUO, VAO = 11, 5
 LADO_CAPA = ALTURA - 2 * MARGEM
-# Com animação, a capa descansa menor e o pulso a leva ao lado inteiro.
-LADO_CAPA_REPOUSO = LADO_CAPA - 10
 
 
 class Miniplayer(QWidget):
     def __init__(self, monitor, busca=None, cava=''):
-        """Sem o caminho do Cava, não há barras, pulso nem a faixa deles."""
+        """Sem o caminho do Cava, não há barras nem a faixa delas."""
         super().__init__()
         self.monitor = monitor
         self.escuta = Escuta(cava, self) if cava else None
@@ -64,7 +62,7 @@ class Miniplayer(QWidget):
         self.busca.pronta.connect(self._capa_pronta)
 
     def _montar(self):
-        self.capa = Capa(LADO_CAPA, LADO_CAPA_REPOUSO if self.escuta else LADO_CAPA)
+        self.capa = Capa(LADO_CAPA)
         self.titulo = Rotulo('Titulo')
         self.artista = Rotulo('Artista')
         self.album = Rotulo('Album')
@@ -123,14 +121,9 @@ class Miniplayer(QWidget):
         corpo.addWidget(self.capa)
         corpo.addLayout(textos, 1)
 
-        self.brilho = Brilho(QRect(MARGEM, MARGEM, LADO_CAPA, LADO_CAPA), Capa.RAIO, self)
-        self.brilho.lower()
         self.animacao = FaixaAnimacao(ligada=self.escuta is not None)
-        self.animacao.pulsou.connect(self.capa.definir_pulso)
-        self.animacao.pulsou.connect(self.brilho.definir_pulso)
         if self.escuta:
             self.escuta.barras.connect(self.animacao.receber)
-            self.escuta.trocou.connect(self.animacao.pulso.esquecer)
         tudo = QVBoxLayout(self)
         tudo.setContentsMargins(0, 0, 0, 0)
         tudo.setSpacing(0)
@@ -162,7 +155,7 @@ class Miniplayer(QWidget):
                                                 border: 2px solid {cores['texto']}; }}
             QSlider::handle:horizontal:disabled {{ background: transparent; }}
         """)
-        for peca in (self.capa, self.brilho, self.animacao, self.anterior, self.alternar_musica, self.proxima):
+        for peca in (self.capa, self.animacao, self.anterior, self.alternar_musica, self.proxima):
             peca.aplicar_cores(cores)
         # Altura própria: sem ela, esconder os tempos faria a barra descer.
         self.linha_tempos.setFixedHeight(self.duracao.sizeHint().height())

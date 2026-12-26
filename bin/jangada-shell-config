@@ -16,7 +16,7 @@ JANGADA_SESSOES="$JANGADA_ESTADO/agentes"
 JANGADA_INTERFACE=componentes
 JANGADA_VIDRO=1
 JANGADA_VIDRO_ALPHA=0.88
-# Barras e pulso do miniplayer: 0 desliga.
+# Barras do som no miniplayer: 0 desliga.
 JANGADA_MINIPLAYER_ANIMACAO=1
 JANGADA_TERMINAL=
 # Cor de fundo fixa (#RRGGBB) do Alacritty aberto pelo jangada-terminal, no
