@@ -25,6 +25,8 @@ def recebido(sig, _):
         sys.exit(0)
 signal.signal(signal.SIGTERM, recebido)
 signal.signal(signal.SIGUSR2, recebido)
+if sys.argv[1] == 'waybar':
+    signal.signal(signal.SIGRTMIN + 10, signal.SIG_IGN)
 log.write_text('pronto\n')
 time.sleep(40)
 PY
@@ -40,9 +42,13 @@ iniciar waybar propria
 propria="${pids[-1]}"
 iniciar waybar outra-sessao HYPRLAND_INSTANCE_SIGNATURE=outra-sessao
 CONFIG_PROCESSO="$tmp/outra.json" iniciar waybar outra-config
+kill -RTMIN+10 "$propria"
 jangada_interface_sinalizar waybar USR2
 for _ in {1..50}; do grep -q SIGUSR2 "$tmp/propria" && break; sleep 0.02; done
 grep -q SIGUSR2 "$tmp/propria"
+kill -0 "$propria"
+[[ "$(cat "$tmp/propria")" == $'pronto\nSIGUSR2' ]]
+echo "ok    RTMIN+10 pelo PID não encerra nem registra sinal na barra falsa"
 [[ "$(cat "$tmp/outra-sessao")" == pronto && "$(cat "$tmp/outra-config")" == pronto ]]
 echo "ok    recarga atinge só a barra da sessão e configuração corretas"
 jangada_interface_sinalizar waybar TERM
