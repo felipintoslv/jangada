@@ -5222,6 +5222,13 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(barra(args)['class'], 'erro')
         self.assertIn('erro', barra(args)['text'])
         self.assertEqual(resumo_barra({})['text'], 'Tarefas 0')
+        prontas = dados.simuladas(0)
+        for sessao in prontas.values():
+            sessao.estado = 'concluido'
+        self.assertEqual(resumo_barra(prontas)['text'], 'Tarefas 4 · 4 prontas para conferir')
+        uma = dict(list(prontas.items())[:1])
+        self.assertEqual(resumo_barra(uma)['text'], 'Tarefas 1 · 1 pronta para conferir')
+        self.assertEqual(resumo_barra(uma)['class'], 'concluido')
 
     def test_segundo_clique_reutiliza_janela_e_abre_formulario(self):
         servidor = QLocalServer(APP)

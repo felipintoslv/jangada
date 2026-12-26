@@ -48,12 +48,14 @@ def idade(atualizado, agora=None):
 def resumo_barra(sessoes):
     contagem = {estado: sum((estado_exibido(s) == estado for s in sessoes.values())) for estado in CORES}
     partes = [f'Tarefas {len(sessoes)}']
-    for estado, rotulo in (('trabalhando', 'em execução'), ('aguardando', 'precisam da sua resposta'), ('interrompido', 'interrompidas')):
+    for estado, rotulo in (('trabalhando', 'em execução'), ('aguardando', 'precisam da sua resposta'), ('interrompido', 'interrompidas'), ('concluido', 'prontas para conferir')):
         if contagem[estado]:
             if estado == 'aguardando' and contagem[estado] == 1:
                 rotulo = 'precisa da sua resposta'
             if estado == 'interrompido' and contagem[estado] == 1:
                 rotulo = 'interrompida'
+            if estado == 'concluido' and contagem[estado] == 1:
+                rotulo = 'pronta para conferir'
             partes.append(f'{contagem[estado]} {rotulo}')
     classe = next((e for e in ORDEM if contagem[e]), 'vazio' if not sessoes else 'ativo')
     linhas = [f'{s.projeto} · {(s.tarefa.splitlines()[0] if s.tarefa else s.nome)} [{ROTULOS.get(estado_exibido(s), estado_exibido(s))}]' for s in sorted(sessoes.values(), key=lambda s: (ORDEM.get(estado_exibido(s), 3), s.projeto, s.nome))]
