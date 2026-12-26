@@ -176,13 +176,16 @@ guardada.
 
 **Barras e pulso.** Com o `cava` instalado, 48 barras seguem a música, dos
 graves aos agudos, e a capa cresce com um brilho em volta a cada batida, no
-máximo três vezes por segundo. O Cava ouve só o reprodutor na tela, achado no
-PipeWire pelo PID ou, na falta dele, pelo nome do programa. Se houver dúvida,
-como num navegador com duas abas tocando, as barras ficam em repouso: a saída
-inteira e o microfone nunca são ouvidos. Ele só roda com a janela à vista e a
-música tocando, e a captura não muda a taxa da saída. Para desligar, use
-`JANGADA_MINIPLAYER_ANIMACAO=0` em `jangada.conf` e abra o miniplayer de novo;
-sem as barras, ou sem o `cava`, a janela tem 380 por 150.
+máximo três vezes por segundo. A batida vem dos graves e se ajusta ao nível da
+música; com pouco grave, como em voz e violão, conta o conjunto das barras.
+
+O Cava ouve só o reprodutor na tela, achado no PipeWire pelo PID ou, na falta
+dele, pelo nome do programa. Se houver dúvida, como num navegador com duas abas
+tocando, as barras ficam em repouso: a saída inteira e o microfone nunca são
+ouvidos. Ele só roda com a janela à vista e a música tocando, e a captura não
+muda a taxa da saída. Para desligar, use `JANGADA_MINIPLAYER_ANIMACAO=0` em
+`jangada.conf` e abra o miniplayer de novo; sem as barras, ou sem o `cava`, a
+janela tem 380 por 150.
 
 **Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de
 até 5 MB e 3000 por 3000 pixels, e fica só em memória. Fora disso aparece uma

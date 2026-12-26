@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import signal
 import subprocess
@@ -398,17 +399,22 @@ def testar_vigiado():
     conferir('argumentos chegam literais', (literal.returncode, literal.stdout) == (0, 'a b|$(id)|;|'))
     outro = rodar(os.getppid(), 'printf', 'rodou')
     conferir('com outro pai, o comando nem começa', outro.returncode == 1 and outro.stdout == '')
-    ignorados = rodar(os.getpid(), 'grep', 'SigIgn', '/proc/self/status').stdout.split()
-    conferir('o comando não herda sinal ignorado', ignorados == ['SigIgn:', '0' * 16])
+    # Só os dois que o Python ignora: SIGINT e SIGQUIT podem vir de quem chamou a suíte.
+    ignorados = int(rodar(os.getpid(), 'grep', 'SigIgn', '/proc/self/status').stdout.split()[1], 16)
+    conferir('o comando não herda o SIGPIPE ignorado pelo Python',
+             not any(ignorados >> (sinal - 1) & 1 for sinal in (signal.SIGPIPE, signal.SIGXFSZ)))
     conferir('comando ausente termina com erro', rodar(os.getpid(), '/nao/existe').returncode != 0)
 
 
 def testar_pulso():
     def pulsar(graves, quadro=1 / 30):
+        return medir([[grave] * 6 + [0.0] * 42 for grave in graves], quadro)
+
+    def medir(quadros, quadro=1 / 30):
         """Valores do pulso e os instantes em que um começa."""
         pulso, valores, inicios = animacao.Pulso(), [], set()
-        for i, grave in enumerate(graves):
-            valores.append(pulso.medir([grave] * 6 + [0.0] * 42, i * quadro))
+        for i, barras in enumerate(quadros):
+            valores.append(pulso.medir(barras, i * quadro))
             inicios.add(pulso._inicio)
         return valores, sorted(inicios - {float('-inf')})
 
@@ -422,10 +428,44 @@ def testar_pulso():
     _, inicios = pulsar([0.9 if i % 10 == 0 else 0.1 for i in range(1000)], quadro=0.01)
     conferir('batidas a cada 100 ms: no máximo um pulso a cada 333 ms',
              len(inicios) > 10 and all(b - a >= 0.333 for a, b in zip(inicios, inicios[1:])))
-    subida, inicios = pulsar([0.2] * 60 + [0.32, 0.5, 0.7] + [0.2] * 5)
+    subida, inicios = pulsar([0.2] * 60 + [0.26, 0.35, 0.7] + [0.2] * 5)
     conferir('subida em três quadros é um pulso só, até o topo', len(inicios) == 1 and max(subida) == 1.0)
     valores, inicios = pulsar([0.5, 0.51] * 100)
     conferir('flutuação pequena não pulsa', not inicios and not any(valores))
+
+    sorteio = random.Random(7)
+    # O silêncio do Cava são zeros exatos, já cobertos acima.
+    for nivel in (0.03, 0.1, 0.5):
+        quadros = [[max(0.0, nivel + sorteio.uniform(-0.01, 0.01)) for _ in range(48)] for _ in range(900)]
+        conferir(f'nível {nivel} com ruído de 0,01 não pulsa', not any(medir(quadros)[0]))
+
+    def voz_e_violao():
+        """Trinta segundos: graves perto de 0,03 e um toque de cordas a cada 0,8 s."""
+        for i in range(900):
+            toque = 0.8 ** (i % 24)
+            yield [max(0.0, valor + sorteio.uniform(-0.01, 0.01)) for valor in
+                   [0.03] * 6 + [0.08 + 0.3 * toque] * 24 + [0.03 + 0.05 * toque] * 18]
+
+    def auge(valores, inicios):
+        """Média do ponto mais alto de cada pulso, até três quadros depois do começo."""
+        return sum(max(valores[round(t * 30):][:3]) for t in inicios) / max(1, len(inicios))
+    valores, inicios = medir(voz_e_violao())
+    conferir('voz e violão, sem graves: cada toque pulsa, com força', 35 <= len(inicios) <= 38
+             and auge(valores, inicios) > 0.85)
+    fraca = [[0.12 if i % 15 == 0 else 0.03] * 6 + [0.0] * 42 for i in range(300)]
+    valores, inicios = medir(fraca)
+    conferir('batida fraca de graves pulsa como a forte', len(inicios) == 19 and auge(valores, inicios) == 1)
+    com_graves = [[0.4] * 6 + [0.8 if i % 15 == 0 else 0.1] * 42 for i in range(300)]
+    conferir('com graves fortes, só eles marcam a batida', not any(medir(com_graves)[0]))
+
+    pulso = animacao.Pulso()
+    for i in range(60):
+        pulso.medir([0.9 if i % 15 == 0 else 0.3] * 48, i / 30)
+    alto = pulso._graves.pico
+    pulso.esquecer()
+    primeiro = pulso.medir([0.05] * 48, 10)
+    conferir('esquecer recomeça médias e picos', alto > 0.8 and max(pulso._graves.pico, pulso._geral.pico) < 0.051
+             and primeiro < 0.4)
 
 
 def testar_faixa():
@@ -1139,8 +1179,11 @@ def testar_som(falsos):
     QTest.qWait(150)
     conferir('trocar de faixa mantém o mesmo Cava', len(falsos.cavas()) == 1 and len(falsos.vivos()) == 1)
 
+    conferir('trocar de faixa mantém o nível da música', faixa.pulso._graves.pico > 0.8)
     tocador.mudar(PlaybackStatus='Paused')
     conferir('pausar encerra o Cava', esperar(lambda: not falsos.vivos()))
+    conferir('pausar esquece o nível da música', faixa.pulso._graves.media is None
+             and faixa.pulso._graves.pico == animacao.PICO_MINIMO)
     conferir('pausado, as barras descem ao repouso', esperar(
         lambda: not any(faixa.alturas) and janela.capa.pulso == 0) and janela.height() == 190)
     tocador.mudar(PlaybackStatus='Playing')
@@ -1153,11 +1196,15 @@ def testar_som(falsos):
     conferir('mostrar liga de novo', esperar(lambda: len(falsos.vivos()) == 1 and len(falsos.cavas()) == 3))
 
     primeiro = falsos.vivos()
+    niveis = []
+    esperar(lambda: faixa.pulso._graves.media is not None)
+    janela.escuta.trocou.connect(lambda: niveis.append(faixa.pulso._graves.media))
     falsos.dump([cliente(1, os.getpid()), no('alsa_playback.segundo', 1)])
     segundo = ReprodutorFalso('qobine')
     conferir('trocar de reprodutor troca o Cava', esperar(
         lambda: len(falsos.cavas()) == 4 and 'source = alsa_playback.segundo' in falsos.cavas()[-1]['config']
         and len(falsos.vivos()) == 1) and falsos.vivos() != primeiro)
+    conferir('trocar de reprodutor esquece o nível da música', niveis == [None])
     segundo.sair()
     tocador.sair()
     conferir('reprodutor que sai leva o Cava junto', esperar(lambda: not falsos.vivos()))

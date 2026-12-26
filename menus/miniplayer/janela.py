@@ -130,6 +130,7 @@ class Miniplayer(QWidget):
         self.animacao.pulsou.connect(self.brilho.definir_pulso)
         if self.escuta:
             self.escuta.barras.connect(self.animacao.receber)
+            self.escuta.trocou.connect(self.animacao.pulso.esquecer)
         tudo = QVBoxLayout(self)
         tudo.setContentsMargins(0, 0, 0, 0)
         tudo.setSpacing(0)

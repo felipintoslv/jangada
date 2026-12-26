@@ -1,4 +1,4 @@
-"""Barras do som na base da janela e o pulso dos graves."""
+"""Barras do som na base da janela e o pulso das batidas."""
 import time
 
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
@@ -13,9 +13,12 @@ SEM_SOM = 150
 ESPALHA, ALCANCE = 0.68, 5
 QUEDA = 0.82
 GRAVES = 6
-GANHO = 7
+GANHO = 4
 # Abaixo disso é flutuação: um pulso fraco ocuparia a vez da batida seguinte.
-LIMIAR = 0.25
+LIMIAR = 0.4
+# O piso do pico impede que o quase silêncio vire batida; acima do outro valor,
+# a música tem graves bastantes para eles marcarem o ritmo sozinhos.
+PICO_MINIMO, PICO_GRAVES = 0.04, 0.10
 INTERVALO_PULSOS = 0.333
 SUBIDA = 0.08
 
@@ -33,20 +36,38 @@ def alturas(valores):
             for i in range(fim)]
 
 
+class Energia:
+    """Quanto um trecho do som salta da própria média, na escala do pico recente."""
+
+    def __init__(self):
+        self.media = None
+        self.pico = PICO_MINIMO
+
+    def batida(self, valores):
+        agora = sum(valores) / len(valores)
+        media = agora if self.media is None else self.media
+        self.media = media * 0.92 + agora * 0.08
+        self.pico = max(self.pico * 0.996, agora, PICO_MINIMO)
+        return limitar((agora - media * 1.15) / self.pico * GANHO)
+
+
 class Pulso:
-    """Batida dos graves, de 0 a 1: sobe de uma vez e cai aos poucos."""
+    """Batida da música, de 0 a 1: sobe de uma vez e cai aos poucos.
+
+    Os graves marcam a batida; sem eles, como em voz e violão, vale a maior
+    entre a deles e a das 48 barras.
+    """
 
     def __init__(self):
         self.valor = 0.0
-        self._media = None
+        self.esquecer()
         self._inicio = float('-inf')
         self._subindo = False
 
     def medir(self, valores, agora):
-        grave = sum(valores[:GRAVES]) / GRAVES
-        media = grave if self._media is None else self._media
-        self._media = media * 0.92 + grave * 0.08
-        batida = limitar((grave - media * 1.15) * GANHO)
+        batida, geral = self._graves.batida(valores[:GRAVES]), self._geral.batida(valores)
+        if self._graves.pico <= PICO_GRAVES:
+            batida = max(batida, geral)
         self.cair()
         desde = agora - self._inicio
         if desde >= INTERVALO_PULSOS and batida >= LIMIAR and batida > self.valor:
@@ -62,7 +83,8 @@ class Pulso:
         self.valor = self.valor * QUEDA if self.valor > 0.01 else 0.0
 
     def esquecer(self):
-        self._media = None
+        """Depois de pausa ou troca de reprodutor, médias e picos recomeçam."""
+        self._graves, self._geral = Energia(), Energia()
 
 
 class FaixaAnimacao(QWidget):
@@ -99,7 +121,6 @@ class FaixaAnimacao(QWidget):
 
     def _descer(self):
         self._relogio.start(QUADRO)
-        self.pulso.esquecer()
         self.pulso.cair()
         self._mostrar([a * QUEDA if a > 0.01 else 0.0 for a in self.alturas], self.pulso.valor)
         if not any(self.alturas) and not self.pulso.valor:
