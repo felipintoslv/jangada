@@ -1,5 +1,5 @@
-/* Estilo base da barra. As variáveis de cor vêm de cores.css (matugen); nenhum
-   valor de cor é escrito aqui.
+/* Estilo base da barra. As cores do tema vêm de cores.css (matugen); as três
+   cores de estado, iguais em todos os temas, são definidas logo abaixo.
 
    Escala de medidas. O CSS do GTK tem @define-color, mas não tem variável de
    tamanho, então a escala fica neste comentário e todo número do arquivo sai
@@ -10,6 +10,13 @@
      32px  (8 unidades)  altura da barra (config.jsonc) e largura da barra em pé
 
    Bordas de 1px são traço de contorno e 13px é a medida do corpo da fonte. */
+
+/* Ficam aqui, e não em cores.css, porque um cores.css gerado antes delas não
+   as teria e a regra que as usa perderia a cor. */
+@define-color atividade #B9A8FF;
+@define-color falha #FF7168;
+@define-color sucesso #96D6A8;
+
 * {
   font-family: "JetBrainsMono Nerd Font", sans-serif;
   min-height: 0;
@@ -58,22 +65,20 @@ window#waybar {
 
 #custom-agentes.aguardando {
   color: @texto_primario;
-  background: @primaria;
+  background: @atencao;
   font-weight: bold;
 }
 
 #custom-agentes.trabalhando {
-  color: @primaria;
-  background: alpha(@primaria, 0.16);
-  border: 1px solid alpha(@primaria, 0.35);
+  color: @atividade;
+  background: alpha(@atividade, 0.12);
+  border: 1px solid alpha(@atividade, 0.35);
 }
 
-/* Turno encerrado: fica aceso até alguém encerrar a sessão. Usa as
-   cores que já existem, para não depender de um token novo do matugen que um
-   cores.css antigo não teria. */
+/* Turno encerrado: fica aceso até alguém encerrar a sessão. */
 #custom-agentes.concluido {
   color: @texto_primario;
-  background: @primaria;
+  background: @sucesso;
   font-weight: bold;
 }
 
@@ -155,17 +160,21 @@ window#waybar.vertical #custom-miniplayer {
 }
 
 #pulseaudio.microfone.source-muted,
-#temperature.critical,
 #battery.aviso,
-#battery.critico,
-#systemd-failed-units.degraded,
 #privacy-item,
-#disk.aviso,
-#disk.critico {
+#disk.aviso {
   color: @atencao;
 }
 
-/* Aviso e crítico usam a mesma cor; o negrito é o que separa os dois. */
+/* Depois dos avisos: com as duas classes no módulo, vale o crítico. */
+#temperature.critical,
+#battery.critico,
+#systemd-failed-units.degraded,
+#disk.critico {
+  color: @falha;
+}
+
+/* O negrito separa o crítico do aviso sem depender da cor. */
 #battery.critico,
 #disk.critico {
   font-weight: bold;
@@ -203,11 +212,15 @@ window#waybar.vertical .modules-right {
   padding: 4px 0;
 }
 
-#custom-agentes.erro, #custom-agentes.interrompido { color: @texto_primario; background: @primaria; }
+#custom-agentes.erro,
+#custom-agentes.interrompido {
+  color: @texto_primario;
+  background: @falha;
+}
 
 #workspaces button.urgent {
   color: @texto_primario;
-  background: @primaria;
+  background: @atencao;
   font-weight: bold;
 }
 
