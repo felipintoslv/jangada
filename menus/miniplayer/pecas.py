@@ -1,9 +1,9 @@
 """Peças da janela: rótulo cortado, botões desenhados, capa e ícone de volume."""
 import html
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QAbstractButton, QLabel, QSizePolicy, QSlider, QStyle,
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QLabel, QSizePolicy, QSlider, QStyle,
                              QStyleOptionSlider, QWidget)
 
 
@@ -33,6 +33,51 @@ def cor_do_trilho(cores):
     return cor
 
 
+def dica(*linhas):
+    """Dica com o texto de fora literal: <qt> fixa a leitura como marcação, que
+    a dica decidiria sozinha, e o escape cobre o conteúdo."""
+    linhas = [html.escape(linha) for linha in linhas if linha]
+    return f'<qt>{"<br>".join(linhas)}</qt>' if linhas else ''
+
+
+class Clique(QObject):
+    """Clique simples nas peças dadas, contado ao soltar.
+
+    Arrastar além da distância do Qt não conta, nem com SUPER, que move a janela.
+    """
+
+    feito = pyqtSignal()
+
+    def __init__(self, pecas, pai=None):
+        super().__init__(pai)
+        self._inicio = None
+        for peca in pecas:
+            peca.installEventFilter(self)
+
+    def _vale(self, evento):
+        return (evento.button() == Qt.MouseButton.LeftButton
+                and not evento.modifiers() & Qt.KeyboardModifier.MetaModifier)
+
+    def _parado(self, evento):
+        return (evento.position() - self._inicio).manhattanLength() <= QApplication.startDragDistance()
+
+    def eventFilter(self, peca, evento):
+        tipo = evento.type()
+        if tipo in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            self._inicio = evento.position() if self._vale(evento) else None
+        elif tipo == QEvent.Type.MouseMove:
+            if self._inicio is not None and not self._parado(evento):
+                self._inicio = None
+        elif tipo == QEvent.Type.MouseButtonRelease:
+            valeu = self._inicio is not None and self._vale(evento) and self._parado(evento)
+            self._inicio = None
+            if valeu and peca.isEnabled():
+                self.feito.emit()
+        else:
+            return super().eventFilter(peca, evento)
+        return True
+
+
 class Rotulo(QLabel):
     """Texto puro numa linha, com reticências quando não cabe."""
 
@@ -43,19 +88,22 @@ class Rotulo(QLabel):
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._inteiro = ''
+        self._acao = ''
 
     def definir(self, texto):
         self._inteiro = texto
         self.setAccessibleName(texto)
         self._cortar()
 
+    def definir_acao(self, acao):
+        self._acao = acao
+        self._cortar()
+
     def _cortar(self):
         largura = self.contentsRect().width()
         cortado = self.fontMetrics().elidedText(self._inteiro, Qt.TextElideMode.ElideRight, largura)
         self.setText(cortado)
-        # A dica interpreta marcação e decide sozinha se há: <qt> fixa a leitura
-        # como marcação e o escape faz o conteúdo de fora aparecer literalmente.
-        self.setToolTip(f'<qt>{html.escape(self._inteiro)}</qt>' if cortado != self._inteiro else '')
+        self.setToolTip(dica(self._inteiro if cortado != self._inteiro else '', self._acao))
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
@@ -213,21 +261,36 @@ class Icone(QWidget):
         pintor.end()
 
 
-class Capa(QWidget):
-    """Capa do álbum, ou uma nota musical quando não há imagem aceita."""
+class Capa(QAbstractButton):
+    """Capa do álbum, ou uma nota musical quando não há imagem aceita.
+
+    É botão para levar à janela do reprodutor também pelo teclado.
+    """
 
     RAIO = 8
 
     def __init__(self, lado, pai=None):
         super().__init__(pai)
         self.setFixedSize(lado, lado)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._acao = ''
         self.definir(None)
         self.cores = {}
 
     def definir(self, imagem):
         self.imagem = imagem
-        self.setAccessibleName('Sem capa' if imagem is None else 'Capa do álbum')
+        self._nomear()
         self.update()
+
+    def definir_acao(self, acao):
+        self._acao = acao
+        self.setToolTip(dica(acao))
+        self._nomear()
+
+    def _nomear(self):
+        figura = 'Sem capa' if self.imagem is None else 'Capa do álbum'
+        self.setAccessibleName(self._acao or figura)
+        self.setAccessibleDescription(figura if self._acao else '')
 
     def aplicar_cores(self, cores):
         self.cores = cores
@@ -258,4 +321,9 @@ class Capa(QWidget):
         pintor.setPen(QPen(fio, 1))
         pintor.setBrush(Qt.BrushStyle.NoBrush)
         pintor.drawRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), self.RAIO - 0.5, self.RAIO - 0.5)
+        if self.hasFocus():
+            # Duas cores: uma delas se destaca, qualquer que seja a capa.
+            for recuo, cor in ((1, 'texto'), (3, 'superficie')):
+                pintor.setPen(QPen(QColor(self.cores[cor]), 2))
+                pintor.drawRoundedRect(area.adjusted(recuo, recuo, -recuo, -recuo), self.RAIO - recuo, self.RAIO - recuo)
         pintor.end()

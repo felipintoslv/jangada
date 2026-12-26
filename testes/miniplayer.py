@@ -2,7 +2,7 @@
 """Testa o miniplayer sem tela, sem rede e fora do barramento da sessão em uso.
 
 A primeira parte cobre limpeza dos dados, escolha do reprodutor, cores e busca
-da capa, além das barras e da escolha do nó de som. A segunda roda
+da capa, além das barras, da escolha do nó de som e da janela do reprodutor. A segunda roda
 dentro de `dbus-run-session`, com reprodutores MPRIS, Cava e `pw-dump` falsos. Sem esse programa ela sai como "pulado"; com `dbus-run-session` em
 JANGADA_TESTES_EXIGIR, a falta reprova.
 """
@@ -40,6 +40,7 @@ from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
 
+import abrir  # noqa: E402
 import animacao  # noqa: E402
 import capa  # noqa: E402
 import dados  # noqa: E402
@@ -450,6 +451,9 @@ def testar_capa_parada():
         def definir_visivel(self, _visivel):
             pass
 
+        def tem_qobine(self):
+            return False
+
     figura = QImage.fromData(imagem(300, 300))
     lados = []
     for cava, altura in (('/nada', 190), ('', 150)):
@@ -503,6 +507,48 @@ def testar_opcao(tmp):
         os.environ.pop(nome, None)
         if antigo is not None:
             os.environ[nome] = antigo
+
+
+MALICIOSOS = ('../x', 'a/b', '/etc/passwd', 'a b', 'a\n', '$(id)', 'a"b', "a'b", 'a;b', '", window = "x', 'á', '',
+              'a' * 201, None, 7, ['a'])
+
+
+def testar_programa(tmp):
+    """O que decide para onde o clique leva, sem processo nenhum."""
+    conferir('programa pelas propriedades da raiz',
+             dados.programa({'Identity': 'Meu\nTocador', 'DesktopEntry': 'org.x_y-z.1', 'CanRaise': True}, 'r')
+             == dados.Programa('Meu Tocador', 'org.x_y-z.1', True))
+    conferir('sem Identity, o nome é a reserva; CanRaise só com verdadeiro de fato',
+             dados.programa({'CanRaise': 1}, 'mpv') == dados.Programa('mpv', '', False))
+    conferir('nome longo é cortado', len(dados.programa({'Identity': 'n' * 500}, '').nome) == 40)
+    for ruim in MALICIOSOS:
+        conferir(f'DesktopEntry recusado: {str(ruim)[:16]!r}', dados.programa({'DesktopEntry': ruim}, '').entrada == '')
+
+    def janela(endereco, classe='q', ordem=0, **outros):
+        return {'address': endereco, 'class': classe, 'focusHistoryID': ordem, 'mapped': True, **outros}
+
+    def achar(*clientes, classe='q'):
+        return abrir.achar_janela(json.dumps(clientes).encode(), classe)
+    conferir('entre várias da mesma classe, a usada por último',
+             achar(janela('0xa', ordem=5), janela('0xb', ordem=2), janela('0xc', 'outra')) == '0xb')
+    conferir('sem histórico, a janela fica por último', achar(janela('0xa', ordem=-1), janela('0xb', ordem=9)) == '0xb')
+    conferir('a classe é comparada por igualdade', achar(janela('0xa', 'q2'), janela('0xb', 'Q'), janela('0xc', 'xq')) == ''
+             and achar(janela('0xa', 'qa'), classe='q.') == '')
+    conferir('janela não mapeada não conta', achar(janela('0xa', mapped=False)) == '')
+    for ruim in ('a', '0xZ', '0xa" })', '0xa\n', '0x' + 'a' * 17, None, 10):
+        conferir(f'endereço de janela recusado: {ruim!r}', achar(janela(ruim)) == '')
+    for ruim in (None, b'', b'lixo', b'{}', b'[1, null, {}]', b'[' * 100000, b' ' * (abrir.LIMITE_CLIENTES + 1)):
+        conferir(f'saída estranha do hyprctl: {str(ruim)[:12]}', abrir.achar_janela(ruim, 'q') == '')
+    conferir('sem classe, nenhuma janela serve', achar(janela('0xa', ''), classe='') == '')
+
+    aplicativos = tmp / 'dados/applications'
+    aplicativos.mkdir(parents=True)
+    (aplicativos / 'certo.desktop').write_text('')
+    (aplicativos / 'pasta.desktop').mkdir()
+    conferir('.desktop achado na pasta pessoal', abrir.achar_desktop('certo') == str(aplicativos / 'certo.desktop'))
+    conferir('.desktop ausente ou que é pasta', not abrir.achar_desktop('nao.existe') and not abrir.achar_desktop('pasta')
+             and not abrir.achar_desktop(''))
+    shutil.rmtree(aplicativos)
 
 
 REGRAS = r"""
@@ -615,6 +661,17 @@ class Comandos(QDBusAbstractAdaptor):
         self.dono.mudar(PlaybackStatus='Paused' if self.dono.props['PlaybackStatus'] == 'Playing' else 'Playing')
 
 
+@pyqtClassInfo('D-Bus Interface', mpris.RAIZ)
+class Raiz(QDBusAbstractAdaptor):
+    def __init__(self, dono):
+        super().__init__(dono)
+        self.dono = dono
+
+    @pyqtSlot()
+    def Raise(self):
+        self.dono.comandos.append('Raise')
+
+
 class ReprodutorFalso(QObject):
     """Reprodutor MPRIS numa conexão própria, para entrar e sair do barramento."""
 
@@ -625,7 +682,7 @@ class ReprodutorFalso(QObject):
         self.props = {'PlaybackStatus': 'Playing', 'Metadata': {'xesam:title': nome}, 'Volume': 0.5,
                       'Position': 1_000_000, 'CanControl': True, 'CanGoNext': True, 'CanGoPrevious': True,
                       'CanPlay': True, 'CanPause': True, 'DesktopEntry': nome, **props}
-        self.propriedades, self._comandos = Propriedades(self), Comandos(self)
+        self.propriedades, self._comandos, self._raiz = Propriedades(self), Comandos(self), Raiz(self)
         self.conexao = QDBusConnection.connectToBus(QDBusConnection.BusType.SessionBus, nome)
         assert self.conexao.registerObject(mpris.CAMINHO, self)
         assert self.conexao.registerService(self.nome)
@@ -962,9 +1019,9 @@ def testar_teclado():
     documento.setHtml(dica)
     documento.setTextWidth(200)
     conferir('dica mostra o texto inteiro, com a marcação literal', Qt.mightBeRichText(dica)
-             and documento.toPlainText() == hostil.strip())
+             and documento.toPlainText() == hostil.strip() + '\nAbrir teclas')
     conferir('dica não carrega recurso', not recursos and '<img' not in dica)
-    conferir('texto que cabe não tem dica', janela.artista.toolTip() == '')
+    conferir('texto que cabe só tem a dica do clique', janela.artista.toolTip() == '<qt>Abrir teclas</qt>')
 
     # Largura da barra.
     larguras = set()
@@ -978,6 +1035,184 @@ def testar_teclado():
     janela.hide()
     outra.close()
     falso.sair()
+
+
+HYPRCTL_FALSO = """#!/bin/sh
+printf '%s|' "$@" >>"$CLIQUES/hyprctl.log"; echo >>"$CLIQUES/hyprctl.log"
+[ -e "$CLIQUES/preso" ] && exec sleep 60
+[ "$1" = clients ] && cat "$CLIQUES/clientes"
+"""
+# Fica vivo, como o programa aberto: o teste confere que ele não depende do miniplayer.
+GIO_FALSO = """#!/bin/sh
+echo "$$|$PPID|$*" >>"$CLIQUES/gio.log"
+exec sleep 20
+"""
+
+
+def testar_clique(tmp):
+    """Capa e textos levam ao reprodutor: foco, Raise ou abertura."""
+    with tempfile.TemporaryDirectory(prefix='jangada-cliques-') as nome:
+        falsos = Path(nome)
+        for programa, conteudo in (('hyprctl', HYPRCTL_FALSO), ('gio', GIO_FALSO)):
+            (falsos / programa).write_text(conteudo)
+            (falsos / programa).chmod(0o755)
+        caminho = os.environ['PATH']
+        os.environ.update(CLIQUES=nome, PATH=f'{nome}:{caminho}')
+        try:
+            cliques(tmp, falsos)
+        finally:
+            for linha in linhas(falsos / 'gio.log'):
+                try:
+                    os.kill(int(linha.split('|')[0]), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            os.environ['PATH'] = caminho
+
+
+def linhas(arquivo):
+    return arquivo.read_text().splitlines() if arquivo.exists() else []
+
+
+def cliques(tmp, falsos):
+    aplicativos = tmp / 'dados/applications'
+    aplicativos.mkdir(parents=True, exist_ok=True)
+    qobine = abrir.QOBINE.entrada
+    monitor = mpris.Monitor(QDBusConnection.sessionBus())
+    janela = modulo.Miniplayer(monitor, capa.BuscaCapa(gerente=GerenteFalso()))
+    pecas_do_clique = (janela.capa, janela.titulo, janela.artista, janela.album)
+    esquerdo, mao = Qt.MouseButton.LeftButton, Qt.CursorShape.PointingHandCursor
+
+    def clientes(*classes):
+        (falsos / 'clientes').write_text(json.dumps(
+            [{'address': f'0x{i + 10:x}', 'class': classe, 'focusHistoryID': i, 'mapped': True}
+             for i, classe in enumerate(classes)]))
+
+    def feitos(acao, espera=250):
+        """O que hyprctl e gio receberam por causa da ação, sem as consultas de janelas."""
+        for registro in ('hyprctl.log', 'gio.log'):
+            (falsos / registro).unlink(missing_ok=True)
+        falso.comandos.clear()
+        acao()
+        QTest.qWait(espera)
+        return ([linha for linha in linhas(falsos / 'hyprctl.log') if linha != 'clients|-j|'],
+                [linha.split('|', 2)[2] for linha in linhas(falsos / 'gio.log')], list(falso.comandos))
+
+    def clicar(peca=janela.titulo, **opcoes):
+        return feitos(lambda: QTest.mouseClick(peca, esquerdo, **opcoes))
+
+    def foco(numero):
+        return ([f'dispatch|hl.dsp.focus({{ window = "address:0x{numero:x}" }})|'], [], [])
+    nada = ([], [], [])
+
+    clientes()
+    janela.show()
+    falso = ReprodutorFalso('tocador', Identity='Meu <b>Tocador', DesktopEntry='org.tocador', CanRaise=False)
+    esperar(lambda: janela.capa.accessibleName().startswith('Abrir'))
+    conferir('cursor de mão, dica e nome acessível com o nome escapado',
+             all(p.cursor().shape() == mao and p.toolTip() == '<qt>Abrir Meu &lt;b&gt;Tocador</qt>' for p in pecas_do_clique)
+             and janela.capa.accessibleName() == 'Abrir Meu <b>Tocador')
+    conferir('os botões não têm cursor de mão', janela.proxima.cursor().shape() != mao)
+
+    # Janela existente.
+    clientes('outra', 'org.tocador', 'org.tocador', 'org.tocador.x')
+    for peca in pecas_do_clique:
+        conferir(f'clique em {peca.objectName() or "capa"} foca a janela usada por último', clicar(peca) == foco(11))
+    falso.props['CanRaise'] = True
+    conferir('com janela, o Raise não é usado', clicar() == foco(11))
+
+    # O que não é clique.
+    ponto = QPoint(40, 8)
+    conferir('SUPER + clique não vale', clicar(modifier=Qt.KeyboardModifier.MetaModifier) == nada)
+    conferir('botão direito não vale', feitos(lambda: QTest.mouseClick(janela.titulo, Qt.MouseButton.RightButton)) == nada)
+
+    def arrastar(*passos, soltar=ponto, tecla=Qt.KeyboardModifier.NoModifier):
+        def acao():
+            QTest.mousePress(janela.titulo, esquerdo, pos=ponto)
+            for passo in passos:
+                QTest.mouseMove(janela.titulo, passo)
+            QTest.mouseRelease(janela.titulo, esquerdo, tecla, soltar)
+        return feitos(acao)
+    distancia = QApplication.startDragDistance()
+    longe = ponto + QPoint(distancia + 1, 0)
+    conferir('apertar sem soltar não vale', feitos(lambda: QTest.mousePress(janela.titulo, esquerdo, pos=ponto)) == nada)
+    QTest.mouseRelease(janela.titulo, Qt.MouseButton.RightButton, pos=ponto)
+    conferir('arrastar além da distância do Qt não vale', arrastar(longe, soltar=longe) == nada)
+    conferir('arrastar e voltar ao ponto também não', arrastar(longe, ponto) == nada)
+    conferir('SUPER apertado antes de soltar não vale', arrastar(tecla=Qt.KeyboardModifier.MetaModifier) == nada)
+    perto = ponto + QPoint(distancia, 0)
+    conferir('tremer até a distância do Qt ainda é clique', arrastar(perto, soltar=perto) == foco(11))
+    conferir('botão, volume e barra de posição seguem como estão',
+             [feitos(lambda: QTest.mouseClick(peca, esquerdo))[:2] for peca in (janela.proxima, janela.volume, janela.barra)]
+             == [([], [])] * 3)
+
+    # Teclado.
+    ativar(janela)
+    janela.volume.setFocus(Qt.FocusReason.TabFocusReason)
+    antes = janela.capa.grab().toImage()
+    QTest.keyClick(janela.volume, Qt.Key.Key_Tab)
+    conferir('a capa vem depois do volume no Tab, com anel', janela.capa.hasFocus() and janela.capa.grab().toImage() != antes)
+    conferir('Espaço na capa leva ao reprodutor', feitos(lambda: QTest.keyClick(janela.capa, Qt.Key.Key_Space)) == foco(11))
+    janela.setFocus()
+    conferir('sem foco, a capa é a de antes', janela.capa.grab().toImage() == antes)
+
+    # Janela ausente.
+    clientes('outra', 'org.tocador.x')
+    (aplicativos / 'org.tocador.desktop').write_text('')
+    conferir('sem janela e com CanRaise, Raise', clicar() == ([], [], ['Raise']))
+    falso.props['CanRaise'] = False
+    abriu = ([], [f'launch {aplicativos}/org.tocador.desktop'], [])
+    conferir('sem CanRaise, abre pelo .desktop', clicar() == abriu)
+    solto = linhas(falsos / 'gio.log')[0].split('|')
+    conferir('o programa aberto não é filho do miniplayer', int(solto[1]) != os.getpid()
+             and os.getsid(int(solto[0])) != os.getsid(0))
+    conferir('outro clique logo depois não abre de novo', clicar() == nada)
+    janela.abridor._abertos.clear()
+    conferir('dois cliques seguidos abrem um só', feitos(lambda: [
+        QTest.mouseClick(janela.titulo, esquerdo), QTest.mouseDClick(janela.titulo, esquerdo)]) == abriu)
+    janela.abridor._abertos.clear()
+    (aplicativos / 'org.tocador.desktop').unlink()
+    conferir('sem .desktop, nada é aberto', clicar() == nada)
+    (falsos / 'preso').touch()
+    prazo, abrir.PRAZO_HYPRCTL = abrir.PRAZO_HYPRCTL, 100
+    falso.props['CanRaise'] = True
+    conferir('hyprctl preso é encerrado no prazo e o Raise segue', clicar() == ([], [], ['Raise']))
+    abrir.PRAZO_HYPRCTL = prazo
+    (falsos / 'preso').unlink()
+
+    # DesktopEntry malicioso: nem com uma janela e um arquivo à espera dele.
+    falso.props['CanRaise'] = False
+    (tmp / 'dados/fora.desktop').write_text('')
+    for ruim in ('../fora', '$(touch x)', 'a" }) os.execute("id") --', 'a;b'):
+        clientes(ruim)
+        falso.props['DesktopEntry'] = ruim
+        conferir(f'DesktopEntry {ruim!r} não foca nem abre nada', clicar() == nada)
+    (tmp / 'dados/fora.desktop').unlink()
+    conferir('sem ter como chegar ao programa, some a oferta', janela.titulo.toolTip() == ''
+             and not janela.capa.isEnabled() and janela.titulo.cursor().shape() != mao
+             and janela.capa.accessibleName() == 'Sem capa')
+
+    # Nada tocando: o qobine, se instalado.
+    falso.mudar(Metadata={}, PlaybackStatus='Paused')
+    esperar(lambda: janela.titulo.text() == 'Nada tocando')
+    clientes()
+    conferir('nada tocando e sem qobine: sem ação', clicar() == nada and janela.titulo.toolTip() == '')
+    (aplicativos / f'{qobine}.desktop').write_text('')
+    janela.atualizar()
+    conferir('nada tocando: dica do qobine', janela.titulo.toolTip() == '<qt>Abrir qobine</qt>')
+    conferir('nada tocando: abre o qobine', clicar() == ([], [f'launch {aplicativos}/{qobine}.desktop'], []))
+    clientes('org.tocador', qobine)
+    conferir('nada tocando e qobine aberto: foca a janela dele', clicar() == foco(11))
+    (aplicativos / f'{qobine}.desktop').unlink()
+    falso.sair()
+    esperar(lambda: monitor.atual is None)
+    janela.atualizar()
+    conferir('sem reprodutor nem qobine, a capa não aceita foco nem clique', not janela.capa.isEnabled())
+    aberto = ReprodutorFalso('io.github.sofusa.qobine', PlaybackStatus='Paused', Metadata={}, DesktopEntry=qobine)
+    conferir('qobine aberto sem faixa e sem .desktop: a janela dele serve', esperar(janela.capa.isEnabled))
+    falso = aberto
+    conferir('e recebe o foco', clicar(janela.capa) == foco(11))
+    aberto.sair()
+    janela.hide()
 
 
 PW_DUMP_FALSO = """#!/bin/sh
@@ -1419,6 +1654,7 @@ def principal():
             return
         testar_janela(tmp)
         testar_teclado()
+        testar_clique(tmp)
         with tempfile.TemporaryDirectory(prefix='jangada-cava-falso-') as nome:
             falsos = Falsos(Path(nome))
             testar_som(falsos)
@@ -1440,6 +1676,7 @@ def principal():
         testar_vigiado()
         testar_faixa()
         testar_capa_parada()
+        testar_programa(tmp)
         testar_opcao(tmp)
         testar_gancho(tmp)
         lancador = shutil.which('dbus-run-session')

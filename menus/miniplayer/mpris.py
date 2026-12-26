@@ -12,7 +12,7 @@ from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import (QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply,
                           QDBusVariant)
 
-from dados import Estado, aplicar, tempo, texto
+from dados import Estado, aplicar, programa, tempo, texto
 
 PRAZO = 500
 INTERVALO = 1.0
@@ -27,6 +27,15 @@ DBUS = 'org.freedesktop.DBus'
 IGNORADOS = (PREFIXO + 'playerctld',)
 
 
+def do_qobine(nome):
+    return 'qobine' in nome[len(PREFIXO):].lower()
+
+
+def sem_instancia(nome):
+    """Nome MPRIS sem o prefixo e sem o número da instância."""
+    return re.sub(r'\.instance[\w-]*$', '', nome[len(PREFIXO):])
+
+
 def escolher(candidatos, atual=None):
     """Nome do reprodutor a mostrar, entre trios (nome, está tocando, tem faixa).
 
@@ -34,7 +43,7 @@ def escolher(candidatos, atual=None):
     fica o atual: sem isso, pausar pela janela faria ela pular para outro.
     """
     com_faixa = [nome for nome, _, tem in candidatos if tem]
-    preferidos = [nome for nome in com_faixa if 'qobine' in nome[len(PREFIXO):].lower()]
+    preferidos = [nome for nome in com_faixa if do_qobine(nome)]
     tocando = [nome for nome, toca, _ in candidatos if toca]
     for grupo in (preferidos, tocando, com_faixa, [nome for nome, _, _ in candidatos]):
         if grupo:
@@ -44,8 +53,7 @@ def escolher(candidatos, atual=None):
 
 def nomes_do_programa(nome, entrada):
     """Como o programa pode se chamar no PipeWire, pelo nome MPRIS e pelo DesktopEntry."""
-    sufixo = nome[len(PREFIXO):]
-    return {n for n in (sufixo, re.sub(r'\.instance[\w-]*$', '', sufixo), texto(entrada)) if n}
+    return {n for n in (nome[len(PREFIXO):], sem_instancia(nome), texto(entrada)) if n}
 
 
 def chamar(barramento, pai, destino, caminho, interface, metodo, argumentos=(), retorno=None):
@@ -85,6 +93,9 @@ class Reprodutor(QObject):
         self._volume_pedido = None
         self._volume_em_curso = False
         self._identidade = None
+        self.programa = None
+        self._pedidos_do_programa = 0
+        self._pedindo_programa = False
         self._relogio = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._relogio.timeout.connect(self._consultar)
         barramento.connect(dono, CAMINHO, PROPRIEDADES, 'PropertiesChanged', self._recebeu)
@@ -129,6 +140,30 @@ class Reprodutor(QObject):
         else:
             chamar(self._barramento, self, DBUS, '/org/freedesktop/DBus', DBUS,
                    'GetConnectionUnixProcessID', (self.dono,), com_pid)
+
+    def conhecer(self):
+        """Pede o programa uma vez, com a janela à vista; se falhar, tenta de novo depois."""
+        if (self.programa is None and self._visivel and self.pronto and not self._pedindo_programa
+                and self._pedidos_do_programa < TENTATIVAS):
+            self._pedindo_programa = True
+            self._pedidos_do_programa += 1
+            self.consultar_programa(lambda _: None)
+
+    def consultar_programa(self, retorno):
+        """Entrega o programa como está agora; sem resposta, o último conhecido."""
+        def chegou(resposta):
+            self._pedindo_programa = False
+            if self._encerrado:
+                return
+            if resposta and isinstance(resposta[0], dict):
+                novo = programa(resposta[0], texto(sem_instancia(self.nome)))
+                if novo != self.programa:
+                    self.programa = novo
+                    self.mudou.emit()
+            if self.programa is not None:
+                retorno(self.programa)
+
+        self._chamar('GetAll', (RAIZ,), chegou)
 
     # Consultas: um relógio só para as completas e as de posição, para que a
     # posição nunca seja pedida mais de uma vez por segundo.
@@ -204,6 +239,10 @@ class Reprodutor(QObject):
     def comandar(self, metodo):
         chamar(self._barramento, self, self.dono, CAMINHO, IFACE, metodo)
 
+    def levantar(self):
+        if not self._encerrado:
+            chamar(self._barramento, self, self.dono, CAMINHO, RAIZ, 'Raise')
+
     @property
     def ajustando_volume(self):
         return self._volume_em_curso
@@ -237,15 +276,20 @@ class Monitor(QObject):
 
     mudou = pyqtSignal()
 
-    def __init__(self, barramento, pai=None):
+    def __init__(self, barramento, pai=None, posicao=True):
+        """Sem a posição, não há consulta periódica: só os avisos dos reprodutores."""
         super().__init__(pai)
         self._barramento = barramento
+        self._posicao = posicao
         self._visivel = False
         self._reprodutores = {}
         self.atual = None
         # Antes da lista, para não perder quem entrar no meio.
         barramento.connect(DBUS, '/org/freedesktop/DBus', DBUS, 'NameOwnerChanged', self._dono_mudou)
         self._perguntar('ListNames', (), self._chegou_lista)
+
+    def tem_qobine(self):
+        return any(map(do_qobine, self._reprodutores))
 
     def definir_visivel(self, visivel):
         self._visivel = visivel
@@ -294,5 +338,5 @@ class Monitor(QObject):
         nome = escolher(candidatos, self.atual.nome if self.atual else None)
         self.atual = self._reprodutores.get(nome)
         for reprodutor in self._reprodutores.values():
-            reprodutor.acompanhar(reprodutor is self.atual)
+            reprodutor.acompanhar(self._posicao and reprodutor is self.atual)
         self.mudou.emit()

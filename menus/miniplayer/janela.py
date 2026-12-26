@@ -20,11 +20,12 @@ from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
                              QVBoxLayout, QWidget)
 
+from abrir import QOBINE, Abridor, achar_desktop  # noqa: E402
 from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
 from mpris import PRAZO, Monitor  # noqa: E402
-from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
+from pecas import BotaoMidia, Capa, Clique, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
 from som import Escuta, achar_cava  # noqa: E402
 
 CLASSE = 'org.jangada.miniplayer'
@@ -44,6 +45,7 @@ class Miniplayer(QWidget):
         self.monitor = monitor
         self.escuta = Escuta(cava, self) if cava else None
         self.busca = busca or BuscaCapa(self)
+        self.abridor = Abridor(self)
         self._endereco_capa = ''
         self.setObjectName('Miniplayer')
         self.setWindowTitle('Miniplayer Jangada')
@@ -89,6 +91,11 @@ class Miniplayer(QWidget):
         self.volume.valueChanged.connect(self._volume_mudou)
         self.volume.sliderReleased.connect(self.atualizar)
 
+        self.clique = Clique((self.capa, self.titulo, self.artista, self.album), self)
+        self.clique.feito.connect(self._abrir)
+        # Pelo teclado; o clique do mouse na capa também passa pelo Clique.
+        self.capa.clicked.connect(self._abrir)
+
         self.linha_tempos = QWidget()
         tempos = QHBoxLayout(self.linha_tempos)
         tempos.setContentsMargins(RECUO, 0, 0, 0)
@@ -129,6 +136,8 @@ class Miniplayer(QWidget):
         tudo.setSpacing(0)
         tudo.addLayout(corpo, 1)
         tudo.addWidget(self.animacao)
+        # A capa é a última no Tab: os botões continuam vindo primeiro.
+        self.setTabOrder(self.volume, self.capa)
 
     def aplicar_cores(self):
         cores = self.cores = carregar_cores()
@@ -187,8 +196,35 @@ class Miniplayer(QWidget):
             self.volume.blockSignals(False)
         self._dica_do_volume()
         self._pintar_volume()
+        self._atualizar_acao(atual, estado)
         self._atualizar_capa(faixa.capa)
         self._atualizar_som()
+
+    def _atualizar_acao(self, atual, estado):
+        """O clique leva ao reprodutor na tela ou, sem música, ao qobine."""
+        if estado.sem_faixa:
+            pode = self.monitor.tem_qobine() or achar_desktop(QOBINE.entrada)
+            nome = QOBINE.nome if pode else ''
+        else:
+            atual.conhecer()
+            nome = atual.programa.nome if atual.programa and atual.programa.alcancavel else ''
+        acao = f'Abrir {nome}' if nome else ''
+        self._ligar(self.capa, bool(acao))
+        for peca in (self.capa, self.titulo, self.artista, self.album):
+            peca.definir_acao(acao)
+            if acao:
+                peca.setCursor(Qt.CursorShape.PointingHandCursor)
+            else:
+                peca.unsetCursor()
+
+    def _abrir(self):
+        if not self.capa.isEnabled():
+            return
+        atual = self.monitor.atual
+        if atual is None or atual.estado.sem_faixa:
+            self.abridor.levar(QOBINE)
+        else:
+            atual.consultar_programa(lambda programa: self.abridor.levar(programa, atual.levantar))
 
     def _ligar(self, peca, ligada):
         # O Qt passaria o foco da peça desligada ao botão seguinte.

@@ -19,6 +19,9 @@ STATUS = ('Playing', 'Paused', 'Stopped')
 # Controles, separadores de linha e marcas invisíveis ou de direção do texto.
 INVISIVEIS = re.compile('[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]+')
 COR = re.compile(r'^\s*@define-color\s+([a-z_]+)\s+(#[0-9a-fA-F]{6})\s*;', re.M | re.A)
+# O DesktopEntry vira nome de arquivo e classe de janela: fora disto, é recusado.
+ENTRADA = re.compile(r'[A-Za-z0-9_.-]{1,200}', re.A)
+LIMITE_NOME = 40
 CORES_PADRAO = {
     'superficie': '#14171a',
     'texto': '#e0e3e8',
@@ -77,6 +80,18 @@ class Estado:
         return self.controla and self.volume is not None
 
 
+@dataclass(frozen=True)
+class Programa:
+    """O programa do reprodutor, para levar à janela dele."""
+    nome: str = ''
+    entrada: str = ''
+    levanta: bool = False
+
+    @property
+    def alcancavel(self):
+        return bool(self.entrada or self.levanta)
+
+
 def texto(valor):
     if not isinstance(valor, str):
         return ''
@@ -132,6 +147,16 @@ def faixa(metadados):
         album=texto(metadados.get('xesam:album')),
         capa=endereco(metadados.get('mpris:artUrl')),
         duracao=tempo(metadados.get('mpris:length')) or None,
+    )
+
+
+def programa(propriedades, reserva):
+    """Programa pelas propriedades da raiz do MPRIS; sem Identity, o nome é a reserva."""
+    entrada = propriedades.get('DesktopEntry')
+    return Programa(
+        nome=(texto(propriedades.get('Identity')) or reserva)[:LIMITE_NOME],
+        entrada=entrada if isinstance(entrada, str) and ENTRADA.fullmatch(entrada) else '',
+        levanta=propriedades.get('CanRaise') is True,
     )
 
 

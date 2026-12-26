@@ -153,6 +153,19 @@ e comanda anterior, tocar ou pausar, próxima e o volume do reprodutor, que não
 o do sistema.
 SUPER e o botão esquerdo do mouse arrastam a janela.
 
+**Abrir o reprodutor.** Clicar na capa ou nos textos leva ao reprodutor na tela.
+Se ele tem janela, ela recebe o foco, mesmo em outra área de trabalho; com mais
+de uma, vale a usada por último. Sem janela, o miniplayer pede ao reprodutor
+que apareça e, se ele não aceita esse pedido, abre o programa. Com "Nada
+tocando", o clique leva ao qobine. O clique vale ao soltar o botão, sem arrastar
+e sem SUPER.
+
+O programa só é aberto pelo arquivo `.desktop` de mesmo nome que o
+`DesktopEntry` do reprodutor, em `~/.local/share/applications` ou nas pastas do
+sistema. O pacote `qobine` 2026.12.03 não instala esse arquivo: sem um
+`io.github.sofusa.qobine.desktop` numa dessas pastas, o clique leva ao qobine
+aberto, mas não o abre.
+
 O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
 Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
 
@@ -165,7 +178,7 @@ aparece "Nada tocando" e só o volume pode ficar ligado. Um botão fica desligad
 quando o reprodutor não aceita o comando. A barra de posição é só leitura.
 
 **Teclado e mouse.** A janela abre sem botão em foco: Tab escolhe um, que ganha
-um anel, e Espaço o aciona. No volume, o clique vai ao ponto do trilho, e a roda
+um anel, e Espaço o aciona. A capa é a última no Tab e abre o reprodutor. No volume, o clique vai ao ponto do trilho, e a roda
 e as setas andam 5. Título, artista ou álbum cortado aparece inteiro na dica.
 
 **Foco e posição.** Ao trocar de área de trabalho, o foco sai do miniplayer e
