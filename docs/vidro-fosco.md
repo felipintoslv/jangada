@@ -102,6 +102,8 @@ Com várias janelas, o desfoque só volta quando a última sair da condição.
 Só `decoration.blur.enabled` é alterado: o valor efetivo anterior é
 restaurado, inclusive quando já era falso. Uma recarga durante o jogo
 fotografa os novos ajustes pessoais e suspende novamente.
+Ao encerrar a sessão, o módulo para de consultar janelas e de mudar opções:
+consultar a lista enquanto o Hyprland destrói as janelas derruba o processo.
 
 A API retorna `window.fullscreen` como número: 0 normal, 1 maximizado,
 2 tela cheia, 3 ambos. A renderização do Hyprland 0.55 verifica a chave

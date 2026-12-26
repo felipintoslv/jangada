@@ -29,6 +29,7 @@ if j.interface() == "componentes" then
   end
 end
 
+local encerrando = false
 local suspenso = false
 local anterior
 local fechadas = {}
@@ -44,6 +45,7 @@ local function jogo(w)
 end
 
 local function atualizar()
+  if encerrando then return end
   local necessario = false
   for _, w in ipairs(hl.get_windows()) do
     if w.mapped and not fechadas[w.address]
@@ -70,6 +72,7 @@ end
 
 -- config.reloaded ocorre depois de usuario.lua, inclusive numa recarga em jogo.
 hl.on("config.reloaded", function()
+  if encerrando then return end
   if desligado then opaca("vidro-desligado", { class = ".*" }) end
   suspenso = false
   atualizar()
@@ -91,3 +94,7 @@ hl.on("window.destroy", function(w)
   if w and w.address then fechadas[w.address] = nil end
   atualizar()
 end)
+-- Depois deste evento o Hyprland destrói as janelas, e hl.get_windows() em
+-- window.destroy derruba o processo. Fica por último: testes/simular-hypr.lua
+-- executa cada gancho ao registrar.
+hl.on("hyprland.shutdown", function() encerrando = true end)

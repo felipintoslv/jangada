@@ -108,4 +108,48 @@ assert(regras['vidro-desligado'].force_rgbx)
 for _, camada in pairs(camadas) do assert(not camada.blur) end
 janelas = { janela('4', 'gamescope', 2) }
 eventos['window.open'](); eventos['window.close'](janelas[1]); assert(not blur())
-print('ok: padrões, exceções, camadas, jogos simultâneos, fechamento, recarga, valores pessoais e vidro desligado')
+-- Encerramento: nenhum gancho volta a chamar hl. Cada evento parte de uma
+-- transição pendente, que sem o encerramento usa as três funções.
+local nomes = {}
+for nome in pairs(eventos) do
+  if nome ~= 'hyprland.shutdown' then nomes[#nomes + 1] = nome end
+end
+table.sort(nomes)
+for _, nome in ipairs({ 'window.close', 'window.destroy', 'config.reloaded' }) do
+  assert(eventos[nome], nome)
+end
+local function chamadas_do_evento(desligado, nome, encerrar)
+  iniciar(desligado)
+  hl.config({ decoration = { blur = { enabled = true } } })
+  local outra = janela('6', 'terminal')
+  janelas = { janela('5', 'firefox', 2), outra }
+  local chamadas = {}
+  for funcao, original in pairs(hl) do
+    hl[funcao] = function(...)
+      chamadas[funcao] = (chamadas[funcao] or 0) + 1
+      return original(...)
+    end
+  end
+  if encerrar then
+    assert(eventos['hyprland.shutdown'], 'falta o gancho de hyprland.shutdown')()
+  end
+  eventos[nome](outra)
+  return chamadas
+end
+for _, desligado in ipairs({ false, true }) do
+  for _, nome in ipairs(nomes) do
+    local caso = nome .. (desligado and ', vidro desligado' or ', vidro ligado')
+    local antes = chamadas_do_evento(desligado, nome, false)
+    for _, funcao in ipairs({ 'get_windows', 'get_config', 'config' }) do
+      assert(antes[funcao], caso .. ': transição não armada em ' .. funcao)
+    end
+    if desligado and nome == 'config.reloaded' then assert(antes.window_rule == 1, caso) end
+    local depois = {}
+    for funcao, n in pairs(chamadas_do_evento(desligado, nome, true)) do
+      depois[#depois + 1] = funcao .. '=' .. n
+    end
+    table.sort(depois)
+    assert(#depois == 0, caso .. ': chamadas após o encerramento: ' .. table.concat(depois, ' '))
+  end
+end
+print('ok: padrões, exceções, camadas, jogos simultâneos, fechamento, recarga, valores pessoais, vidro desligado e encerramento')
