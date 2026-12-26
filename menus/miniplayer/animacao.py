@@ -18,7 +18,7 @@ GANHO = 4
 LIMIAR = 0.4
 # O piso do pico impede que o quase silêncio vire batida; acima do outro valor,
 # a música tem graves bastantes para eles marcarem o ritmo sozinhos.
-PICO_MINIMO, PICO_GRAVES = 0.04, 0.10
+PICO_MINIMO, PICO_GRAVES = 0.06, 0.10
 INTERVALO_PULSOS = 0.333
 SUBIDA = 0.08
 

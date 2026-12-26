@@ -439,6 +439,11 @@ def testar_pulso():
         quadros = [[max(0.0, nivel + sorteio.uniform(-0.01, 0.01)) for _ in range(48)] for _ in range(900)]
         conferir(f'nível {nivel} com ruído de 0,01 não pulsa', not any(medir(quadros)[0]))
 
+    for nivel in (0.0, 0.01, 0.02):
+        quadros = [[max(0.0, nivel + sorteio.uniform(-0.01, 0.01)) for _ in range(48)] for _ in range(9000)]
+        conferir(f'som quase nulo, nível {nivel} com ruído: menos de um pulso a cada 20 segundos',
+                 len(medir(quadros)[1]) < 15)
+
     def voz_e_violao():
         """Trinta segundos: graves perto de 0,03 e um toque de cordas a cada 0,8 s."""
         for i in range(900):
@@ -464,7 +469,7 @@ def testar_pulso():
     alto = pulso._graves.pico
     pulso.esquecer()
     primeiro = pulso.medir([0.05] * 48, 10)
-    conferir('esquecer recomeça médias e picos', alto > 0.8 and max(pulso._graves.pico, pulso._geral.pico) < 0.051
+    conferir('esquecer recomeça médias e picos', alto > 0.8 and pulso._graves.pico == pulso._geral.pico == animacao.PICO_MINIMO
              and primeiro < 0.4)
 
 
