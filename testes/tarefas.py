@@ -10,6 +10,7 @@ try:
 except ImportError:
     print('PyQt6 ausente; testes gráficos da central ignorados')
     sys.exit(1 if os.environ.get('CI') else 0)
+import atexit
 import contextlib
 from datetime import datetime, timezone
 import json
@@ -43,6 +44,26 @@ from cotas import cota_coordenador_agy, ler_cota_coordenador_agy, ler_cotas, num
 from central import encaminhar, receber
 from dados import LIMITE, barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo_barra
 from argparse import Namespace
+
+# O estilo da central pede a Inter, e as medidas esperadas foram tiradas sem ela.
+# O fontconfig lê a variável ao criar a QApplication; os subprocessos a herdam.
+FONTES_SEM_INTER = tempfile.NamedTemporaryFile('w', prefix='jangada-fontes-', suffix='.conf', encoding='utf-8')
+atexit.register(FONTES_SEM_INTER.close)
+FONTES_SEM_INTER.write('''<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <selectfont>
+    <rejectfont>
+      <glob>/usr/share/fonts/inter/*</glob>
+      <pattern><patelt name="family"><string>Inter</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Inter Variable</string></patelt></pattern>
+    </rejectfont>
+  </selectfont>
+</fontconfig>
+''')
+FONTES_SEM_INTER.flush()
+os.environ['FONTCONFIG_FILE'] = FONTES_SEM_INTER.name
 APP = QApplication([])
 AGORA_COORDENADORES = datetime.fromisoformat('2026-12-02T10:00:00-03:00')
 GIT = shutil.which('git')
