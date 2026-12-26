@@ -146,10 +146,11 @@ e por isso inclui também os que você definiu em
 
 ## Miniplayer
 
-`jangada-miniplayer` (`SUPER + SHIFT + M`) abre uma janela de 380 por 150 no
-canto inferior direito, fixada em todas as áreas de trabalho e sem tomar o
-foco. Ela mostra capa, título, artista, álbum e posição, e comanda anterior,
-tocar ou pausar, próxima e o volume do reprodutor, que não é o do sistema.
+`jangada-miniplayer` (`SUPER + SHIFT + M`) abre uma janela de 380 por 190 (150
+sem as barras do som) no canto inferior direito, fixada em todas as áreas de
+trabalho e sem tomar o foco. Ela mostra capa, título, artista, álbum e posição,
+e comanda anterior, tocar ou pausar, próxima e o volume do reprodutor, que não é
+o do sistema.
 SUPER e o botão esquerdo do mouse arrastam a janela.
 
 O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
@@ -172,6 +173,16 @@ vai para a janela da área usada por último, para que `SUPER + W` não o feche;
 numa área vazia ele pode ficar com o foco. Se a resolução mudar com a janela
 aberta, esconder e mostrar a recoloca no canto. Uma posição arrastada não é
 guardada.
+
+**Barras e pulso.** Com o `cava` instalado, 48 barras seguem a música, dos
+graves aos agudos, e a capa cresce com um brilho em volta a cada batida, no
+máximo três vezes por segundo. O Cava ouve só o reprodutor na tela, achado no
+PipeWire pelo PID ou, na falta dele, pelo nome do programa. Se houver dúvida,
+como num navegador com duas abas tocando, as barras ficam em repouso: a saída
+inteira e o microfone nunca são ouvidos. Ele só roda com a janela à vista e a
+música tocando, e a captura não muda a taxa da saída. Para desligar, use
+`JANGADA_MINIPLAYER_ANIMACAO=0` em `jangada.conf` e abra o miniplayer de novo;
+sem as barras, ou sem o `cava`, a janela tem 380 por 150.
 
 **Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de
 até 5 MB e 3000 por 3000 pixels, e fica só em memória. Fora disso aparece uma

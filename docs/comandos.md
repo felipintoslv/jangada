@@ -42,7 +42,7 @@
 | `jangada-recarregar` | recarrega o Hyprland e mostra os erros de configuração |
 | `jangada-rede`, `jangada-bluetooth`, `jangada-audio`, `jangada-energia` | menus no fuzzel para Wi-Fi e cabo, dispositivos Bluetooth, saída e entrada de áudio, e perfil de energia e bateria (abertos pela barra) |
 | `jangada-calendario`, `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | calendário com eventos, captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
-| `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música |
+| `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
 | `jangada-menu` | menu central com as ações acima, mais bloquear, suspender, reiniciar, desligar e sair |
 | `jangada-logo` | mostra o símbolo do jangada com as informações do sistema (fastfetch; neofetch como alternativa) |
 | `jangada-mapear` | inventário da configuração atual da máquina (Hyprland, Noctalia, terminal, agentes), sem alterar nada |

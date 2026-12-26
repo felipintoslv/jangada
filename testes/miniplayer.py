@@ -2,11 +2,12 @@
 """Testa o miniplayer sem tela, sem rede e fora do barramento da sessão em uso.
 
 A primeira parte cobre limpeza dos dados, escolha do reprodutor, cores e busca
-da capa. A segunda roda dentro de `dbus-run-session`, com reprodutores MPRIS
-falsos. Sem esse programa ela sai como "pulado"; com `dbus-run-session` em
+da capa, além das barras, do pulso e da escolha do nó de som. A segunda roda
+dentro de `dbus-run-session`, com reprodutores MPRIS, Cava e `pw-dump` falsos. Sem esse programa ela sai como "pulado"; com `dbus-run-session` em
 JANGADA_TESTES_EXIGIR, a falta reprova.
 """
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -30,7 +31,7 @@ try:
 except ImportError:
     print('PyQt6 ausente; testes do miniplayer ignorados')
     sys.exit(1 if os.environ.get('CI') else 0)
-from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, Qt,  # noqa: E402
+from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, QRect, Qt,  # noqa: E402
                           pyqtClassInfo, pyqtSignal, pyqtSlot)
 from PyQt6.QtDBus import (QDBusAbstractAdaptor, QDBusArgument, QDBusConnection,  # noqa: E402
                           QDBusMessage, QDBusObjectPath, QDBusVariant)
@@ -39,11 +40,13 @@ from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
 
+import animacao  # noqa: E402
 import capa  # noqa: E402
 import dados  # noqa: E402
 import janela as modulo  # noqa: E402
 import mpris  # noqa: E402
 import pecas  # noqa: E402
+import som  # noqa: E402
 
 falhas = 0
 P = mpris.PREFIXO
@@ -295,6 +298,227 @@ def testar_capa():
     conferir('só a capa atual chega', [e for e, _ in recebidas] == [CAPA_B])
 
 
+def no(nome, cliente=None, classe=som.CLASSE_DE_SAIDA, **props):
+    props = {chave.replace('_', '.'): valor for chave, valor in props.items()}
+    return {'id': 900, 'type': 'PipeWire:Interface:Node',
+            'info': {'props': {'node.name': nome, 'media.class': classe, 'client.id': cliente, **props}}}
+
+
+def cliente(numero, pid, **props):
+    props = {chave.replace('_', '.'): valor for chave, valor in props.items()}
+    return {'id': numero, 'type': 'PipeWire:Interface:Client',
+            'info': {'props': {'application.process.id': pid, **props}}}
+
+
+def testar_no():
+    """Só o nó do reprodutor na tela, e só com certeza."""
+    q = 'alsa_playback.qobine-gtk'
+    dump = [cliente(1, 10, application_name='outro'), no('outro', 1), cliente(2, 20), no(q, 2),
+            no('alto-falante', classe='Audio/Sink', application_process_id=20),
+            no('microfone', classe='Audio/Source', application_process_id=20),
+            no('gravador', classe='Stream/Input/Audio', application_process_id=20)]
+    conferir('entre vários, o nó do PID', som.escolher_no(dump, 20, set()) == q)
+    conferir('PID em texto e no próprio nó', som.escolher_no([no(q, application_process_id='20')], 20, set()) == q)
+    conferir('o PID vence o nome de outro programa', som.escolher_no(dump, 20, {'outro'}) == q)
+    conferir('sem PID igual nem nome, repouso', som.escolher_no(dump, 30, {'nada'}) == '')
+    conferir('dois nós do mesmo PID, repouso', som.escolher_no(dump + [no('aba-2', 2)], 20, set()) == '')
+    for chave in ('application_id', 'application_name', 'application_process_binary'):
+        conferir(f'reserva por {chave}', som.escolher_no([no(q, 5), cliente(5, 77, **{chave: 'mpv'})], 20, {'mpv'}) == q)
+    conferir('reserva exige igualdade', som.escolher_no([no(q, application_name='mpv 2')], 20, {'mpv'}) == '')
+    conferir('dois candidatos pelo nome, repouso',
+             som.escolher_no([no('a', application_name='mpv'), no('b', application_id='mpv')], None, {'mpv'}) == '')
+    conferir('nome só em nó de outra classe, repouso',
+             som.escolher_no([no('m', classe='Audio/Source', application_name='mpv')], None, {'mpv'}) == '')
+    conferir('nome de nó repetido, repouso',
+             som.escolher_no(dump + [no(q, classe='Audio/Source')], 20, set()) == '')
+    for ruim in ('auto', 'auto_input', '', 'saida.monitor', '42', 'a\nsource = auto', 'a;b', 'a b', 'a#', 'ç',
+                 'a\n', '../x', 'x' * 201, None, 7, ['a']):
+        conferir(f'nome de nó recusado: {str(ruim)[:16]!r}',
+                 som.escolher_no([no(ruim, application_process_id=20)], 20, set()) == '')
+    for ruim in (None, {}, 'x', [1, None, 'x'], [{'type': 'PipeWire:Interface:Node'}],
+                 [{'type': 'PipeWire:Interface:Node', 'info': {'props': [1]}}],
+                 [no(q, [1], application_process_id=True)], [no(q, {}, application_process_id='1' * 5000)]):
+        conferir(f'saída estranha do pw-dump, repouso: {str(ruim)[:30]}', som.escolher_no(ruim, 1, {'x'}) == '')
+    conferir('nomes do programa', mpris.nomes_do_programa(P + 'firefox.instance_1_23', 'org.mozilla.firefox')
+             == {'firefox.instance_1_23', 'firefox', 'org.mozilla.firefox'}
+             and mpris.nomes_do_programa(P + 'mpv', ['x']) == {'mpv'})
+
+
+def testar_linhas():
+    boa = b'0;1000;' + b'7;' * 46
+    conferir('linha válida do Cava', som.ler_linha(boa) == [0.0, 1.0] + [0.007] * 46
+             and som.ler_linha(boa[:-1]) == som.ler_linha(boa))
+    conferir('valor acima do máximo fica em 1', max(som.ler_linha(b'9999;' * 48)) == 1.0)
+    for nome, ruim in (('cortada', boa[:-4]), ('longa', boa + b'1;'), ('vazia', b''), ('negativa', b'-1;' * 48),
+                       ('com lixo', b'\x1b]0;cava\x07' + boa), ('número enorme', b'99999;' * 48),
+                       ('não ASCII', '\u0661;'.encode() * 48), ('com espaço', b' 1;' * 48)):
+        conferir(f'linha {nome} é recusada', som.ler_linha(ruim) is None)
+
+    class Cano:
+        def __init__(self):
+            self.dados = b''
+
+        def readAllStandardOutput(self):
+            saida, self.dados = self.dados, b''
+            return QByteArray(saida)
+
+    escuta = som.Escuta('/nada')
+    quadros = []
+    escuta.barras.connect(quadros.append)
+    cano = escuta._processo = Cano()
+
+    def chegar(dados):
+        quadros.clear()
+        cano.dados = dados
+        escuta._leu_barras()
+        return len(quadros)
+
+    conferir('linha em dois pedaços vira um quadro', chegar(boa[:50]) == 0 and chegar(boa[50:] + b'\n') == 1)
+    conferir('várias linhas de uma vez: só a mais nova', chegar(boa + b'\n' + b'5;' * 48 + b'\n') == 1
+             and quadros[0] == [0.005] * 48)
+    conferir('lixo depois da linha boa não a esconde', chegar(boa + b'\nlixo\n') == 1)
+    maior = 0
+    for _ in range(50):
+        chegar(b'1;' * 32768)
+        maior = max(maior, len(escuta._saida))
+    conferir('linha sem fim não cresce na memória', maior <= som.LIMITE_LINHA)
+    conferir('o fim da linha enorme é recusado e a seguinte vale', chegar(b'\n') == 0 and chegar(boa + b'\n') == 1)
+    escuta._processo = None
+
+
+def testar_pulso():
+    def pulsar(graves, quadro=1 / 30):
+        """Valores do pulso e os instantes em que um começa."""
+        pulso, valores, inicios = animacao.Pulso(), [], set()
+        for i, grave in enumerate(graves):
+            valores.append(pulso.medir([grave] * 6 + [0.0] * 42, i * quadro))
+            inicios.add(pulso._inicio)
+        return valores, sorted(inicios - {float('-inf')})
+
+    for nivel in (0.0, 0.3, 1.0):
+        conferir(f'som constante em {nivel} não pulsa', not any(pulsar([nivel] * 300)[0]))
+    batida = [0.8 if i % 15 == 0 else 0.2 for i in range(300)]
+    valores, inicios = pulsar(batida)
+    conferir('duas batidas por segundo, dois pulsos por segundo', len(inicios) == 19)
+    conferir('subida imediata até o auge', valores[14] < 0.1 and valores[15] == 1.0)
+    conferir('queda suave', all(0.8 < b / a < 0.85 for a, b in zip(valores[15:28], valores[16:29])))
+    _, inicios = pulsar([0.9 if i % 10 == 0 else 0.1 for i in range(1000)], quadro=0.01)
+    conferir('batidas a cada 100 ms: no máximo um pulso a cada 333 ms',
+             len(inicios) > 10 and all(b - a >= 0.333 for a, b in zip(inicios, inicios[1:])))
+    subida, inicios = pulsar([0.2] * 60 + [0.32, 0.5, 0.7] + [0.2] * 5)
+    conferir('subida em três quadros é um pulso só, até o topo', len(inicios) == 1 and max(subida) == 1.0)
+    valores, inicios = pulsar([0.5, 0.51] * 100)
+    conferir('flutuação pequena não pulsa', not inicios and not any(valores))
+
+
+def testar_faixa():
+    picos = [0.0] * 48
+    picos[20] = 1.0
+    altas = animacao.alturas(picos)
+    conferir('pico no topo e espalhado até cinco vizinhos', altas[20] == 1.0 and altas[14] == altas[26] == 0
+             and all(abs(altas[20 + d] - min(1, (0.68 ** abs(d)) ** 0.62 * 1.05)) < 1e-9 for d in range(-5, 6)))
+    conferir('silêncio não levanta barra', animacao.alturas([0.0] * 48) == [0.0] * 48)
+
+    faixa = animacao.FaixaAnimacao(ligada=True)
+    faixa.resize(380, 40)
+    faixa.aplicar_cores(dados.CORES_PADRAO)
+    pulsos = []
+    faixa.pulsou.connect(pulsos.append)
+
+    def colunas():
+        """Alturas desenhadas, medidas no meio de cada barra."""
+        figura = QImage(380, 40, QImage.Format.Format_ARGB32)
+        figura.fill(Qt.GlobalColor.transparent)
+        faixa.render(figura, flags=QWidget.RenderFlag.DrawChildren)
+        passo = (380 - 24 - faixa.LARGURA_BARRA) / 47
+        meios = [round(12 + i * passo + faixa.LARGURA_BARRA / 2 - 0.5) for i in range(48)]
+        vazias = all(figura.pixelColor(x, y).alpha() == 0 for x in (*range(12), *range(368, 380)) for y in range(40))
+        return [sum(figura.pixelColor(x, y).alpha() > 127 for y in range(40)) for x in meios], vazias
+    repouso, vazias = colunas()
+    conferir('em repouso, 48 barras de 2 px dentro da margem lateral', repouso == [2] * 48 and vazias)
+    faixa.receber([1.0] * 48)
+    cheias, vazias = colunas()
+    conferir('cheias, as barras cabem na faixa', set(cheias) == {40 - faixa.BASE} and vazias)
+    conferir('barra alta tem a cor primária', faixa._cores[-1] == QColor(dados.CORES_PADRAO['primaria'])
+             and faixa._cores[0] != faixa._cores[-1])
+    vistos = []
+    esperar(lambda: vistos.append(faixa.alturas[0]) or not faixa._relogio.isActive())
+    degraus = [a for a, b in zip(vistos, vistos[1:]) if a != b]
+    conferir('sem quadros novos, as barras descem aos poucos até o repouso',
+             len(degraus) > 10 and degraus == sorted(degraus, reverse=True) and not any(faixa.alturas))
+    conferir('em repouso, nenhum relógio ligado e pulso em zero', not faixa._relogio.isActive() and pulsos[-1] == 0)
+
+
+def testar_auge():
+    """Capa e halo no auge, sem tocar a borda nem os textos."""
+    class MonitorParado(QObject):
+        mudou = pyqtSignal()
+        atual = None
+
+        def definir_visivel(self, _visivel):
+            pass
+
+    janela = modulo.Miniplayer(MonitorParado(), capa.BuscaCapa(gerente=GerenteFalso()), cava='/nada')
+    conferir('com o Cava, janela de 380 por 190', (janela.width(), janela.height()) == (380, 190)
+             and janela.animacao.height() == 40)
+    janela.show()
+    QTest.qWait(50)
+    conferir('a faixa das barras fica na base', janela.animacao.geometry() == QRect(0, 150, 380, 40))
+    antes = janela.grab().toImage()
+    conferir('capa em repouso: 116, centrada nos 126', janela.capa.area().getRect() == (5, 5, 116, 116)
+             and janela.capa.geometry() == QRect(12, 12, 126, 126))
+    janela.animacao.pulsou.emit(1.0)
+    depois = janela.grab().toImage()
+    conferir('capa no auge: 126', janela.capa.area().getRect() == (0, 0, 126, 126))
+    mudou = [(x, y) for x in range(380) for y in range(190) if antes.pixel(x, y) != depois.pixel(x, y)]
+    textos = janela.titulo.mapTo(janela, QPoint(modulo.RECUO, 0)).x()
+    conferir('o brilho não toca a borda, os textos nem as barras',
+             min(x for x, _ in mudou) >= 1 and min(y for _, y in mudou) >= 1
+             and max(x for x, _ in mudou) < textos and max(y for _, y in mudou) < 150)
+    fundo, ao_lado = QColor(janela.cores['superficie']), depois.pixelColor(8, 75)
+    conferir('o brilho aparece em volta da capa', pecas.contraste(ao_lado, fundo) > 2)
+    janela.animacao.pulsou.emit(0.0)
+    conferir('sem pulso, a janela volta ao que era', janela.grab().toImage() == antes)
+    janela.hide()
+    sem = modulo.Miniplayer(MonitorParado(), capa.BuscaCapa(gerente=GerenteFalso()))
+    conferir('sem o Cava: 380 por 150 e capa de 126',
+             (sem.width(), sem.height()) == (380, 150) and sem.capa.area().getRect() == (0, 0, 126, 126))
+
+
+def testar_opcao(tmp):
+    conf = tmp / 'config/jangada/jangada.conf'
+    conf.parent.mkdir(parents=True, exist_ok=True)
+
+    def valor(conteudo=None):
+        conf.unlink(missing_ok=True)
+        if conteudo is not None:
+            conf.write_text(conteudo)
+        return subprocess.run(
+            ['bash', '-c', '. "$1"; printenv JANGADA_MINIPLAYER_ANIMACAO', '-', str(repo / 'bin/jangada-shell-config')],
+            capture_output=True, text=True, env={**os.environ, 'JANGADA_PATH': str(repo)}, timeout=20).stdout.strip()
+    conferir('animação ligada por padrão', valor() == '1')
+    conferir('jangada.conf de exemplo a mantém ligada', valor((repo / 'config/jangada.conf').read_text()) == '1')
+    conferir('jangada.conf a desliga', valor('JANGADA_MINIPLAYER_ANIMACAO=0\n') == '0')
+    conf.unlink()
+    pasta_falsa = tmp / 'so-cava'
+    pasta_falsa.mkdir()
+    (pasta_falsa / 'cava').write_text('#!/bin/sh\n')
+    (pasta_falsa / 'cava').chmod(0o755)
+    guardados = {n: os.environ.get(n) for n in ('PATH', 'JANGADA_MINIPLAYER_ANIMACAO')}
+    os.environ.pop('JANGADA_MINIPLAYER_ANIMACAO', None)
+    os.environ['PATH'] = str(pasta_falsa)
+    conferir('Cava instalado é achado', som.achar_cava() == str(pasta_falsa / 'cava'))
+    os.environ['JANGADA_MINIPLAYER_ANIMACAO'] = '0'
+    conferir('com a opção em 0, o Cava não é usado', som.achar_cava() == '')
+    del os.environ['JANGADA_MINIPLAYER_ANIMACAO']
+    os.environ['PATH'] = str(tmp / 'nada')
+    conferir('Cava ausente', som.achar_cava() == '')
+    for nome, antigo in guardados.items():
+        os.environ.pop(nome, None)
+        if antigo is not None:
+            os.environ[nome] = antigo
+
+
 REGRAS = r"""
 local gancho
 local function janela(classe, ordem, extra)
@@ -310,14 +534,17 @@ local MINI = janela("org.jangada.miniplayer", 0)
 local A, B = janela("terminal", 2), janela("terminal", 1)
 local ativa, focos = nil, {}
 j = { opcional = function() end }
+local regra
 hl = {
-  window_rule = function() end,
+  window_rule = function(r) if r.name == "miniplayer" then regra = r end end,
   on = function(evento, f) assert(evento == "workspace.active" and not gancho); gancho = f end,
   get_active_window = function() return ativa end,
   dispatch = function(d) table.insert(focos, d.window) end,
   dsp = { focus = function(t) return t end },
 }
 dofile(arg[1])
+print((regra.size == nil and regra.move == "monitor_w-window_w-20 monitor_h-window_h-20"
+  and "certo " or "errado ") .. "regra sem altura fixa e com margem de 20")
 local function caso(nome, atual, ws, esperado)
   ativa, focos = atual, {}
   gancho(ws)
@@ -351,7 +578,7 @@ def testar_gancho(tmp):
     saida = subprocess.run([lua, str(tmp / 'gancho.lua'), str(repo / 'hyprland/regras.lua')],
                            capture_output=True, text=True, timeout=20)
     linhas = saida.stdout.splitlines()
-    conferir('gancho de foco roda em todos os casos', saida.returncode == 0 and len(linhas) == REGRAS.count('\ncaso('))
+    conferir('gancho de foco roda em todos os casos', saida.returncode == 0 and len(linhas) == REGRAS.count('\ncaso(') + 1)
     for linha in linhas:
         conferir('gancho de foco: ' + linha.split(' ', 1)[1], linha.startswith('certo '))
 
@@ -411,7 +638,7 @@ class ReprodutorFalso(QObject):
         self.comandos, self.consultas = [], []
         self.props = {'PlaybackStatus': 'Playing', 'Metadata': {'xesam:title': nome}, 'Volume': 0.5,
                       'Position': 1_000_000, 'CanControl': True, 'CanGoNext': True, 'CanGoPrevious': True,
-                      'CanPlay': True, 'CanPause': True, **props}
+                      'CanPlay': True, 'CanPause': True, 'DesktopEntry': nome, **props}
         self.propriedades, self._comandos = Propriedades(self), Comandos(self)
         self.conexao = QDBusConnection.connectToBus(QDBusConnection.BusType.SessionBus, nome)
         assert self.conexao.registerObject(mpris.CAMINHO, self)
@@ -767,7 +994,200 @@ def testar_teclado():
     falso.sair()
 
 
-def testar_comando(tmp):
+PW_DUMP_FALSO = """#!/bin/sh
+echo $$ >>"$FALSOS/dumps"
+cat "$FALSOS/dump.json"
+"""
+# Como o de verdade, tenta criar a pasta de configuração e escreve sem parar.
+CAVA_FALSO = """#!/usr/bin/python3 -SE
+import json, os, sys, time
+pasta = os.environ['FALSOS']
+modo = open(pasta + '/modo').read()
+with open(sys.argv[2]) as f, open(sys.argv[2]) as de_novo:
+    configuracao = f.read()
+    igual = configuracao == de_novo.read()
+try:
+    os.makedirs(os.environ.get('XDG_CONFIG_HOME', '') + '/cava/shaders')
+    criou = True
+except OSError:
+    criou = False
+with open(pasta + '/cavas', 'a') as f:
+    f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:], 'config': configuracao, 'igual': igual,
+                        'criou': criou, 'env': dict(os.environ)}) + chr(10))
+if modo == 'sai':
+    sys.exit(1)
+i = 0
+while True:
+    i += 1
+    linha = b'lixo' * 20000 if modo == 'lixo' else b'%d;' % (900 if i % 15 < 2 else 200) * 48
+    os.write(1, linha + b'\\n')
+    time.sleep(1 / 30)
+"""
+
+
+class Falsos:
+    """Cava e pw-dump falsos no PATH, com registro fora da pasta vigiada."""
+
+    def __init__(self, pasta):
+        self.pasta = pasta
+        for nome, conteudo in (('cava', CAVA_FALSO), ('pw-dump', PW_DUMP_FALSO)):
+            (pasta / nome).write_text(conteudo)
+            (pasta / nome).chmod(0o755)
+        self.dump([])
+        self.modo('toca')
+        os.environ['FALSOS'] = str(pasta)
+        os.environ['PATH'] = f'{pasta}:{os.environ["PATH"]}'
+
+    def dump(self, objetos):
+        (self.pasta / 'dump.json').write_text(objetos if isinstance(objetos, str) else json.dumps(objetos))
+
+    def modo(self, nome):
+        (self.pasta / 'modo').write_text(nome)
+
+    def limpar(self):
+        for nome in ('cavas', 'dumps'):
+            (self.pasta / nome).unlink(missing_ok=True)
+
+    def cavas(self):
+        registro = self.pasta / 'cavas'
+        return [json.loads(linha) for linha in registro.read_text().splitlines()] if registro.exists() else []
+
+    def dumps(self):
+        registro = self.pasta / 'dumps'
+        return len(registro.read_text().splitlines()) if registro.exists() else 0
+
+    def vivos(self):
+        return [c['pid'] for c in self.cavas() if Path(f'/proc/{c["pid"]}').exists()]
+
+
+def testar_som(falsos):
+    """Começo e fim do Cava em cada mudança da janela e do reprodutor."""
+    monitor = mpris.Monitor(QDBusConnection.sessionBus())
+    os.environ['PIPEWIRE_RATE'] = '44100'
+    janela = modulo.Miniplayer(monitor, capa.BuscaCapa(gerente=GerenteFalso()), cava=str(falsos.pasta / 'cava'))
+    faixa = janela.animacao
+    # Os dois falsos dividem o PID deste processo; o nome do nó diz de quem é.
+    falsos.dump([cliente(1, os.getpid()), no('alsa_playback.certo', 1), cliente(2, 1), no('outro', 2)])
+    tocador = ReprodutorFalso('certo')
+    esperar(lambda: monitor.atual is not None, 500)
+    conferir('escondida, nada é consultado nem ligado', not falsos.dumps() and not falsos.cavas())
+    janela.show()
+    conferir('à vista e tocando, o Cava liga e as barras sobem',
+             esperar(lambda: any(faixa.alturas)) and len(falsos.vivos()) == 1)
+    conferir('a batida chega à capa', esperar(lambda: janela.capa.pulso > 0.8 and janela.brilho.forca > 0.8))
+    cava = falsos.cavas()[0]
+    conferir('a configuração chega pela entrada padrão e pode ser relida',
+             cava['args'] == ['-p', '/dev/stdin'] and cava['igual'])
+    linhas = cava['config'].splitlines()
+    conferir('o Cava ouve só o nó do reprodutor, sem prender a saída',
+             [linha for linha in linhas if linha.startswith('source')] == ['source = alsa_playback.certo']
+             and 'active = 0' in linhas and 'method = raw' in linhas)
+    conferir('ambiente do Cava: passivo, sem taxa forçada e sem pasta para gravar',
+             'PIPEWIRE_RATE' not in cava['env'] and not cava['criou']
+             and all(p in cava['env']['PIPEWIRE_PROPS'] for p in ('node.passive = true', 'node.dont-fallback = true',
+                                                                  'node.dont-reconnect = true')))
+    del os.environ['PIPEWIRE_RATE']
+    tocador.mudar(Metadata={'xesam:title': 'faixa 2'})
+    esperar(lambda: janela.titulo.accessibleName() == 'faixa 2')
+    QTest.qWait(150)
+    conferir('trocar de faixa mantém o mesmo Cava', len(falsos.cavas()) == 1 and len(falsos.vivos()) == 1)
+
+    tocador.mudar(PlaybackStatus='Paused')
+    conferir('pausar encerra o Cava', esperar(lambda: not falsos.vivos()))
+    conferir('pausado, as barras descem ao repouso', esperar(
+        lambda: not any(faixa.alturas) and janela.capa.pulso == 0) and janela.height() == 190)
+    tocador.mudar(PlaybackStatus='Playing')
+    conferir('voltar a tocar liga outro', esperar(lambda: len(falsos.vivos()) == 1 and len(falsos.cavas()) == 2))
+    janela.alternar()
+    conferir('esconder encerra o Cava', esperar(lambda: not falsos.vivos()))
+    QTest.qWait(200)
+    conferir('escondida, ele não volta', len(falsos.cavas()) == 2)
+    janela.alternar()
+    conferir('mostrar liga de novo', esperar(lambda: len(falsos.vivos()) == 1 and len(falsos.cavas()) == 3))
+
+    primeiro = falsos.vivos()
+    falsos.dump([cliente(1, os.getpid()), no('alsa_playback.segundo', 1)])
+    segundo = ReprodutorFalso('qobine')
+    conferir('trocar de reprodutor troca o Cava', esperar(
+        lambda: len(falsos.cavas()) == 4 and 'source = alsa_playback.segundo' in falsos.cavas()[-1]['config']
+        and len(falsos.vivos()) == 1) and falsos.vivos() != primeiro)
+    segundo.sair()
+    tocador.sair()
+    conferir('reprodutor que sai leva o Cava junto', esperar(lambda: not falsos.vivos()))
+
+    # Sem certeza, repouso. As esperas ficam curtas para o teste.
+    esperas, som.ESPERAS = som.ESPERAS, (50, 100, 200)
+    conferir('três tentativas, com espera crescente', len(esperas) == 3 and list(esperas) == sorted(set(esperas)))
+    for descricao, dump in (('dois nós do mesmo programa', [no('a', application_process_id=os.getpid()),
+                                                            no('b', application_process_id=os.getpid())]),
+                            ('nome de nó malicioso', [no('a\nsource = auto', application_process_id=os.getpid())]),
+                            ('nenhum nó', []), ('saída que não é JSON', 'lixo'),
+                            ('saída aninhada demais', '[' * 200000), ('saída enorme', ' ' * (som.LIMITE_DUMP + 9))):
+        falsos.limpar()
+        falsos.dump(dump)
+        novo = ReprodutorFalso('duvida')
+        conferir(f'{descricao}: quatro consultas e repouso',
+                 esperar(lambda: falsos.dumps() == 4 and not any(faixa.alturas)) and not falsos.cavas())
+        novo.sair()
+        esperar(lambda: monitor.atual is None)
+
+    falsos.limpar()
+    falsos.dump([no('certo', application_process_id=os.getpid())])
+    falsos.modo('sai')
+    tocador = ReprodutorFalso('cai')
+    esperar(lambda: len(falsos.cavas()) == 4)
+    QTest.qWait(500)
+    conferir('Cava que sai: três novas tentativas e para', len(falsos.cavas()) == 4 and not falsos.vivos())
+    falsos.modo('toca')
+    tocador.mudar(Metadata={'xesam:title': 'outra faixa'})
+    conferir('faixa nova renova as tentativas', esperar(lambda: any(faixa.alturas)))
+    falsos.modo('lixo')
+    os.kill(falsos.vivos()[0], signal.SIGKILL)
+    conferir('Cava morto é religado', esperar(lambda: len(falsos.cavas()) == 6 and len(falsos.vivos()) == 1))
+    QTest.qWait(300)
+    conferir('linhas enormes de lixo: barras em repouso e memória curta',
+             esperar(lambda: not any(faixa.alturas)) and len(janela.escuta._saida) <= som.LIMITE_LINHA)
+    janela.hide()
+    conferir('nenhum Cava sobra', esperar(lambda: not falsos.vivos()))
+    falsos.modo('toca')
+    tocador.sair()
+    som.ESPERAS = esperas
+
+
+def testar_quedas(falsos):
+    """O comando de verdade: nenhum Cava sobrevive ao miniplayer."""
+    falso = ReprodutorFalso('queda')
+    falsos.dump([no('certo', application_process_id=os.getpid())])
+    conf = Path(os.environ['XDG_CONFIG_HOME']) / 'jangada/jangada.conf'
+    conf.unlink(missing_ok=True)
+    interface = QDBusConnection.sessionBus().interface()
+
+    def abrir():
+        falsos.limpar()
+        return subprocess.Popen([str(repo / 'bin/jangada-miniplayer')], env={**os.environ, 'JANGADA_PATH': str(repo)},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    for sinal in (signal.SIGKILL, signal.SIGTERM, signal.SIGSEGV):
+        processo = abrir()
+        ligou = esperar(lambda: len(falsos.vivos()) == 1, 10000)
+        processo.send_signal(sinal)
+        processo.communicate(timeout=10)
+        conferir(f'miniplayer morto por {sinal.name} não deixa Cava', ligou and esperar(lambda: not falsos.vivos()))
+        esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
+    conf.write_text('JANGADA_MINIPLAYER_ANIMACAO=0\n')
+    processo = abrir()
+    falso.consultas.clear()
+    apareceu = esperar(lambda: falso.consultas, 10000)
+    QTest.qWait(500)
+    conferir('com a opção em 0, nem Cava nem pw-dump', apareceu and not falsos.cavas() and not falsos.dumps())
+    processo.terminate()
+    conferir('com a opção em 0, nada na saída de erro', processo.communicate(timeout=10)[0] == '')
+    esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
+    conf.unlink()
+    falso.sair()
+
+
+def testar_comando(tmp, falsos):
     """O comando de verdade: uma instância só, alternar e nenhuma escrita."""
     comando = [str(repo / 'bin/jangada-miniplayer')]
     ambiente = {**os.environ, 'JANGADA_PATH': str(repo)}
@@ -787,6 +1207,8 @@ def testar_comando(tmp):
         falso.consultas.clear()
         return esperar(lambda: falso.consultas, ms)
 
+    falsos.limpar()
+    falsos.dump([no('certo', application_process_id=os.getpid())])
     antes = retrato(tmp, pasta)
     primeiro = chamar()
     try:
@@ -794,9 +1216,10 @@ def testar_comando(tmp):
                  esperar(lambda: interface.isServiceRegistered(modulo.SERVICO).value(), 10000))
         dono = interface.serviceOwner(modulo.SERVICO).value()
         conferir('primeira chamada mostra a janela', consulta_em(3000))
+        conferir('com a janela, um Cava', esperar(lambda: len(falsos.vivos()) == 1))
         conferir('segunda chamada termina bem', terminar(chamar()) == 0)
         QTest.qWait(200)
-        conferir('segunda chamada esconde', not consulta_em(1500))
+        conferir('segunda chamada esconde', not consulta_em(1500) and not falsos.vivos())
         conferir('"alternar" mostra de novo', terminar(chamar('alternar')) == 0 and consulta_em(3000))
         conferir('uma instância só', primeiro.poll() is None
                  and interface.serviceOwner(modulo.SERVICO).value() == dono)
@@ -860,7 +1283,11 @@ def principal():
             return
         testar_janela(tmp)
         testar_teclado()
-        testar_comando(tmp)
+        with tempfile.TemporaryDirectory(prefix='jangada-cava-falso-') as nome:
+            falsos = Falsos(Path(nome))
+            testar_som(falsos)
+            testar_quedas(falsos)
+            testar_comando(tmp, falsos)
         return
     with tempfile.TemporaryDirectory(prefix='jangada-miniplayer-') as nome:
         tmp = Path(nome)
@@ -872,6 +1299,12 @@ def principal():
         testar_trilho()
         testar_cores(tmp)
         testar_capa()
+        testar_no()
+        testar_linhas()
+        testar_pulso()
+        testar_faixa()
+        testar_auge()
+        testar_opcao(tmp)
         testar_gancho(tmp)
         lancador = shutil.which('dbus-run-session')
         if lancador and subprocess.run([lancador, '--', 'true'], capture_output=True).returncode == 0:

@@ -5,20 +5,22 @@ pelo nome único da conexão, que já se conhece: usar o nome público faria o Q
 perguntar o dono de forma síncrona a cada assinatura.
 """
 import math
+import re
 import time
 
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import (QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply,
                           QDBusVariant)
 
-from dados import Estado, aplicar, tempo
+from dados import Estado, aplicar, tempo, texto
 
 PRAZO = 500
 INTERVALO = 1.0
 TENTATIVAS = 5
 PREFIXO = 'org.mpris.MediaPlayer2.'
 CAMINHO = '/org/mpris/MediaPlayer2'
-IFACE = 'org.mpris.MediaPlayer2.Player'
+RAIZ = 'org.mpris.MediaPlayer2'
+IFACE = RAIZ + '.Player'
 PROPRIEDADES = 'org.freedesktop.DBus.Properties'
 DBUS = 'org.freedesktop.DBus'
 # O playerctld repete outro reprodutor da lista; contá-lo duplicaria a música.
@@ -38,6 +40,12 @@ def escolher(candidatos, atual=None):
         if grupo:
             return atual if atual in grupo else grupo[0]
     return None
+
+
+def nomes_do_programa(nome, entrada):
+    """Como o programa pode se chamar no PipeWire, pelo nome MPRIS e pelo DesktopEntry."""
+    sufixo = nome[len(PREFIXO):]
+    return {n for n in (sufixo, re.sub(r'\.instance[\w-]*$', '', sufixo), texto(entrada)) if n}
 
 
 def chamar(barramento, pai, destino, caminho, interface, metodo, argumentos=(), retorno=None):
@@ -76,6 +84,7 @@ class Reprodutor(QObject):
         self._ultima = -math.inf
         self._volume_pedido = None
         self._volume_em_curso = False
+        self._identidade = None
         self._relogio = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._relogio.timeout.connect(self._consultar)
         barramento.connect(dono, CAMINHO, PROPRIEDADES, 'PropertiesChanged', self._recebeu)
@@ -103,6 +112,23 @@ class Reprodutor(QObject):
         if ligado != self._acompanhar:
             self._acompanhar = ligado
             self._agendar()
+
+    def identificar(self, retorno):
+        """Entrega o PID do dono, ou None, e os nomes do programa."""
+        def com_pid(resposta):
+            pid = resposta[0] if resposta and isinstance(resposta[0], int) and resposta[0] > 0 else None
+            self._chamar('Get', (RAIZ, 'DesktopEntry'), lambda r: pronto(pid, r))
+
+        def pronto(pid, resposta):
+            self._identidade = pid, nomes_do_programa(self.nome, resposta[0] if resposta else '')
+            if not self._encerrado:
+                retorno(*self._identidade)
+
+        if self._identidade:
+            retorno(*self._identidade)
+        else:
+            chamar(self._barramento, self, DBUS, '/org/freedesktop/DBus', DBUS,
+                   'GetConnectionUnixProcessID', (self.dono,), com_pid)
 
     # Consultas: um relógio só para as completas e as de posição, para que a
     # posição nunca seja pedida mais de uma vez por segundo.

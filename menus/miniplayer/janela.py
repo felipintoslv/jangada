@@ -14,7 +14,7 @@ _PASTA = str(Path(__file__).resolve().parent)
 if _PASTA not in sys.path:
     sys.path.insert(0, _PASTA)
 
-from PyQt6.QtCore import QObject, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
+from PyQt6.QtCore import QObject, QRect, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
 from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection, QDBusMessage  # noqa: E402
 from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
@@ -24,7 +24,8 @@ from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
 from mpris import PRAZO, Monitor  # noqa: E402
-from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
+from pecas import BotaoMidia, Brilho, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
+from som import Escuta, achar_cava  # noqa: E402
 
 CLASSE = 'org.jangada.miniplayer'
 SERVICO = 'org.jangada.Miniplayer'
@@ -33,12 +34,17 @@ LARGURA, ALTURA, MARGEM = 380, 150, 12
 # O desenho de "anterior" começa 11 px dentro do botão. Os textos recuam o
 # mesmo tanto para alinhar com ele; com 5 px de vão, a capa fica a 16 deles.
 RECUO, VAO = 11, 5
+LADO_CAPA = ALTURA - 2 * MARGEM
+# Com animação, a capa descansa menor e o pulso a leva ao lado inteiro.
+LADO_CAPA_REPOUSO = LADO_CAPA - 10
 
 
 class Miniplayer(QWidget):
-    def __init__(self, monitor, busca=None):
+    def __init__(self, monitor, busca=None, cava=''):
+        """Sem o caminho do Cava, não há barras, pulso nem a faixa deles."""
         super().__init__()
         self.monitor = monitor
+        self.escuta = Escuta(cava, self) if cava else None
         self.busca = busca or BuscaCapa(self)
         self._endereco_capa = ''
         self.setObjectName('Miniplayer')
@@ -50,15 +56,15 @@ class Miniplayer(QWidget):
         # O foco neutro é a própria janela: sem ela aceitar foco, o Qt o põe no
         # primeiro botão ao ativar, e Espaço mandaria um comando sem aviso.
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setFixedSize(LARGURA, ALTURA + FaixaAnimacao.ALTURA)
         self._montar()
+        self.setFixedSize(LARGURA, ALTURA + self.animacao.height())
         self.aplicar_cores()
         self.atualizar()
         self.monitor.mudou.connect(self.atualizar)
         self.busca.pronta.connect(self._capa_pronta)
 
     def _montar(self):
-        self.capa = Capa(ALTURA - 2 * MARGEM)
+        self.capa = Capa(LADO_CAPA, LADO_CAPA_REPOUSO if self.escuta else LADO_CAPA)
         self.titulo = Rotulo('Titulo')
         self.artista = Rotulo('Artista')
         self.album = Rotulo('Album')
@@ -117,7 +123,13 @@ class Miniplayer(QWidget):
         corpo.addWidget(self.capa)
         corpo.addLayout(textos, 1)
 
-        self.animacao = FaixaAnimacao()
+        self.brilho = Brilho(QRect(MARGEM, MARGEM, LADO_CAPA, LADO_CAPA), Capa.RAIO, self)
+        self.brilho.lower()
+        self.animacao = FaixaAnimacao(ligada=self.escuta is not None)
+        self.animacao.pulsou.connect(self.capa.definir_pulso)
+        self.animacao.pulsou.connect(self.brilho.definir_pulso)
+        if self.escuta:
+            self.escuta.barras.connect(self.animacao.receber)
         tudo = QVBoxLayout(self)
         tudo.setContentsMargins(0, 0, 0, 0)
         tudo.setSpacing(0)
@@ -149,7 +161,7 @@ class Miniplayer(QWidget):
                                                 border: 2px solid {cores['texto']}; }}
             QSlider::handle:horizontal:disabled {{ background: transparent; }}
         """)
-        for peca in (self.capa, self.anterior, self.alternar_musica, self.proxima):
+        for peca in (self.capa, self.brilho, self.animacao, self.anterior, self.alternar_musica, self.proxima):
             peca.aplicar_cores(cores)
         # Altura própria: sem ela, esconder os tempos faria a barra descer.
         self.linha_tempos.setFixedHeight(self.duracao.sizeHint().height())
@@ -182,6 +194,7 @@ class Miniplayer(QWidget):
         self._dica_do_volume()
         self._pintar_volume()
         self._atualizar_capa(faixa.capa)
+        self._atualizar_som()
 
     def _ligar(self, peca, ligada):
         # O Qt passaria o foco da peça desligada ao botão seguinte.
@@ -202,6 +215,16 @@ class Miniplayer(QWidget):
         self.decorrido.setAccessibleName(f'Tempo decorrido: {relogio(posicao)}')
         self.duracao.setAccessibleName(f'Duração: {relogio(duracao)}')
         self.barra.setValue(round(1000 * posicao / duracao) if posicao is not None and duracao else 0)
+
+    def _atualizar_som(self):
+        """O Cava só vive com a janela à vista e a música tocando."""
+        if self.escuta is None:
+            return
+        atual = self.monitor.atual
+        if self.isVisible() and atual and atual.estado.tocando:
+            self.escuta.seguir(atual, (atual.estado.faixa.id, atual.estado.faixa.titulo))
+        else:
+            self.escuta.seguir(None)
 
     def _atualizar_capa(self, endereco):
         if endereco == self._endereco_capa:
@@ -239,6 +262,7 @@ class Miniplayer(QWidget):
         self.setFocus()
         self.aplicar_cores()
         self.monitor.definir_visivel(True)
+        self._atualizar_som()
         if self.capa.imagem is None:
             self.busca.pedir(self._endereco_capa)
 
@@ -246,6 +270,7 @@ class Miniplayer(QWidget):
         super().hideEvent(evento)
         if not evento.spontaneous():
             self.monitor.definir_visivel(False)
+            self._atualizar_som()
             self.busca.cancelar()
 
     def closeEvent(self, evento):
@@ -293,7 +318,7 @@ def main():
     interface.setTimeout(PRAZO)
     if interface.isServiceRegistered(SERVICO).value():
         return pedir_alternar(barramento)
-    janela = Miniplayer(Monitor(barramento))
+    janela = Miniplayer(Monitor(barramento), cava=achar_cava())
     objeto = QObject()
     porta = Porta(objeto, janela)  # noqa: F841
     # O objeto vem antes do nome: quem achar o nome já consegue chamar.

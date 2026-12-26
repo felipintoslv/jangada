@@ -32,14 +32,14 @@ hl.window_rule({
 })
 
 -- Miniplayer: flutua fixado em todas as áreas de trabalho, no canto inferior
--- direito. A janela tem 380 por 150; a posição desconta isso e a margem de 20.
+-- direito, com margem de 20. A janela define a própria altura: 190 com as barras
+-- do som, 150 sem elas. Um size aqui imporia uma só.
 hl.window_rule({
   name = "miniplayer",
   match = { class = "^org\\.jangada\\.miniplayer$" },
   float = true,
   pin = true,
-  size = "380 150",
-  move = "monitor_w-400 monitor_h-170",
+  move = "monitor_w-window_w-20 monitor_h-window_h-20",
   no_initial_focus = true,
 })
 
