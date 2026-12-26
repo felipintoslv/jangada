@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/imagens/logo-tema-escuro.svg" />
+  <img src="docs/imagens/logo-tema-claro.svg" alt="Jangada" height="96" />
+</picture>
+
 # jangada
 
 [![verificar](https://github.com/felipintoslv/jangada/actions/workflows/verificar.yml/badge.svg)](https://github.com/felipintoslv/jangada/actions/workflows/verificar.yml)
@@ -20,17 +25,17 @@ sessões. A raiz do Core, quando a Central precisa dela, vem de
 
 ## Imagens do sistema
 
-Capturas da Central de tarefas no modo de simulação (dados sintéticos) e janela do Vigia com a paleta Crepúsculo.
+Capturas com a paleta turquesa. A Central de tarefas usa dados sintéticos no modo de simulação.
 
-![Central de tarefas no modo escuro com a paleta Crepúsculo](docs/imagens/central-sessoes-escuro.png)
+![Central de tarefas no modo escuro com a paleta turquesa](docs/imagens/central-sessoes-escuro.png)
 
-![Central de tarefas no modo claro com a paleta Crepúsculo](docs/imagens/central-sessoes-claro.png)
+![Central de tarefas no modo claro com a paleta turquesa](docs/imagens/central-sessoes-claro.png)
 
-![Aba Coordenadores da Central de tarefas](docs/imagens/central-coordenadores-escuro.png)
+![Aba Coordenadores da Central de tarefas com a paleta turquesa](docs/imagens/central-coordenadores-escuro.png)
 
-![Aba Indicadores da Central de tarefas](docs/imagens/central-indicadores-escuro.png)
+![Aba Indicadores da Central de tarefas com a paleta turquesa](docs/imagens/central-indicadores-escuro.png)
 
-![Janela de conversa do Jangada Vigia](docs/imagens/vigia-conversa-escuro.png)
+![Janela de conversa do Jangada Vigia com a paleta turquesa](docs/imagens/vigia-conversa-escuro.png)
 
 ![Arquitetura do Jangada Shell e fronteira com o Core](docs/imagens/arquitetura-shell.svg)
 

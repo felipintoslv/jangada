@@ -52,8 +52,11 @@ Os três arquivos de `default/logo/` são a logo oficial e não mudam.
 | `jangada.png` | Onde só cabe imagem fixa, como documentação. A cor é a do arquivo. |
 | `jangada.txt` | Terminal, pelo `jangada-logo`. |
 
-Se o SVG não carrega, a logo some e o título continua. Não há imagem
-substituta.
+No cabeçalho das janelas, se o SVG não carrega, a logo some e o título continua.
+
+O README exibe a logo com 96 px de altura. As duas versões em `docs/imagens/`
+usam o desenho de `jangada-symbolic.svg` e a primária da paleta turquesa:
+`#84ffe1` para o tema escuro e `#006b59` para o tema claro.
 
 ## Fichas
 
