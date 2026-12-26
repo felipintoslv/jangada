@@ -1243,6 +1243,46 @@ class Interface(unittest.TestCase):
         self.assertEqual(ind.tabela.columnCount(), 12)
         self.assertEqual(ind.tabela.headerItem().text(11), 'Motivo sem consumo')
 
+    def test_indicadores_revisores_de_provedor_unico_fora_da_conta(self):
+        def revisor(nome, casos, taxa, **campos):
+            return dict(dict(revisor=nome, modelo='m', origem='protegida', pareceres=casos, apontamentos=casos,
+                             procedentes=casos, rejeitados=0, sem_classificacao=0, casos=casos, casos_taxa=casos,
+                             taxa_procedencia=taxa), **campos)
+        comuns = [revisor('codex', 4, 0.5), revisor('claude', 10, 0.9)]
+        do_modo = [revisor('agy', 50, 1.0, provedor_unico=True), revisor('claude', 7, 1.0, provedor_unico=None)]
+        def ler(revisores):
+            self.indicadores_falso(dict(versao=1, tarefas=[], local_vs_agy=[], revisores=revisores))
+            ind = self.ler_indicadores()
+            ind.cartoes['revisores'].click()
+            nomes = [ind.tabela.topLevelItem(i).text(0) for i in range(ind.tabela.topLevelItemCount())]
+            return [r.text() for r in ind.cartoes['revisores'].rotulos.values()], nomes
+        cartao, nomes = ler(comuns)
+        self.assertEqual(cartao[1], '90%')
+        self.assertEqual(cartao[3], '14 apontamentos classificados em 2 grupos')
+        self.assertEqual(nomes, ['codex', 'claude'])
+        misturado, nomes = ler([do_modo[0], comuns[0], do_modo[1], comuns[1]])
+        self.assertEqual(misturado, cartao)
+        self.assertEqual(nomes, ['codex', 'claude', 'agy (provedor único)', 'claude (provedor único)'])
+        vazio, _ = ler([])
+        so_modo, nomes = ler(do_modo)
+        self.assertEqual(so_modo, vazio)
+        self.assertEqual(nomes, ['agy (provedor único)', 'claude (provedor único)'])
+
+    def test_indicadores_tarefa_de_provedor_unico(self):
+        self.indicadores_falso(dict(versao=1, revisores=[], local_vs_agy=[], tarefas=[
+            self.tarefa_indicador('projeto--um', ultimo_resultado='aprovado_provedor_unico', provedor_unico=True),
+            self.tarefa_indicador('projeto--dois')]))
+        ind = self.ler_indicadores()
+        propria, comum = ind.tabela.topLevelItem(0), ind.tabela.topLevelItem(1)
+        self.assertEqual(ind.tabela.columnCount(), 12)
+        self.assertEqual(propria.text(8), 'aprovada só pelo próprio provedor (não é independente)')
+        self.assertEqual(comum.text(8), 'aprovado')
+        for coluna in range(12):
+            self.assertIn('sessão de provedor único', propria.toolTip(coluna))
+        self.assertIn('Enter ou clique duplo', propria.toolTip(0))
+        self.assertEqual([comum.toolTip(c) for c in range(12)],
+                         ['Enter ou clique duplo abre esta tarefa na aba Sessões.'] + [''] * 11)
+
     def test_indicadores_por_teclado_a_partir_do_botao(self):
         self.indicadores_falso(dict(versao=1, tarefas=[], local_vs_agy=[], revisores=[
             dict(revisor='claude', modelo='opus', origem='sessao', casos_taxa=2, taxa_procedencia=0.5)]))

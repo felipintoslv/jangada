@@ -218,6 +218,11 @@ qualquer que seja o resultado; "Último resultado" segue a mesma regra. Resultad
 que a Central não conhece aparece como veio (`menus/tarefas/indicadores.py`,
 `resultado` e `ultimo_resultado`).
 
+**Indicadores.** Em Procedência dos revisores, as linhas do modo vêm por último,
+com "(provedor único)" no nome, e ficam fora da maior taxa e da soma de casos do
+cartão. Em Custo por tarefa, a dica da linha diz que a sessão é de provedor
+único (`menus/tarefas/indicadores.py`, `linhas`, `resumo` e `escolher`).
+
 ## Uso em janela reduzida
 
 A janela tem mínimo de 700×460.

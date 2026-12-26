@@ -136,10 +136,12 @@ def linhas(campo, lista):
                               texto(t.get('motivo')) if entrada is None or saida is None else ''])
         return resultado
     if campo == 'revisores':
-        return [[texto(r.get('revisor')), texto(r.get('modelo')), origem(r.get('origem')),
+        # sorted é estável: as linhas do modo vão para o fim, cada parte na ordem do Core.
+        return [[texto(r.get('revisor')) + (' (provedor único)' if do_modo(r) else ''),
+                 texto(r.get('modelo')), origem(r.get('origem')),
                  inteiro(r.get('pareceres')), inteiro(r.get('apontamentos')), inteiro(r.get('procedentes')),
                  inteiro(r.get('rejeitados')), inteiro(r.get('sem_classificacao')),
-                 porcentagem(r.get('taxa_procedencia'), numero(r.get('casos_taxa')))] for r in lista]
+                 porcentagem(r.get('taxa_procedencia'), numero(r.get('casos_taxa')))] for r in sorted(lista, key=do_modo)]
     return [[texto(r.get('papel')), texto(r.get('destino')), origem(r.get('origem')),
              inteiro(r.get('chamadas')), inteiro(r.get('sucesso')), inteiro(r.get('recusas')),
              tempo(r.get('segundos_medianos')), inteiro(r.get('tokens_entrada')),
@@ -148,6 +150,9 @@ def linhas(campo, lista):
 
 def resumo(campo, lista):
     """Número em destaque, linha de apoio e rodapé do cartão."""
+    if campo == 'revisores':
+        # Revisão do próprio provedor não é independente e fica fora da comparação.
+        lista = [r for r in lista if not do_modo(r)]
     if not lista:
         return SEM_DADO, 'Ainda não há dados.', '0 casos'
     if campo == 'tarefas':
@@ -455,6 +460,10 @@ class Indicadores(QWidget):
             for indice, item in enumerate(itens):
                 item.setData(0, Qt.ItemDataRole.UserRole, indice)
                 item.setToolTip(0, 'Enter ou clique duplo abre esta tarefa na aba Sessões.')
+                if do_modo(self.dados['tarefas'][indice]):
+                    for coluna in range(self.tabela.columnCount()):
+                        abre = item.toolTip(coluna)
+                        item.setToolTip(coluna, 'Esta é uma sessão de provedor único.' + (f'\n{abre}' if abre else ''))
         self.tabela.addTopLevelItems(itens)
         for coluna in range(self.tabela.columnCount()):
             self.tabela.resizeColumnToContents(coluna)

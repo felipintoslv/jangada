@@ -175,7 +175,7 @@ indicadores, roda `jangada-indicadores --json` do Core ao abrir e no botão
 Atualizar, sem temporizador, e não lê os registros direto. Três cartões
 respondem quanto custa cada tarefa (mediana de tokens de entrada e saída das
 tarefas medidas), qual revisor acerta mais (maior taxa de apontamentos
-procedentes, com os casos) e como o destino local se compara ao agy (sucesso
+procedentes, com os casos e sem as sessões de provedor único) e como o destino local se compara ao agy (sucesso
 por chamada e recusas). A tabela abaixo mostra o detalhe do cartão escolhido;
 Tab entra nos cartões e as setas trocam o cartão. Valor nulo aparece como
 "sem dado", e a origem `sessao` aparece como registro do agente, `protegida`
