@@ -493,7 +493,11 @@ def testar_dona(base, barra, Modulo, conferir, modulo):
     assert conexao.registerObject(barra.OBJETO, objeto) and conexao.registerService(barra.SERVICO)
     b, a = base.ReprodutorFalso('b', PlaybackStatus='Paused'), base.ReprodutorFalso('a', PlaybackStatus='Paused')
     segue = Modulo()
-    conferir('nome desconhecido publicado pela dona não vale', segue.mostra('󰏤 a') and respostas)
+    # O texto pode sair antes de o pedido chegar à dona; a resposta dela é que não pode mudá-lo.
+    pedido = base.esperar(lambda: respostas)
+    mostrou = segue.mostra('󰏤 a')
+    base.QTest.qWait(300)
+    conferir('nome desconhecido publicado pela dona não vale', pedido and mostrou and segue.ler()[-1]['text'] == '󰏤 a')
     porta.Escolha.emit('nada')
     porta.Escolha.emit(b.nome)
     conferir('nome conhecido publicado por ela vale', segue.mostra('󰏤 b'))
