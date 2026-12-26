@@ -1,0 +1,3 @@
+# Pacotes do AUR que a interface usa, mas dispensa. Falta do pacote, do
+# ajudante (paru ou yay) ou erro ao compilar só avisa.
+qobine             # reprodutor de música que o miniplayer abre

@@ -110,6 +110,9 @@ python3 testes/miniplayer.py || falha "testes/miniplayer.py"
 python3 testes/barra-miniplayer.py || falha "testes/barra-miniplayer.py"
 testes/qobine.sh || falha "testes/qobine.sh"
 
+passo "pacotes opcionais"
+testes/pacotes-opcionais.sh || falha "testes/pacotes-opcionais.sh"
+
 passo "testes de interface: utilitários (rede, bluetooth, snapshot, calendário, importar, mapear)"
 testes/rede.sh || falha "testes/rede.sh"
 testes/bluetooth.sh || falha "testes/bluetooth.sh"

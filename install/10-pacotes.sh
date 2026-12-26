@@ -8,4 +8,7 @@ mapfile -t _pacotes < <(
   done
 )
 instalar_pacotes "${_pacotes[@]}"
+
+mapfile -t _pacotes < <(ler_lista "$JANGADA_PATH/install/pacotes/opcionais.txt")
+instalar_opcionais "${_pacotes[@]}"
 unset _pacotes _lista

@@ -148,6 +148,26 @@ instalar_pacotes() {
   return 0
 }
 
+# Instala pacotes opcionais, um a um, pelo ajudante do AUR. O que impedir um
+# deles vira aviso: a instalação continua.
+instalar_opcionais() {
+  local pacote aur_cmd
+  aur_cmd="$(ajudante_aur)"
+  for pacote in "$@"; do
+    if pacman -Qq "$pacote" >/dev/null 2>&1; then
+      continue
+    elif [[ -z "$aur_cmd" ]]; then
+      aviso "pacote opcional $pacote não instalado: falta o paru ou o yay"
+    elif ! "$aur_cmd" -Si "$pacote" >/dev/null 2>&1; then
+      aviso "pacote opcional $pacote não encontrado pelo $aur_cmd"
+    else
+      info "AUR ($aur_cmd), opcional: $pacote"
+      executar "$aur_cmd" -S --needed "$pacote" || aviso "pacote opcional $pacote não instalado: o $aur_cmd falhou"
+    fi
+  done
+  return 0
+}
+
 # Sistema de arquivos da raiz.
 fs_raiz() { findmnt -no FSTYPE / 2>/dev/null; }
 
