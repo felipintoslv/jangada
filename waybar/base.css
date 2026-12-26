@@ -96,8 +96,10 @@ window#waybar {
   color: @texto;
 }
 
+/* Os 9px saem da escala: sem eles o ícone fica colado à esquerda, e "align" e
+   "justify" da waybar não o movem. */
 window#waybar.vertical #custom-miniplayer {
-  padding: 8px 0;
+  padding: 8px 0 8px 9px;
 }
 
 #clock, #pulseaudio, #network, #bluetooth, #cpu, #memory, #temperature, #battery, #tray,
