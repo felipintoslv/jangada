@@ -115,6 +115,29 @@ class Atualizacao(unittest.TestCase):
         self.env['TESTE_PROCESSO'] = f'99 python3 {self.instalado}/default/tarefas/central.py\n'
         self.conferir_recusa(self.atualizar())
 
+    def janela_alacritty(self, programa='/usr/bin/alacritty'):
+        return f'99 {programa} --config-file {self.instalado}/default/alacritty/jangada.toml\n'
+
+    def test_alacritty_com_shell_do_usuario_aceita(self):
+        for programa in ('/usr/bin/alacritty', 'alacritty'):
+            with self.subTest(programa=programa):
+                self.env['TESTE_PROCESSO'] = self.janela_alacritty(programa) + '100 /bin/bash\n'
+                resultado = self.atualizar()
+                self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
+                self.assertEqual(self.git(self.instalado, 'rev-parse', 'HEAD'), self.novo)
+                self.assertFalse(self.registro.exists())
+
+    def test_alacritty_com_comando_do_jangada_recusa(self):
+        self.env['TESTE_PROCESSO'] = (self.janela_alacritty()
+                                    + f'100 bash {self.instalado}/bin/jangada-shell\n')
+        resultado = self.atualizar()
+        self.conferir_recusa(resultado)
+        self.assertIn('há processos usando a instalação', resultado.stderr)
+
+    def test_alacritty_so_em_argumento_recusa(self):
+        self.env['TESTE_PROCESSO'] = self.janela_alacritty('/usr/bin/outro alacritty')
+        self.conferir_recusa(self.atualizar())
+
     def test_lancador_da_sessao_do_sddm_nao_bloqueia(self):
         sessao = f'{self.instalado}/bin/jangada-sessao'
         self.env['TESTE_PROCESSO'] = f'99 /usr/lib/sddm/sddm-helper --socket /tmp/sddm-auth-1 --id 1 --start {sessao} --user teste\n'

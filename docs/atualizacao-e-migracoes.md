@@ -54,6 +54,8 @@ os ganchos do usuário não rodam, com aviso.
 instalada, com a mesma confirmação, conferência de assinaturas e avanço
 rápido. Não executa pacotes, migrações, recarga nem ganchos. Recusa agentes
 isolados, sessões no tmux do Jangada e processos que usam o código instalado.
+O Alacritty pode ficar aberto: ele só lê sua configuração. Comandos do
+jangada dentro do terminal continuam impedindo a atualização.
 Não há simulação: `JANGADA_SIMULAR=1` é recusado. As migrações pendentes se
 conferem à parte:
 
