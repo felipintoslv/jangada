@@ -86,6 +86,20 @@ window#waybar {
   color: @texto_suave;
 }
 
+/* Em segundo plano quando pausado, como o título da janela. */
+#custom-miniplayer {
+  padding: 0 8px;
+  color: @texto_suave;
+}
+
+#custom-miniplayer.tocando {
+  color: @texto;
+}
+
+window#waybar.vertical #custom-miniplayer {
+  padding: 8px 0;
+}
+
 #clock, #pulseaudio, #network, #bluetooth, #cpu, #memory, #temperature, #battery, #tray,
 #mpris, #idle_inhibitor, #custom-atualizacoes, #window,
 #systemd-failed-units, #privacy-item, #disk, #custom-menu, #custom-sessao {

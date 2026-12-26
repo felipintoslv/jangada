@@ -4,7 +4,7 @@
   "position": "top",
   "height": 32,
   "spacing": 4,
-  "modules-left": ["custom/menu", "hyprland/workspaces", "custom/agentes", "hyprland/window"],
+  "modules-left": ["custom/menu", "hyprland/workspaces", "custom/agentes", "custom/miniplayer", "hyprland/window"],
   "modules-center": ["clock"],
   "modules-right": [
     "tray",
@@ -49,6 +49,21 @@
     "format": "{}",
     "on-click": "setsid -f $JANGADA_PATH/bin/jangada-tarefas",
     "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-tarefas --nova",
+    "tooltip": true
+  },
+
+  // Música em uso, no mesmo reprodutor do miniplayer. Clique mostra ou esconde
+  // o miniplayer, botão direito toca ou pausa e a rolagem troca de faixa. Sem
+  // música o texto fica vazio e a waybar recolhe o módulo. O exec na frente
+  // faz da waybar o pai do processo, que assim termina junto com ela.
+  "custom/miniplayer": {
+    "exec": "exec $JANGADA_PATH/bin/jangada-miniplayer-barra",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-miniplayer",
+    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-miniplayer-barra tocar",
+    "on-scroll-up": "$JANGADA_PATH/bin/jangada-miniplayer-barra proxima",
+    "on-scroll-down": "$JANGADA_PATH/bin/jangada-miniplayer-barra anterior",
     "tooltip": true
   },
 

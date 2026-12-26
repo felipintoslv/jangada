@@ -206,6 +206,28 @@ nota musical. A capa só é buscada com a janela à vista.
 aparece; depois de trocar o tema, esconda e mostre a janela. O miniplayer não
 grava nada em disco.
 
+### Indicador na barra
+
+O módulo `custom/miniplayer`, depois de `custom/agentes`, mostra se a música toca
+ou está em pausa e os primeiros 30 caracteres do título; a dica traz título,
+artista e álbum. Sem música escolhida o módulo some. Na barra em pé fica só o
+ícone.
+
+| Ação | Efeito |
+|---|---|
+| Clique | mostra ou esconde o miniplayer |
+| Botão direito | toca ou pausa |
+| Rolagem para cima, para baixo | próxima faixa, faixa anterior; uma troca a cada 400 ms |
+
+O reprodutor é escolhido pela mesma regra do miniplayer. O módulo é o
+`jangada-miniplayer-barra`, um processo por barra, que recebe os avisos dos
+reprodutores pelo D-Bus, sem consulta periódica, e termina junto com ela.
+
+Em instalações existentes, `jangada-update` põe o módulo na cópia pessoal da
+barra, com cópia de segurança e sem mexer no resto. Um `custom/midia` que só
+chame o `jangada-midia`, comando que não existe, dá lugar a ele; qualquer outro
+fica.
+
 ## Central de tarefas v0.1
 
 Capturas no modo de simulação com a paleta Crepúsculo (modos escuro e claro e aba Indicadores):

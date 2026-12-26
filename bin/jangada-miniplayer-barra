@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Módulo custom/miniplayer da Waybar. Sem argumento, escreve uma linha JSON a
+# cada mudança da música em uso, até a barra terminar. Com argumento, pede o
+# comando ao módulo que já está rodando.
+#
+# Uso: jangada-miniplayer-barra [tocar|proxima|anterior]
+set -euo pipefail
+pedir() {
+  exec busctl --user --auto-start=no --timeout=1 --quiet call org.jangada.MiniplayerBarra \
+    /org/jangada/MiniplayerBarra org.jangada.MiniplayerBarra "$1"
+}
+case "$#:${1:-}" in
+  0:) ;;
+  # Antes de carregar as preferências: uma rolagem gera vários destes.
+  1:tocar) pedir Tocar ;;
+  1:proxima) pedir Proxima ;;
+  1:anterior) pedir Anterior ;;
+  *)
+    echo "uso: jangada-miniplayer-barra [tocar|proxima|anterior]" >&2
+    exit 1
+    ;;
+esac
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+exec python3 -I -B "$JANGADA_PATH/menus/miniplayer/barra.py"

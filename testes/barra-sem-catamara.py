@@ -131,7 +131,7 @@ class Migracao(unittest.TestCase):
         dados = carregar(self.padrao)
         self.assertNotIn('custom/catamara', dados)
         self.assertEqual(dados['modules-left'],
-                         ['custom/menu', 'hyprland/workspaces', 'custom/agentes', 'hyprland/window'])
+                         ['custom/menu', 'hyprland/workspaces', 'custom/agentes', 'custom/miniplayer', 'hyprland/window'])
         self.assertNotIn('catamar', self.padrao.lower())
         self.assertNotIn('catamar', (REPO / 'waybar/base.css').read_text().lower())
         self.assertNotIn('catamar', (REPO / 'bin/jangada-barra').read_text().lower())
@@ -346,8 +346,9 @@ class Migracao(unittest.TestCase):
 
     def test_sequencia_com_o_botao_ja_no_lugar_antigo(self):
         # O Catamarã punha o botão depois do custom/indicadores, de texto.
-        antes = self.padrao.replace('"custom/agentes", "hyprland/window"',
-                                    '"custom/agentes", "custom/catamara", "hyprland/window"', 1)
+        antes = self.padrao.replace('"custom/agentes", "custom/miniplayer"',
+                                    '"custom/agentes", "custom/catamara", "custom/miniplayer"', 1)
+        self.assertNotEqual(antes, self.padrao)
         antes = antes.replace('  "hyprland/workspaces": {', ANTIGO + '\n  "hyprland/workspaces": {', 1)
         self.alvo.write_text(antes)
         for migracao in MIGRACOES:

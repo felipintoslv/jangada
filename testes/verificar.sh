@@ -104,8 +104,9 @@ python3 testes/tarefas.py || falha "testes/tarefas.py"
 testes/tarefas.sh || falha "testes/tarefas.sh"
 testes/previa-coordenadores.sh || falha "testes/previa-coordenadores.sh"
 
-passo "testes de interface: miniplayer (Qt e D-Bus próprio)"
+passo "testes de interface: miniplayer e o indicador na barra (Qt e D-Bus próprio)"
 python3 testes/miniplayer.py || falha "testes/miniplayer.py"
+python3 testes/barra-miniplayer.py || falha "testes/barra-miniplayer.py"
 
 passo "testes de interface: utilitários (rede, bluetooth, snapshot, calendário, importar, mapear)"
 testes/rede.sh || falha "testes/rede.sh"
