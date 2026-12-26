@@ -20,7 +20,7 @@ hl = {
   env = function(k, v) assert(type(k) == "string" and type(v) == "string", "hl.env(" .. tostring(k) .. ")"); registro.envs = registro.envs + 1 end,
   bind = function(teclas, acao, opcoes)
     assert(type(teclas) == "string", "hl.bind: teclas")
-    assert(type(acao) == "table", "hl.bind: ação inválida para " .. teclas)
+    assert(type(acao) == "table" or type(acao) == "function", "hl.bind: ação inválida para " .. teclas)
     assert(opcoes == nil or type(opcoes) == "table", "hl.bind: opções")
     registro.binds = registro.binds + 1
   end,

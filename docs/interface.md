@@ -175,6 +175,23 @@ e por isso inclui também os que você definiu em
 `~/.config/jangada/hypr/usuario.lua`. Os padrões estão em
 `default/hypr/atalhos.lua`.
 
+### Arrastar e redimensionar com o mouse
+
+| Atalho | Ação |
+|---|---|
+| `SUPER` + botão esquerdo | arrasta a janela flutuante |
+| `SUPER` + botão direito | redimensiona a janela flutuante |
+
+Valem para a janela ativa, com o ponteiro sobre ela e fora da tela cheia. Em
+janela no ladrilho não fazem nada: no Hyprland 0.57.2, soltar uma dessas no fim do
+arraste derruba a sessão (hyprwm/Hyprland#17232). No ladrilho, use
+`SUPER + SHIFT + setas` para trocar de lugar ou `SUPER + T` para soltar a janela.
+
+O dispatcher `hl.dsp.window.drag()` age na janela do alto sob o ponteiro, que pode
+não ser a ativa. Um atalho seu que o chame precisa da mesma proteção, em
+`default/hypr/atalhos.lua`. Para trocar o padrão, `hl.unbind("SUPER + mouse:272")`
+em `usuario.lua` vem antes do `hl.bind` novo; sem ele, os dois ficam ativos.
+
 ## Miniplayer
 
 `jangada-miniplayer` (`SUPER + SHIFT + M`) abre uma janela de 380 por 190 (150
@@ -182,7 +199,8 @@ sem as barras do som) no canto inferior direito, fixada em todas as áreas de
 trabalho e sem tomar o foco. Ela mostra capa, título, artista, álbum e posição,
 e comanda anterior, tocar ou pausar, próxima e o volume do reprodutor, que não é
 o do sistema.
-SUPER e o botão esquerdo do mouse arrastam a janela.
+SUPER e o botão esquerdo do mouse arrastam a janela, como qualquer outra
+[flutuante](#arrastar-e-redimensionar-com-o-mouse).
 
 O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
 Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.

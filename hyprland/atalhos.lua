@@ -62,8 +62,32 @@ j.atalho(SUPER .. " + S", "Rascunho (workspace especial)", hl.dsp.workspace.togg
 j.atalho(SUPER .. " + SHIFT + S", "Mover para o rascunho", hl.dsp.window.move({ workspace = "special:rascunho", follow = false }))
 
 -- Mouse
-j.atalho(SUPER .. " + mouse:272", "Arrastar janela com o mouse", hl.dsp.window.drag(), { mouse = true })
-j.atalho(SUPER .. " + mouse:273", "Redimensionar janela com o mouse", hl.dsp.window.resize(), { mouse = true })
+--
+-- Só em janela flutuante. Soltar uma janela em ladrilho no fim do arraste
+-- derruba a sessão no Hyprland 0.57.2 (hyprwm/Hyprland#17232). O dispatcher age
+-- na janela do alto sob o ponteiro, que pode não ser a ativa: por isso o
+-- ponteiro precisa estar sobre a ativa, e ela não pode estar por baixo de uma em
+-- tela cheia nem do workspace especial. O próprio Hyprland encerra o arraste ao
+-- soltar o botão, sem passar por aqui.
+local function flutuante_sob_o_ponteiro()
+  local w, p = hl.get_active_window(), hl.get_cursor_pos()
+  if not (w and p and w.floating) or (w.fullscreen or 0) ~= 0 then return false end
+  if p.x < w.at.x or p.y < w.at.y or p.x >= w.at.x + w.size.x or p.y >= w.at.y + w.size.y then return false end
+  -- A fixada fica acima de todas.
+  if w.pinned then return true end
+  local area = w.workspace
+  if not area or (area.has_fullscreen and not w.allowed_over_fullscreen) then return false end
+  return area.special or not hl.get_active_special_workspace()
+end
+local function so_flutuante(acao)
+  return function()
+    if flutuante_sob_o_ponteiro() then hl.dispatch(acao) end
+  end
+end
+j.atalho(SUPER .. " + mouse:272", "Arrastar janela flutuante com o mouse",
+  so_flutuante(hl.dsp.window.drag()), { mouse = true })
+j.atalho(SUPER .. " + mouse:273", "Redimensionar janela flutuante com o mouse",
+  so_flutuante(hl.dsp.window.resize()), { mouse = true })
 
 -- Captura de tela
 j.atalho("PRINT", "Capturar região", j.cmd("jangada-captura", "regiao"))

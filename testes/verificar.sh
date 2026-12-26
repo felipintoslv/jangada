@@ -57,6 +57,7 @@ if [[ -n "$lua_bin" ]]; then
   (cd "$tmp_cfg/casa" && "$lua_bin" "$OLDPWD/testes/simular-hypr.lua" "$OLDPWD") >/dev/null \
     || falha "simulação com usuario.lua na pasta atual"
   rm -rf "$tmp_cfg"
+  "$lua_bin" testes/arraste.lua "$PWD" || falha "testes/arraste.lua"
 fi
 
 passo "vidro fosco"
