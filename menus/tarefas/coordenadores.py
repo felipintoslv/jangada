@@ -424,6 +424,7 @@ class RotuloCompacto(QLabel):
         self.inteiro = texto
         self.setToolTip('<qt>' + html.escape(texto).replace('\n', '<br>') + '</qt>' if texto else '')
         self.setAccessibleDescription(texto)
+        self.updateGeometry()
         self.cortar()
 
     def cortar(self):
@@ -434,8 +435,48 @@ class RotuloCompacto(QLabel):
         if texto != self.text():
             self.setText(texto)
 
+    def copiar_selecao(self):
+        trecho = self.selectedText()
+        if trecho:
+            QGuiApplication.clipboard().setText(self.inteiro if trecho == self.text() else trecho)
+
+    def keyPressEvent(self, evento):
+        if evento.matches(QKeySequence.StandardKey.Copy) and self.hasSelectedText():
+            self.copiar_selecao()
+            evento.accept()
+            return
+        super().keyPressEvent(evento)
+
+    def contextMenuEvent(self, evento):
+        if not self.textInteractionFlags() & (Qt.TextInteractionFlag.TextSelectableByMouse
+                                              | Qt.TextInteractionFlag.TextSelectableByKeyboard):
+            super().contextMenuEvent(evento)
+            return
+        menu = QMenu(self)
+        copiar = menu.addAction('Copiar')
+        copiar.setShortcut(QKeySequence.StandardKey.Copy)
+        copiar.setEnabled(self.hasSelectedText())
+        copiar.triggered.connect(self.copiar_selecao)
+        menu.addSeparator()
+        selecionar = menu.addAction('Selecionar tudo')
+        selecionar.setShortcut(QKeySequence.StandardKey.SelectAll)
+        selecionar.setEnabled(bool(self.text()))
+        selecionar.triggered.connect(
+            lambda: self.setSelection(0, len(self.text().encode('utf-16-le')) // 2))
+        menu.exec(evento.globalPos())
+        menu.deleteLater()
+
+    def sizeHint(self):
+        metrica = QFontMetricsF(self.font())
+        largura = math.ceil(max(map(metrica.horizontalAdvance, self.inteiro.split('\n'))))
+        margens = self.contentsMargins()
+        return QSize(largura + margens.left() + margens.right(), super().sizeHint().height())
+
     def minimumSizeHint(self):
-        return QSize(0, self.sizeHint().height())
+        margens = self.contentsMargins()
+        largura = math.ceil(QFontMetricsF(self.font()).horizontalAdvance('…'))
+        largura += margens.left() + margens.right()
+        return QSize(largura, super().sizeHint().height())
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
@@ -889,7 +930,8 @@ class Coordenadores(QWidget):
         self.horas = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.horas.setSpacing(16)
         self.atualizado = RotuloCompacto('coord_meta')
-        self.horas.addWidget(self.atualizado, 1)
+        # A data de atualização pede a largura inteira e a consulta recebe a sobra.
+        self.horas.addWidget(self.atualizado)
         self.consultada = RotuloCompacto('coord_meta')
         self.horas.addWidget(self.consultada, 1)
         esquerda.addLayout(self.horas)

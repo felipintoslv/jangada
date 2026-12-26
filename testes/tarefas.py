@@ -28,10 +28,10 @@ import uuid
 from unittest.mock import patch
 from PyQt6.QtCore import QProcess, QTimer, Qt
 from PyQt6.QtNetwork import QLocalServer
-from PyQt6.QtGui import QTextDocument, QKeySequence
+from PyQt6.QtGui import QContextMenuEvent, QKeySequence, QTextDocument
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QLineEdit, QMessageBox,
-                             QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+                             QMenu, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 import dados
 import janela
 import aparencia
@@ -6499,6 +6499,71 @@ while not (pasta / 'parar-clientes').exists():
                                          rotulo.contentsRect().width())
                     self.assertEqual(rotulo.accessibleDescription(), texto)
                     self.assertIn('&lt;b&gt;Texto longo&lt;/b&gt;', rotulo.toolTip())
+
+    def test_coordenadores_priorizam_a_data_de_atualizacao(self):
+        self.coordenador_falso()
+        horario = datetime(2026, 12, 26, 17, 43).astimezone().isoformat()
+        self.coordenadores_onde_parou(self.registro_coordenador('horta', atualizado=horario))
+        coluna = self.carregar_coordenadores()
+        j = self.janela
+        j.show()
+        j.mostrar_coordenadores()
+        for largura, altura in ((1080, 700), (1280, 900)):
+            with self.subTest(largura=largura):
+                j.resize(largura, altura)
+                assentar()
+                self.assertEqual(coluna.atualizado.text(), 'Atualizado em 26/12/2026 17:43')
+        coluna.atualizado.definir('Atualizado em ' + 'data longa ' * 100)
+        coluna.consultada.definir('Última consulta válida: ' + 'data longa ' * 100)
+        assentar()
+        self.assertTrue(coluna.atualizado.text().endswith('…'))
+        self.assertTrue(coluna.consultada.text().endswith('…'))
+
+    def test_ultima_linha_copia_texto_inteiro_ou_selecao_parcial(self):
+        coluna = self.carregar_exemplo_da_previa()
+        j = self.janela
+        j.resize(1080, 700)
+        j.show()
+        j.mostrar_coordenadores()
+        rotulo = coluna.ultima
+        prefixo = 'Última linha: '
+        parcial = '<b>saída literal</b>'
+        texto = prefixo + parcial + ' trecho longo ' * 100
+        rotulo.definir(texto)
+        rotulo.setFocus()
+        assentar()
+        self.assertTrue(rotulo.text().endswith('…'))
+
+        def copiar_pelo_menu():
+            menus = []
+
+            def clicar_em_copiar():
+                menu = APP.activePopupWidget()
+                if isinstance(menu, QMenu):
+                    menus.append(menu)
+                    QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
+                                     pos=menu.actionGeometry(menu.actions()[0]).center())
+                    menu.close()
+
+            QTimer.singleShot(0, clicar_em_copiar)
+            ponto = rotulo.rect().center()
+            APP.sendEvent(rotulo, QContextMenuEvent(QContextMenuEvent.Reason.Keyboard,
+                                                   ponto, rotulo.mapToGlobal(ponto)))
+            self.assertEqual(len(menus), 1)
+
+        for copiar in (lambda: QTest.keySequence(rotulo, QKeySequence.StandardKey.Copy), copiar_pelo_menu):
+            for inteira in (True, False):
+                with self.subTest(canal=copiar.__name__, inteira=inteira):
+                    if inteira:
+                        QTest.keySequence(rotulo, QKeySequence.StandardKey.SelectAll)
+                        self.assertEqual(rotulo.selectedText(), rotulo.text())
+                    else:
+                        rotulo.setSelection(len(prefixo), len(parcial))
+                    esperado = texto if inteira else parcial
+                    APP.clipboard().setText('anterior')
+                    copiar()
+                    self.assertEqual(APP.clipboard().text(), esperado)
+                    self.assertFalse(APP.clipboard().mimeData().hasHtml())
 
     def test_modo_baixo_entra_e_sai_pelo_limite_de_640(self):
         j = self.janela
