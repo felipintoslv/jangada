@@ -3101,14 +3101,14 @@ while not (pasta / 'parar-clientes').exists():
         for parte in ('agy principal: Argon 62%, Gemini 80%',
                       'agy reserva: Argon sem dado (conta sem confiança)',
                       'Codex: 15%', f'abaixo de 20% (renova {renova})',
-                      'Claude: não medido aqui', f'lido às {lido}',
-                      'jangada-router cotas --atualizar --permitir-remoto'):
+                      'Claude: não medido aqui', f'lido às {lido}'):
             self.assertIn(parte, texto)
         self.assertEqual(texto.count('abaixo de 20%'), 1)
         self.assertLess(texto.index('agy principal'), texto.index('agy reserva'))
         self.assertLess(texto.index('agy reserva'), texto.index('Codex'))
         self.assertLess(texto.index('Codex'), texto.index('Claude'))
-        self.assertEqual(central.faixa_cotas.toolTip(), texto)
+        self.assertNotIn('jangada-router cotas', texto)
+        self.assertIn('jangada-router cotas --atualizar --permitir-remoto', central.faixa_cotas.toolTip())
         self.assertTrue(central.faixa_cotas.isVisible())
         self.assertLessEqual(central.faixa_cotas.mapTo(central, central.faixa_cotas.rect().bottomLeft()).y(),
                              central.cartoes['aguardando'].mapTo(central, central.cartoes['aguardando'].rect().topLeft()).y())
@@ -3503,7 +3503,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(simulada.cotas.repeticao.isActive())
         self.assertEqual(simulada.faixa_cotas.toolTip(), 'Cotas: sem dado (a simulação não consulta o Core)')
 
-    def test_faixa_cabe_em_duas_linhas_e_deixa_o_texto_inteiro_na_dica(self):
+    def test_faixa_cabe_em_uma_linha_e_deixa_o_texto_inteiro_na_dica(self):
         self.consultar_cotas(self.janela, 'ok', self.cotas_dos_provedores())
         completo = self.janela.faixa_cotas.toolTip()
         sem_dado = self.cotas_dos_provedores()
@@ -3518,9 +3518,10 @@ while not (pasta / 'parar-clientes').exists():
                         self.consultar_cotas(self.janela, 'ok', cotas)
                         APP.processEvents()
                         faixa = self.janela.faixa_cotas
-                        self.assertLessEqual(faixa.height(), 2 * faixa.fontMetrics().lineSpacing() + 12)
+                        self.assertLessEqual(faixa.height(), faixa.fontMetrics().lineSpacing() + 12)
                         self.assertLessEqual(len(self.faixa_visivel(self.janela)), len(faixa.toolTip()))
-                        self.assertIn('Codex', self.faixa_visivel(self.janela))
+                        self.assertIn('Codex', faixa.toolTip())
+                        self.assertNotIn('jangada-router cotas', self.faixa_visivel(self.janela))
                         self.assertGreaterEqual(faixa.geometry().left(), 0)
                         self.assertLessEqual(faixa.geometry().right(), self.janela.width())
                         self.assertTrue(self.janela.centralWidget().rect().contains(self.janela.status.geometry()))
@@ -6436,6 +6437,29 @@ while not (pasta / 'parar-clientes').exists():
                 [(p.geometry().getRect(), p.isVisible()) for p in pecas], j.faixa_cotas.text(),
                 [c.titulo.text() for c in j.cartoes.values()], j.abas.minimumHeight())
 
+    def test_topo_alto_com_cotas_longas(self):
+        j = self.janela
+        j.resize(1280, 900)
+        j.show()
+        bruto = self.cotas_dos_provedores()
+        for i in range(10):
+            extra = dict(bruto['provedores'][0], conta=f'conta-{i}')
+            bruto['provedores'].append(extra)
+        self.consultar_cotas(j, 'ok', bruto)
+        assentar()
+        self.assertTrue(48 <= j.resumo.height() <= 52)
+        self.assertEqual(j.cartoes['aguardando'].numero.font().pixelSize(), 20)
+        # A base sem Inter tem um cabeçalho 5 px mais alto e uma faixa de cotas 2 px mais alta.
+        from PyQt6.QtGui import QFontInfo
+        limite = 178 if QFontInfo(j.marca.font()).family() == 'Inter' else 185
+        self.assertLessEqual(j.centrais.mapTo(j, j.centrais.rect().topLeft()).y(), limite)
+        self.assertFalse(j.faixa_cotas.wordWrap())
+        self.assertLessEqual(j.faixa_cotas.height(), j.faixa_cotas.fontMetrics().lineSpacing() + 12)
+        texto = self.faixa_visivel(j)
+        self.assertIn('abaixo de 20%', texto)
+        self.assertNotIn('jangada-router cotas', texto)
+        self.assertIn('jangada-router cotas', j.faixa_cotas.toolTip())
+
     def test_rotulos_compactos_dos_coordenadores_usam_13_px_e_reticencias(self):
         coluna = self.carregar_exemplo_da_previa()
         j = self.janela
@@ -6471,7 +6495,7 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertEqual((margens.top(), margens.bottom()), (8, 8) if baixo else (12, 12))
                 self.assertEqual(j.layout_principal.spacing(), 6 if baixo else 12)
                 self.assertEqual(j.layout_principal.indexOf(j.comandos) < 0, baixo)
-                self.assertEqual(j.faixa_cotas.wordWrap(), not baixo)
+                self.assertFalse(j.faixa_cotas.wordWrap())
                 self.assertEqual(j.mais_comandos.isVisible(), baixo)
                 self.assertEqual(j.abas.minimumHeight(), 160 if baixo else 200 if altura < 650 else 250)
                 for cartao in j.cartoes.values():
@@ -6666,13 +6690,11 @@ while not (pasta / 'parar-clientes').exists():
         # Estreita demais para o texto mais curto: corta com reticências e a dica continua inteira.
         from cotas import FaixaCotas
         faixa = FaixaCotas()
-        faixa.uma_linha(True)
         faixa.resize(160, 30)
         faixa.mostrar([[('Cotas: ', False), ('menor 3% (Codex) · 2 sem dado · detalhes na dica', False)]])
         self.assertTrue(faixa.texto_visivel().endswith('…'))
         self.assertEqual(faixa.toolTip(), 'Cotas: menor 3% (Codex) · 2 sem dado · detalhes na dica')
-        faixa.uma_linha(False)
-        self.assertEqual(faixa.texto_visivel(), faixa.toolTip())
+
 
     def test_mais_comandos_em_janela_baixa_e_estreita(self):
         j = self.janela

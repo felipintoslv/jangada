@@ -842,7 +842,6 @@ class Janela(QMainWindow):
         self.mais_comandos.setVisible(recolher)
         self.comandos.layout().invalidate()
         self.topo.invalidate()
-        self.faixa_cotas.uma_linha(baixo)
         self.resumo.compactar(baixo)
         self.coordenadores.definir_baixo(baixo)
         estreita = self.width() < 1360

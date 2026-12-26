@@ -11,7 +11,7 @@ import json
 import math
 import re
 
-from PyQt6.QtCore import QObject, QProcess, QRect, QTimer, Qt
+from PyQt6.QtCore import QObject, QProcess, QTimer, Qt
 from PyQt6.QtWidgets import QLabel, QSizePolicy
 from dados import LIMITE, NOME, comando_disponivel
 from visual.fichas import ICONES
@@ -439,11 +439,7 @@ def resumo_cotas(cotas, motivo='', consultando=False):
 
 
 class FaixaCotas(QLabel):
-    """Linha fixa com as cotas; escolhe o texto mais completo que cabe em duas linhas.
-
-    Em janela baixa (`uma_linha`), cabe em uma linha só; se nem o texto mais curto couber,
-    ele é cortado com reticências. A dica guarda sempre o texto mais completo.
-    """
+    """Cotas em uma linha, com o texto completo e o comando de atualização na dica."""
 
     PADDING = 28  # padding horizontal e borda esquerda do estilo
 
@@ -451,30 +447,18 @@ class FaixaCotas(QLabel):
         super().__init__()
         self.setObjectName('faixa_cotas')
         self.setTextFormat(Qt.TextFormat.RichText)
-        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setAccessibleName('Cotas dos provedores')
         self.opcoes = [[('Cotas: consultando', False)]]
         self.cor = None
         self.indice = None
-        self.linhas = 2
         self.cortado = False
-        self.setText('Cotas: consultando')
-
-    def uma_linha(self, ligar):
-        linhas = 1 if ligar else 2
-        if linhas == self.linhas:
-            return
-        self.linhas = linhas
-        self.setWordWrap(not ligar)
-        # Sem quebra, o rótulo pediria a largura do texto inteiro e travaria a janela. A política
-        # é alterada, não trocada: setWordWrap guarda nela a altura pela largura.
-        politica = self.sizePolicy()
-        politica.setHorizontalPolicy(QSizePolicy.Policy.Ignored if ligar else QSizePolicy.Policy.Preferred)
-        self.setSizePolicy(politica)
-        self.ajustar(True)
+        self.mostrar(self.opcoes)
 
     def mostrar(self, opcoes):
-        self.opcoes = opcoes
+        self.setToolTip(plano_de(opcoes[0]))
+        self.opcoes = [[(texto.replace(ATUALIZAR_COTA, 'Atualizar: veja a dica.'), alerta)
+                       for texto, alerta in pecas] for pecas in opcoes]
         self.ajustar(True)
 
     def pintar(self, cor):
@@ -488,12 +472,7 @@ class FaixaCotas(QLabel):
         metrica = self.fontMetrics()
         largura = self.largura_util()
         for i, pecas in enumerate(self.opcoes):
-            if self.linhas == 1:
-                if metrica.horizontalAdvance(plano_de(pecas)) <= largura:
-                    return i
-                continue
-            caixa = metrica.boundingRect(QRect(0, 0, largura, 100000), Qt.TextFlag.TextWordWrap, plano_de(pecas))
-            if caixa.height() <= 2 * metrica.lineSpacing() + 1:
+            if metrica.horizontalAdvance(plano_de(pecas)) <= largura:
                 return i
         return len(self.opcoes) - 1
 
@@ -517,14 +496,13 @@ class FaixaCotas(QLabel):
     def ajustar(self, forcar=False):
         indice = self.escolher()
         escolhida = self.opcoes[indice]
-        cortada, cortado = self.cortar(escolhida) if self.linhas == 1 else (escolhida, False)
+        cortada, cortado = self.cortar(escolhida)
         if indice == self.indice and not forcar and not cortado and not self.cortado:
             return
         self.indice = indice
         self.cortado = cortado
         self.visivel = plano_de(cortada)
         self.setText(html_de(cortada, self.cor))
-        self.setToolTip(plano_de(self.opcoes[0]))
         self.setAccessibleDescription(plano_de(escolhida))
 
     def resizeEvent(self, evento):

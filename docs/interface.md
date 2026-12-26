@@ -475,7 +475,7 @@ ações, "Onde parou" e a caixa caibam sem rolar.
 
 **Janela baixa.** Abaixo de 640 pixels de altura, o topo da Central se compacta:
 comandos na linha do cabeçalho (os secundários no menu **Mais** abaixo de 1080 de
-largura), faixa de cotas em uma linha com o texto inteiro na dica e cartões de
+largura) e cartões de
 contagem como botões baixos com número, glifo e nome curto, com o nome inteiro na
 dica e no nome acessível. Nada some: cada informação e cada ação continuam a um
 clique, pelo teclado.
@@ -540,7 +540,7 @@ nulo mostra "sem dado" e o motivo: cache ausente (`sem_cache`), cache vencido
 
 Com Core sem o comando, erro, prazo esgotado, saída grande demais ou JSON inválido,
 a faixa mostra "Cotas: sem dado" e o motivo curto, sem diálogo de erro. Sempre que
-houver "sem dado", a faixa mostra como texto o comando que o dono roda no terminal:
+houver "sem dado", a dica da faixa traz o comando que o dono roda no terminal:
 `jangada-router cotas --atualizar --permitir-remoto`. A Central não roda esse comando.
 
 A consulta é `jangada-router cotas`, a mesma do diálogo Novo coordenador, uma só
@@ -568,10 +568,10 @@ usam a consulta da faixa: mudam quando a faixa muda, sem processo nem temporizad
 próprios. Cada barra tem nome acessível com o texto inteiro da linha, e a área das
 barras entra na ordem de foco depois do botão Atualizar.
 
-Em janela pequena a faixa ocupa no máximo duas linhas. Se o texto completo não
-cabe, ela usa uma forma resumida (o menor grupo de cada provedor e, por fim, a
-menor cota com a contagem de "sem dado"). A dica de ferramenta sempre traz o texto
-inteiro.
+A faixa ocupa uma linha. Se o texto completo não cabe, ela usa uma forma
+resumida, com o menor grupo de cada provedor ou a menor cota com a contagem de
+"sem dado". Se nem o resumo cabe, a linha termina em reticências. A dica guarda
+o texto inteiro.
 
 **Cota Gemini.** Ao abrir Novo coordenador, a Central usa a consulta de `jangada-router cotas`
 da faixa (uma por vez; se há uma em andamento, espera por ela e não abre outra),
