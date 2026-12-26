@@ -1,7 +1,10 @@
 """Peças da janela: rótulo cortado, botões desenhados, capa e ícone de volume."""
+import html
+
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import QAbstractButton, QLabel, QSizePolicy, QWidget
+from PyQt6.QtWidgets import (QAbstractButton, QLabel, QSizePolicy, QSlider, QStyle,
+                             QStyleOptionSlider, QWidget)
 
 
 def mistura(cor, fundo, parte):
@@ -29,7 +32,11 @@ class Rotulo(QLabel):
 
     def _cortar(self):
         largura = self.contentsRect().width()
-        self.setText(self.fontMetrics().elidedText(self._inteiro, Qt.TextElideMode.ElideRight, largura))
+        cortado = self.fontMetrics().elidedText(self._inteiro, Qt.TextElideMode.ElideRight, largura)
+        self.setText(cortado)
+        # A dica interpreta marcação e decide sozinha se há: <qt> fixa a leitura
+        # como marcação e o escape faz o conteúdo de fora aparecer literalmente.
+        self.setToolTip(f'<qt>{html.escape(self._inteiro)}</qt>' if cortado != self._inteiro else '')
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
@@ -89,7 +96,6 @@ class BotaoMidia(QAbstractButton):
         super().__init__(pai)
         self.principal = principal
         self.cores = {}
-        self._anel = False
         self.definir(simbolo, nome)
         self.setFixedSize(self.LADO, self.LADO)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -103,11 +109,6 @@ class BotaoMidia(QAbstractButton):
     def aplicar_cores(self, cores):
         self.cores = cores
         self.update()
-
-    def focusInEvent(self, evento):
-        # O anel aparece só para quem navega pelo teclado.
-        self._anel = evento.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
-        super().focusInEvent(evento)
 
     def enterEvent(self, evento):
         super().enterEvent(evento)
@@ -136,7 +137,8 @@ class BotaoMidia(QAbstractButton):
         pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
         area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         pintor.setPen(Qt.PenStyle.NoPen)
-        anel = self.hasFocus() and self._anel
+        # O clique não dá foco ao botão: quem tem foco chegou pelo teclado.
+        anel = self.hasFocus()
         if circulo is not None:
             # Com foco, um vão separa o anel do círculo: as duas cores podem ser parecidas.
             folga = 4 if anel else 0
@@ -148,6 +150,23 @@ class BotaoMidia(QAbstractButton):
             pintor.setPen(QPen(QColor(cores['texto']), 2))
             pintor.drawEllipse(area)
         pintor.end()
+
+
+class Deslizador(QSlider):
+    """Controle horizontal em que o clique no trilho vai ao ponto clicado."""
+
+    def mousePressEvent(self, evento):
+        if evento.button() == Qt.MouseButton.LeftButton:
+            opcao = QStyleOptionSlider()
+            self.initStyleOption(opcao)
+            alca = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opcao,
+                                               QStyle.SubControl.SC_SliderHandle, self)
+            x = evento.position().toPoint().x()
+            if not alca.left() <= x <= alca.right():
+                self.setValue(QStyle.sliderValueFromPosition(
+                    self.minimum(), self.maximum(), x - alca.width() // 2, self.width() - alca.width()))
+        # A alça já está sob o ponteiro: o Qt segue daqui com o arrasto.
+        super().mousePressEvent(evento)
 
 
 class Icone(QWidget):

@@ -30,14 +30,14 @@ try:
 except ImportError:
     print('PyQt6 ausente; testes do miniplayer ignorados')
     sys.exit(1 if os.environ.get('CI') else 0)
-from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, Qt,  # noqa: E402
+from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, Qt,  # noqa: E402
                           pyqtClassInfo, pyqtSignal, pyqtSlot)
 from PyQt6.QtDBus import (QDBusAbstractAdaptor, QDBusArgument, QDBusConnection,  # noqa: E402
                           QDBusVariant)
-from PyQt6.QtGui import QColor, QImage  # noqa: E402
+from PyQt6.QtGui import QColor, QImage, QTextDocument, QWheelEvent  # noqa: E402
 from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
 
 import capa  # noqa: E402
 import dados  # noqa: E402
@@ -268,6 +268,49 @@ def testar_capa():
     conferir('só a capa atual chega', [e for e, _ in recebidas] == [CAPA_B])
 
 
+REGRAS = r"""
+local gancho
+local MINI, OUTRA = { class = "org.jangada.miniplayer" }, { class = "firefox" }
+local ativa, focos = nil, {}
+j = { opcional = function() end }
+hl = {
+  window_rule = function() end,
+  on = function(evento, f) assert(evento == "workspace.active" and not gancho); gancho = f end,
+  get_active_window = function() return ativa end,
+  dispatch = function(d) table.insert(focos, d.window) end,
+  dsp = { focus = function(t) return t end },
+}
+dofile(arg[1])
+local function caso(nome, janela, ws, esperado)
+  ativa, focos = janela, {}
+  gancho(ws)
+  local certo = focos[1] == esperado and #focos == (esperado and 1 or 0)
+  print((certo and "certo " or "errado ") .. nome)
+end
+caso("devolve o foco do miniplayer", MINI, { last_window = OUTRA }, OUTRA)
+caso("não mexe com outra janela ativa", OUTRA, { last_window = MINI }, nil)
+caso("não mexe entre janelas comuns", OUTRA, { last_window = { class = "x" } }, nil)
+caso("área vazia", MINI, {}, nil)
+caso("última janela é o miniplayer", MINI, { last_window = MINI }, nil)
+caso("nenhuma janela ativa", nil, { last_window = OUTRA }, nil)
+caso("sem área", MINI, nil, nil)
+"""
+
+
+def testar_gancho(tmp):
+    lua = shutil.which('lua5.4') or shutil.which('lua')
+    if not lua:
+        print('pulado: lua ausente; faltou o gancho de foco do Hyprland')
+        return
+    (tmp / 'gancho.lua').write_text(REGRAS)
+    saida = subprocess.run([lua, str(tmp / 'gancho.lua'), str(repo / 'hyprland/regras.lua')],
+                           capture_output=True, text=True, timeout=20)
+    linhas = saida.stdout.splitlines()
+    conferir('gancho de foco roda nos sete casos', saida.returncode == 0 and len(linhas) == 7)
+    for linha in linhas:
+        conferir('gancho de foco: ' + linha.split(' ', 1)[1], linha.startswith('certo '))
+
+
 # Parte 2: dentro do dbus-run-session.
 
 @pyqtClassInfo('D-Bus Interface', mpris.PROPRIEDADES)
@@ -492,6 +535,127 @@ def testar_janela(tmp):
     janela.hide()
 
 
+def ativar(janela):
+    janela.activateWindow()
+    return esperar(janela.isActiveWindow)
+
+
+def testar_teclado():
+    """Foco, teclas, volume pelo mouse, dicas e largura da barra."""
+    monitor = mpris.Monitor(QDBusConnection.sessionBus())
+    janela = modulo.Miniplayer(monitor, capa.BuscaCapa(gerente=GerenteFalso()))
+    falso = ReprodutorFalso('teclas', Metadata={'xesam:title': 't', 'mpris:length': 700_000_000})
+    outra = QWidget()
+    outra.show()
+    janela.show()
+    esperar(lambda: janela.titulo.accessibleName() == 't')
+
+    def espaco():
+        falso.comandos.clear()
+        QTest.keyClick(janela.focusWidget() or janela, Qt.Key.Key_Space)
+        QTest.qWait(150)
+        return list(falso.comandos)
+
+    def com_anel(botao):
+        """Compara com o mesmo botão desenhado sem foco."""
+        com = botao.grab().toImage()
+        foco = janela.focusWidget()
+        janela.setFocus()
+        sem = botao.grab().toImage()
+        foco.setFocus(Qt.FocusReason.TabFocusReason)
+        return com != sem
+
+    # Ativada de novo já com os botões ligados: é quando o Qt escolhe um foco.
+    conferir('janela ativa', ativar(outra) and ativar(janela) and janela.anterior.isEnabled())
+    conferir('ao ativar, o foco é neutro', janela.focusWidget() is janela)
+    conferir('Espaço logo após ativar não envia comando', espaco() == [])
+    QTest.mouseClick(janela.alternar_musica, Qt.MouseButton.LeftButton)
+    esperar(lambda: falso.comandos)
+    conferir('Espaço após um clique não envia comando', espaco() == [])
+    QTest.keyClick(janela, Qt.Key.Key_Tab)
+    conferir('Tab escolhe o primeiro botão, com anel', janela.anterior.hasFocus() and com_anel(janela.anterior))
+    conferir('Espaço envia o comando do botão com anel', espaco() == ['Previous'])
+    QTest.keyClick(janela.anterior, Qt.Key.Key_Tab)
+    conferir('outro Tab, outro botão', janela.alternar_musica.hasFocus() and espaco() == ['PlayPause'])
+    ativar(outra)
+    conferir('em outra janela, o botão perde o foco', not janela.alternar_musica.hasFocus())
+    ativar(janela)
+    conferir('ao voltar, o botão escolhido tem o anel',
+             janela.alternar_musica.hasFocus() and com_anel(janela.alternar_musica))
+    falso.mudar(CanPlay=False, CanPause=False)
+    esperar(lambda: not janela.alternar_musica.isEnabled())
+    conferir('botão em foco que é desligado devolve o foco neutro',
+             janela.focusWidget() is janela and espaco() == [])
+    falso.mudar(CanPlay=True, CanPause=True)
+    janela.proxima.setFocus(Qt.FocusReason.TabFocusReason)
+    janela.alternar()
+    janela.alternar()
+    ativar(janela)
+    conferir('ao reaparecer, o foco volta a ser neutro', janela.focusWidget() is janela and espaco() == [])
+
+    # Volume.
+    volume = janela.volume
+    meio = volume.height() // 2
+    esperar(volume.isEnabled)
+    for parte in (0.9, 0.2):
+        x = round(6 + (volume.width() - 12) * parte)
+        falso.comandos.clear()
+        QTest.mouseClick(volume, Qt.MouseButton.LeftButton, pos=QPoint(x, meio))
+        conferir(f'clique no trilho vai a {parte:.0%}', abs(volume.value() - parte * 100) <= 2
+                 and esperar(lambda: ('Volume', volume.value() / 100) in falso.comandos))
+    esperar(lambda: not monitor.atual.ajustando_volume)
+    falso.mudar(Volume=0.5)
+    esperar(lambda: volume.value() == 50)
+    centro = QPointF(volume.width() / 2, meio)
+    for giro, valor in ((120, 55), (-120, 50)):
+        QApplication.sendEvent(volume, QWheelEvent(
+            centro, volume.mapToGlobal(centro), QPoint(), QPoint(0, giro), Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+        conferir(f'roda leva o volume a {valor}', volume.value() == valor)
+    for tecla, valor in ((Qt.Key.Key_Right, 55), (Qt.Key.Key_Left, 50)):
+        QTest.keyClick(volume, tecla)
+        conferir(f'seta leva o volume a {valor}', volume.value() == valor)
+    esperar(lambda: not monitor.atual.ajustando_volume)
+    falso.mudar(Volume=0.6)
+    conferir('dica do volume com o valor',
+             esperar(lambda: volume.toolTip() == 'Volume do reprodutor: 60%'))
+    falso.mudar(Volume='x')
+    conferir('sem volume, dica sem valor', esperar(lambda: volume.toolTip() == 'Volume do reprodutor'))
+
+    # Dica do texto cortado.
+    recursos = []
+
+    class Documento(QTextDocument):
+        def loadResource(self, tipo, url):
+            recursos.append(url.toString())
+            return None
+
+    hostil = '<b>oi</b> &amp; "x" <img src=file:///etc/passwd> ' + 'fim ' * 20
+    falso.mudar(Metadata={'xesam:title': hostil, 'xesam:artist': ['a & b']})
+    esperar(lambda: janela.artista.text() == 'a & b')
+    dica = janela.titulo.toolTip()
+    documento = Documento()
+    documento.setHtml(dica)
+    documento.setTextWidth(200)
+    conferir('dica mostra o texto inteiro, com a marcação literal', Qt.mightBeRichText(dica)
+             and documento.toPlainText() == hostil.strip())
+    conferir('dica não carrega recurso', not recursos and '<img' not in dica)
+    conferir('texto que cabe não tem dica', janela.artista.toolTip() == '')
+
+    # Largura da barra.
+    larguras = set()
+    for segundos in (5, 65, 599, 600, 690):
+        falso.props['Position'] = segundos * 1_000_000
+        falso.mudar(Metadata={'xesam:title': 't', 'mpris:length': 700_000_000}, Position=segundos * 1_000_000)
+        esperar(lambda: janela.decorrido.text() == dados.relogio(segundos))
+        QTest.qWait(30)
+        larguras.add(janela.barra.width())
+    conferir('a barra não muda de largura com o tempo', len(larguras) == 1)
+    janela.hide()
+    outra.close()
+    falso.sair()
+
+
 def testar_comando(tmp):
     """O comando de verdade: uma instância só, alternar e nenhuma escrita."""
     comando = [str(repo / 'bin/jangada-miniplayer')]
@@ -584,6 +748,7 @@ def principal():
             conferir('barramento próprio acessível', False)
             return
         testar_janela(tmp)
+        testar_teclado()
         testar_comando(tmp)
         return
     with tempfile.TemporaryDirectory(prefix='jangada-miniplayer-') as nome:
@@ -594,6 +759,7 @@ def principal():
         testar_escolha()
         testar_cores(tmp)
         testar_capa()
+        testar_gancho(tmp)
         lancador = shutil.which('dbus-run-session')
         if lancador and subprocess.run([lancador, '--', 'true'], capture_output=True).returncode == 0:
             codigo = subprocess.run([lancador, '--', sys.executable, __file__, '--barramento', nome]).returncode

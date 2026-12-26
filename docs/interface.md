@@ -159,8 +159,17 @@ Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
 ordem é o qobine, depois o que está tocando, depois o primeiro disponível. No
 empate fica o que já está na tela, para que pausar não troque de reprodutor.
 O `playerctld` é ignorado porque repete outro da lista. Sem reprodutor,
-ou com ele parado e sem faixa, aparece "Nada tocando". Um botão fica desligado quando o reprodutor não aceita
-o comando. A barra de posição é só leitura.
+ou com ele parado e sem faixa, aparece "Nada tocando". Um botão fica desligado
+quando o reprodutor não aceita o comando. A barra de posição é só leitura.
+
+**Teclado e mouse.** A janela abre sem botão em foco: Tab escolhe um, que ganha
+um anel, e Espaço o aciona. No volume, o clique vai ao ponto do trilho, e a roda
+e as setas andam 5. Título, artista ou álbum cortado aparece inteiro na dica.
+
+**Foco e posição.** Ao trocar de área de trabalho, o foco volta à última janela
+da área, para que `SUPER + W` não feche o miniplayer; numa área vazia ele pode
+ficar com o foco. Se a resolução mudar com a janela aberta, esconder e mostrar a
+recoloca no canto. Uma posição arrastada não é guardada.
 
 **Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de
 até 5 MB e 3000 por 3000 pixels, e fica só em memória. Fora disso aparece uma

@@ -16,14 +16,14 @@ if _PASTA not in sys.path:
 
 from PyQt6.QtCore import QObject, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
 from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection, QDBusMessage  # noqa: E402
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar, QSlider,  # noqa: E402
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
                              QVBoxLayout, QWidget)
 
 from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
 from mpris import PRAZO, Monitor  # noqa: E402
-from pecas import BotaoMidia, Capa, Icone, Rotulo, mistura  # noqa: E402
+from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, mistura  # noqa: E402
 
 CLASSE = 'org.jangada.miniplayer'
 SERVICO = 'org.jangada.Miniplayer'
@@ -41,6 +41,11 @@ class Miniplayer(QWidget):
         self.setWindowTitle('Miniplayer Jangada')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        # A dica precisa aparecer também com a janela sem foco.
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+        # O foco neutro é a própria janela: sem ela aceitar foco, o Qt o põe no
+        # primeiro botão ao ativar, e Espaço mandaria um comando sem aviso.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setFixedSize(LARGURA, ALTURA + FaixaAnimacao.ALTURA)
         self._montar()
         self.aplicar_cores()
@@ -62,9 +67,8 @@ class Miniplayer(QWidget):
         self.alternar_musica = BotaoMidia('tocar', 'Tocar', principal=True)
         self.proxima = BotaoMidia('proxima', 'Próxima faixa')
         self.icone_volume = Icone('volume')
-        self.volume = QSlider(Qt.Orientation.Horizontal, maximum=100, pageStep=10)
+        self.volume = Deslizador(Qt.Orientation.Horizontal, maximum=100, singleStep=5, pageStep=5)
         self.volume.setAccessibleName('Volume do reprodutor')
-        self.volume.setToolTip('Volume do reprodutor')
 
         self.anterior.clicked.connect(lambda: self._comandar('Previous'))
         self.alternar_musica.clicked.connect(lambda: self._comandar('PlayPause'))
@@ -151,18 +155,25 @@ class Miniplayer(QWidget):
         self.album.definir(faixa.album)
         self._mostrar_tempo(estado)
 
-        self.anterior.setEnabled(estado.pode_anterior)
-        self.proxima.setEnabled(estado.pode_proxima)
-        self.alternar_musica.setEnabled(estado.pode_alternar)
+        self._ligar(self.anterior, estado.pode_anterior)
+        self._ligar(self.proxima, estado.pode_proxima)
+        self._ligar(self.alternar_musica, estado.pode_alternar)
         self.alternar_musica.definir(*(('pausar', 'Pausar') if estado.tocando else ('tocar', 'Tocar')))
 
-        self.volume.setEnabled(estado.pode_volume)
+        self._ligar(self.volume, estado.pode_volume)
         if not (self.volume.isSliderDown() or (atual and atual.ajustando_volume)):
             self.volume.blockSignals(True)
             self.volume.setValue(round((estado.volume or 0.0) * 100))
             self.volume.blockSignals(False)
+        self._dica_do_volume()
         self._pintar_volume()
         self._atualizar_capa(faixa.capa)
+
+    def _ligar(self, peca, ligada):
+        # O Qt passaria o foco da peça desligada ao botão seguinte.
+        if not ligada and self.focusWidget() is peca:
+            self.setFocus()
+        peca.setEnabled(ligada)
 
     def _mostrar_tempo(self, estado):
         posicao, duracao = estado.posicao, estado.faixa.duracao
@@ -170,6 +181,8 @@ class Miniplayer(QWidget):
             posicao = min(posicao, duracao)
         self.decorrido.setText(relogio(posicao))
         self.duracao.setText(relogio(duracao))
+        # Sem a reserva, a barra encolheria quando o decorrido ganha dígitos.
+        self.decorrido.setMinimumWidth(self.duracao.sizeHint().width())
         self.decorrido.setAccessibleName(f'Tempo decorrido: {relogio(posicao)}')
         self.duracao.setAccessibleName(f'Duração: {relogio(duracao)}')
         self.barra.setValue(round(1000 * posicao / duracao) if posicao is not None and duracao else 0)
@@ -191,7 +204,12 @@ class Miniplayer(QWidget):
         if self.monitor.atual:
             self.monitor.atual.comandar(metodo)
 
+    def _dica_do_volume(self):
+        valor = f': {self.volume.value()}%' if self.volume.isEnabled() else ''
+        self.volume.setToolTip(f'Volume do reprodutor{valor}')
+
     def _volume_mudou(self, valor):
+        self._dica_do_volume()
         if self.monitor.atual:
             self.monitor.atual.definir_volume(valor / 100)
 
@@ -202,6 +220,7 @@ class Miniplayer(QWidget):
         super().showEvent(evento)
         if evento.spontaneous():
             return
+        self.setFocus()
         self.aplicar_cores()
         self.monitor.definir_visivel(True)
         if self.capa.imagem is None:

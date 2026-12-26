@@ -43,6 +43,18 @@ hl.window_rule({
   no_initial_focus = true,
 })
 
+-- A janela fixada acompanha a troca de área e pode ficar com o foco, e aí
+-- SUPER + W fecharia o miniplayer. O foco volta à última janela da área; na
+-- área vazia ele fica. no_focus não serve: os cliques deixariam de chegar.
+hl.on("workspace.active", function(ws)
+  local ultima = ws and ws.last_window
+  if not ultima or ultima.class == "org.jangada.miniplayer" then return end
+  local ativa = hl.get_active_window()
+  if ativa and ativa.class == "org.jangada.miniplayer" then
+    hl.dispatch(hl.dsp.focus({ window = ultima }))
+  end
+end)
+
 -- Janelas de agentes e do Jangada Core: borda de outra cor para distinguir
 -- dos terminais comuns.
 hl.window_rule({
