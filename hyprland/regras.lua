@@ -44,15 +44,24 @@ hl.window_rule({
 })
 
 -- A janela fixada acompanha a troca de área e pode ficar com o foco, e aí
--- SUPER + W fecharia o miniplayer. O foco volta à última janela da área; na
--- área vazia ele fica. no_focus não serve: os cliques deixariam de chegar.
+-- SUPER + W fecharia o miniplayer. O foco volta à janela da área usada por
+-- último; na área vazia ele fica. ws.last_window não serve: depois de um clique
+-- no miniplayer, ela é o próprio miniplayer ou vem vazia. no_focus também não:
+-- os cliques deixariam de chegar.
 hl.on("workspace.active", function(ws)
-  local ultima = ws and ws.last_window
-  if not ultima or ultima.class == "org.jangada.miniplayer" then return end
-  local ativa = hl.get_active_window()
-  if ativa and ativa.class == "org.jangada.miniplayer" then
-    hl.dispatch(hl.dsp.focus({ window = ultima }))
+  local mini = "org.jangada.miniplayer"
+  local ativa = ws and hl.get_active_window()
+  if not ativa or ativa.class ~= mini then return end
+  local alvo, menor
+  for _, w in ipairs(ws:get_windows() or {}) do
+    -- 0 é o foco mais recente; sem histórico, a janela fica por último.
+    local ordem = w.focus_history_id or -1
+    if ordem < 0 then ordem = math.huge end
+    if w.class ~= mini and w.mapped and not w.hidden and (not alvo or ordem < menor) then
+      alvo, menor = w, ordem
+    end
   end
+  if alvo then hl.dispatch(hl.dsp.focus({ window = alvo })) end
 end)
 
 -- Janelas de agentes e do Jangada Core: borda de outra cor para distinguir

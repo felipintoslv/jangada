@@ -270,7 +270,17 @@ def testar_capa():
 
 REGRAS = r"""
 local gancho
-local MINI, OUTRA = { class = "org.jangada.miniplayer" }, { class = "firefox" }
+local function janela(classe, ordem, extra)
+  local w = { class = classe, focus_history_id = ordem, mapped = true, hidden = false }
+  for k, v in pairs(extra or {}) do w[k] = v end
+  return w
+end
+local function area(...)
+  local lista = { ... }
+  return { last_window = lista[1], get_windows = function() return lista end }
+end
+local MINI = janela("org.jangada.miniplayer", 0)
+local A, B = janela("terminal", 2), janela("terminal", 1)
 local ativa, focos = nil, {}
 j = { opcional = function() end }
 hl = {
@@ -281,18 +291,26 @@ hl = {
   dsp = { focus = function(t) return t end },
 }
 dofile(arg[1])
-local function caso(nome, janela, ws, esperado)
-  ativa, focos = janela, {}
+local function caso(nome, atual, ws, esperado)
+  ativa, focos = atual, {}
   gancho(ws)
   local certo = focos[1] == esperado and #focos == (esperado and 1 or 0)
   print((certo and "certo " or "errado ") .. nome)
 end
-caso("devolve o foco do miniplayer", MINI, { last_window = OUTRA }, OUTRA)
-caso("não mexe com outra janela ativa", OUTRA, { last_window = MINI }, nil)
-caso("não mexe entre janelas comuns", OUTRA, { last_window = { class = "x" } }, nil)
-caso("área vazia", MINI, {}, nil)
-caso("última janela é o miniplayer", MINI, { last_window = MINI }, nil)
-caso("nenhuma janela ativa", nil, { last_window = OUTRA }, nil)
+caso("miniplayer mais recente que o terminal", MINI, area(MINI, A), A)
+caso("dois terminais, vence o mais recente", MINI, area(MINI, A, B), B)
+caso("a ordem da lista não importa", MINI, area(B, A, MINI), B)
+caso("área vazia", MINI, area(), nil)
+caso("área só com o miniplayer", MINI, area(MINI), nil)
+caso("janela oculta não recebe o foco", MINI, area(janela("x", 1, { hidden = true }), A), A)
+caso("janela não mapeada não recebe o foco", MINI, area(janela("x", 1, { mapped = false }), A), A)
+caso("só janela oculta", MINI, area(janela("x", 1, { hidden = true })), nil)
+caso("sem histórico, a janela fica por último", MINI, area(janela("x", nil), janela("y", -1), A), A)
+local solta = janela("x", nil)
+caso("só janela sem histórico", MINI, area(solta, MINI), solta)
+caso("lista ausente", MINI, { get_windows = function() end }, nil)
+caso("não mexe com outra janela ativa", A, area(B, MINI), nil)
+caso("nenhuma janela ativa", nil, area(A), nil)
 caso("sem área", MINI, nil, nil)
 """
 
@@ -306,7 +324,7 @@ def testar_gancho(tmp):
     saida = subprocess.run([lua, str(tmp / 'gancho.lua'), str(repo / 'hyprland/regras.lua')],
                            capture_output=True, text=True, timeout=20)
     linhas = saida.stdout.splitlines()
-    conferir('gancho de foco roda nos sete casos', saida.returncode == 0 and len(linhas) == 7)
+    conferir('gancho de foco roda em todos os casos', saida.returncode == 0 and len(linhas) == REGRAS.count('\ncaso('))
     for linha in linhas:
         conferir('gancho de foco: ' + linha.split(' ', 1)[1], linha.startswith('certo '))
 
