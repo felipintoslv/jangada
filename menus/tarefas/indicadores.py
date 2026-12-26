@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLa
                              QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 from cotas import linhas_de_barras, resumo_cotas, texto_sem_barras
-from dados import LIMITE, NOME, comando_disponivel
+from dados import LIMITE, NOME, comando_disponivel, do_modo
 
 COMANDO = 'jangada-indicadores'
 SEM_DADO = 'sem dado'
@@ -35,6 +35,18 @@ def texto(valor, limite=200):
         return SEM_DADO
     limpo = CONTROLE.sub('', valor)[:limite]
     return limpo or SEM_DADO
+
+
+def resultado(valor, registro):
+    """Texto do resultado de uma rodada ou tarefa; o desconhecido aparece como veio."""
+    # Comparação exata: APROVADO_PROVEDOR_UNICO, do parecer, contém APROVADO.
+    rotulo = 'aprovada só pelo próprio provedor' if valor == 'aprovado_provedor_unico' else texto(valor)
+    return f'{rotulo} (não é independente)' if do_modo(registro) else rotulo
+
+
+def ultimo_resultado(tarefa):
+    valor = tarefa.get('ultimo_resultado')
+    return SEM_DADO if texto(valor) == SEM_DADO else resultado(valor, tarefa)
 
 
 def numero(valor):
@@ -119,7 +131,7 @@ def linhas(campo, lista):
             resultado.append([texto(r.get('sessao')), texto(r.get('autor')), texto(t.get('modelo')),
                               inteiro(entrada), inteiro(saida), inteiro(t.get('cache_lido')),
                               inteiro(r.get('rodadas')), inteiro(r.get('rodadas_sessao')),
-                              texto(r.get('ultimo_resultado')), tempo(r.get('segundos_revisao')),
+                              ultimo_resultado(r), tempo(r.get('segundos_revisao')),
                               inteiro(len(delegacoes)) if isinstance(delegacoes, list) else SEM_DADO,
                               texto(t.get('motivo')) if entrada is None or saida is None else ''])
         return resultado

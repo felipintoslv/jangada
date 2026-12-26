@@ -1500,6 +1500,37 @@ class Interface(unittest.TestCase):
         QTest.keyClick(rod.tabela, Qt.Key.Key_Tab)
         self.assertIs(APP.focusWidget(), rod.parecer)
 
+    def test_rodadas_de_provedor_unico_nao_sao_independentes(self):
+        propria = 'aprovada só pelo próprio provedor'
+        nota = ' (não é independente)'
+        casos = ((dict(resultado='aprovado_provedor_unico', provedor_unico=True, resultado_texto=propria), propria + nota),
+                 (dict(resultado='aprovado_provedor_unico'), propria),
+                 (dict(resultado='revisar', provedor_unico=True), 'revisar' + nota),
+                 (dict(resultado='aprovado', provedor_unico=True), 'aprovado' + nota),
+                 (dict(resultado='aprovado', provedor_unico=None), 'aprovado' + nota),
+                 (dict(resultado='resultado_novo', provedor_unico={}), 'resultado_novo' + nota),
+                 (dict(provedor_unico=True), 'sem dado' + nota),
+                 (dict(resultado='APROVADO_PROVEDOR_UNICO'), 'APROVADO_PROVEDOR_UNICO'),
+                 (dict(resultado='aprovado_provedor_unico_x'), 'aprovado_provedor_unico_x'),
+                 (dict(resultado='resultado_novo'), 'resultado_novo'),
+                 (dict(resultado='aprovado'), 'aprovado'), (dict(resultado='revisar'), 'revisar'),
+                 (dict(resultado=['aprovado_provedor_unico']), 'sem dado'))
+        self.indicadores_falso(dict(versao=1, revisores=[], local_vs_agy=[], tarefas=[self.tarefa_indicador(
+            'projeto--um', ultimo_resultado='aprovado_provedor_unico', provedor_unico=True)]))
+        self.rodadas_falso('projeto--um', [dict(rodada=1, origem='protegida', **campos) for campos, _ in casos])
+        rod = self.abrir_rodadas()
+        self.assertEqual([linha[2] for linha in self.linhas_da_lista(rod)], [texto for _, texto in casos])
+        self.assertEqual(rod.valores['ultimo_resultado'].text(), propria + nota)
+
+    def test_ultimo_resultado_de_provedor_unico_na_sessao_encerrada(self):
+        for campos, esperado in ((dict(ultimo_resultado='aprovado_provedor_unico', provedor_unico=True),
+                                  'aprovada só pelo próprio provedor (não é independente)'),
+                                 (dict(ultimo_resultado=None, provedor_unico=True), 'sem dado'),
+                                 (dict(ultimo_resultado='aprovado'), 'aprovado')):
+            with self.subTest(campos=campos):
+                self.janela.mostrar_encerrada('projeto--velho', self.tarefa_indicador('projeto--velho', **campos))
+                self.assertIn(f'\nÚltimo resultado: {esperado}\n', self.janela.detalhes.toPlainText())
+
     def test_rodadas_lista_vazia_e_core_sem_consulta(self):
         self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]))
         self.rodadas_falso('projeto--um', [])

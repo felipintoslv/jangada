@@ -212,6 +212,12 @@ provedor corresponde aos SHA exibidos e traz o comando
 - O parecer traz `APROVADO_PROVEDOR_UNICO`, que contém `APROVADO`: compare o
   valor inteiro, nunca um pedaço do texto.
 
+**Rodadas.** `aprovado_provedor_unico` aparece como "aprovada só pelo próprio
+provedor". Rodada com o campo `provedor_unico` ganha "(não é independente)",
+qualquer que seja o resultado; "Último resultado" segue a mesma regra. Resultado
+que a Central não conhece aparece como veio (`menus/tarefas/indicadores.py`,
+`resultado` e `ultimo_resultado`).
+
 ## Uso em janela reduzida
 
 A janela tem mínimo de 700×460.

@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QPlainTextEdit, Q
                              QScrollArea, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from dados import LIMITE, NOME, comando_disponivel
 import indicadores
-from indicadores import SEM_DADO, finito, inteiro, origem, tempo, texto, tokens_da_tarefa
+from indicadores import (SEM_DADO, finito, inteiro, origem, resultado, tempo, texto, tokens_da_tarefa,
+                         ultimo_resultado)
 
 INDICADORES = 'jangada-indicadores'
 AGENTES = 'jangada-agentes'
@@ -92,7 +93,7 @@ def linha_rodada(r):
     """Textos de uma rodada na ordem de COLUNAS; campo ausente ou fora do tipo vira sem dado."""
     quando = next((r[c] for c in ('data', 'fim', 'inicio') if isinstance(r.get(c), str)), None)
     return [inteiro(r.get('rodada')) if type(r.get('rodada')) is int else SEM_DADO,
-            origem(r.get('origem')), texto(r.get('resultado')), texto(r.get('revisor'), 128),
+            origem(r.get('origem')), resultado(r.get('resultado'), r), texto(r.get('revisor'), 128),
             texto(r.get('modelo'), 128), data(quando), tempo(r.get('segundos')),
             inteiro(r.get('apontamentos')) if type(r.get('apontamentos')) is int else SEM_DADO]
 
@@ -369,7 +370,7 @@ class Rodadas(QWidget):
         r = registros[-1]
         _, entrada, saida = tokens_da_tarefa(r)
         textos = {'rodadas': inteiro(r.get('rodadas')), 'rodadas_sessao': inteiro(r.get('rodadas_sessao')),
-                  'ultimo_resultado': texto(r.get('ultimo_resultado')),
+                  'ultimo_resultado': ultimo_resultado(r),
                   'segundos_revisao': tempo(r.get('segundos_revisao')),
                   'tokens': f'{inteiro(entrada)} e {inteiro(saida)}' if entrada is not None or saida is not None
                   else SEM_DADO}

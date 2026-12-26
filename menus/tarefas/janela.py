@@ -30,7 +30,7 @@ RAIZ = Path(os.environ.get('JANGADA_PATH') or Path(__file__).absolute().parents[
 sys.path.insert(0, str(RAIZ / 'default'))
 from visual.fichas import carregar_com_diagnostico, ESTADOS, ICONES
 from operacional import Operacional
-from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa
+from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa, ultimo_resultado
 from rodadas import Rodadas, limpar
 from coordenadores import FICHA_SESSAO, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
@@ -1197,7 +1197,7 @@ class Janela(QMainWindow):
             + (f"Motivo sem consumo: {texto(t.get('motivo'))}\n" if entrada is None or saida is None else '')
             + f"\nRodadas protegidas: {inteiro(registro.get('rodadas'))}\n"
             f"Rodadas do agente: {inteiro(registro.get('rodadas_sessao'))}\n"
-            f"Último resultado: {texto(registro.get('ultimo_resultado'))}\n"
+            f"Último resultado: {ultimo_resultado(registro)}\n"
             f"Tempo de revisão: {tempo(registro.get('segundos_revisao'))}\n"
             f"Delegações: {inteiro(len(delegacoes)) if isinstance(delegacoes, list) else SEM_DADO}\n\n"
             'Tarefa, ramo e diretório: sem dado. O registro de indicadores não traz esses campos.')
