@@ -283,6 +283,7 @@ class Monitor(QObject):
         self._posicao = posicao
         self._visivel = False
         self._reprodutores = {}
+        self._guia = None
         self.atual = None
         # Antes da lista, para não perder quem entrar no meio.
         barramento.connect(DBUS, '/org/freedesktop/DBus', DBUS, 'NameOwnerChanged', self._dono_mudou)
@@ -295,6 +296,11 @@ class Monitor(QObject):
         self._visivel = visivel
         for reprodutor in self._reprodutores.values():
             reprodutor.definir_visivel(visivel)
+
+    def seguir(self, nome):
+        """Mostra o reprodutor dado, enquanto ele for conhecido; None volta à própria escolha."""
+        self._guia = nome
+        self._escolher()
 
     def _perguntar(self, metodo, argumentos, retorno):
         chamar(self._barramento, self, DBUS, '/org/freedesktop/DBus', DBUS, metodo, argumentos, retorno)
@@ -335,7 +341,10 @@ class Monitor(QObject):
     def _escolher(self):
         candidatos = [(r.nome, r.estado.tocando, not r.estado.sem_faixa)
                       for r in self._reprodutores.values() if r.pronto]
-        nome = escolher(candidatos, self.atual.nome if self.atual else None)
+        if any(nome == self._guia for nome, _, _ in candidatos):
+            nome = self._guia
+        else:
+            nome = escolher(candidatos, self.atual.nome if self.atual else None)
         self.atual = self._reprodutores.get(nome)
         for reprodutor in self._reprodutores.values():
             reprodutor.acompanhar(self._posicao and reprodutor is self.atual)

@@ -221,7 +221,9 @@ artista e álbum. Sem música escolhida o módulo some. Na barra em pé fica só
 
 O reprodutor é escolhido pela mesma regra do miniplayer. O módulo é o
 `jangada-miniplayer-barra`, um processo por barra, que recebe os avisos dos
-reprodutores pelo D-Bus, sem consulta periódica, e termina junto com ela.
+reprodutores pelo D-Bus, sem consulta periódica, e termina junto com ela. Com
+várias barras, todas mostram a escolha da primeira, que recebe os comandos; se
+ela sai, a seguinte assume.
 
 Em instalações existentes, `jangada-update` põe o módulo na cópia pessoal da
 barra, com cópia de segurança e sem mexer no resto. Um `custom/midia` que só

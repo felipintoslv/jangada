@@ -378,6 +378,57 @@ def testar_modulo():
     conferir('comando sem reprodutor não derruba o módulo', pedir('tocar').returncode == 0
              and pedir('proxima').returncode == 0 and modulo.processo.poll() is None)
 
+    # Dois empatados: 'c' toca quando a primeira barra abre e, na segunda, os
+    # dois já estão em pausa. Sozinha, ela mostraria 'a', o primeiro da lista.
+    a, c = base.ReprodutorFalso('a', PlaybackStatus='Paused'), base.ReprodutorFalso('c')
+    modulo.mostra('󰐊 c')
+    c.mudar(PlaybackStatus='Paused')
+    modulo.mostra('󰏤 c')
+    tardio = Modulo()
+    conferir('barra aberta depois, no empate, mostra o mesmo', tardio.mostra('󰏤 c') and modulo.mostra('󰏤 c'))
+    pedir('proxima')
+    conferir('e o comando vai para o que as duas mostram', esperar(lambda: c.comandos == ['Next']) and not a.comandos)
+    a.mudar(PlaybackStatus='Playing')
+    conferir('a escolha nova do dono chega à outra', modulo.mostra('󰐊 a') and tardio.mostra('󰐊 a'))
+    a.mudar(PlaybackStatus='Paused')
+    conferir('e continua igual no empate', modulo.mostra('󰏤 a') and tardio.mostra('󰏤 a'))
+    dono = interface.serviceOwner(barra.SERVICO).value()
+
+    aviso = base.QDBusMessage.createSignal(barra.OBJETO, barra.SERVICO, 'Escolha')
+    aviso.setArguments([c.nome])
+    base.QDBusConnection.sessionBus().send(aviso)
+    base.QTest.qWait(300)
+    conferir('escolha publicada por outro programa não vale', tardio.ler()[-1]['text'] == '󰏤 a')
+    terceiro = Modulo()
+    terceiro.mostra('󰏤 a')
+    c.comandos.clear()
+    modulo.processo.terminate()
+    modulo.processo.wait(10)
+    conferir('o dono sai: a seguinte da fila assume e mantém a escolha', esperar(
+        lambda: interface.serviceOwner(barra.SERVICO).value() not in ('', dono)) and tardio.mostra('󰏤 a'))
+    c.mudar(PlaybackStatus='Playing')
+    conferir('a nova dona publica a dela', tardio.mostra('󰐊 c') and terceiro.mostra('󰐊 c'))
+    c.mudar(PlaybackStatus='Paused')
+    tardio.mostra('󰏤 c')
+    quarto = Modulo()
+    conferir('inclusive para quem chega depois', quarto.mostra('󰏤 c') and terceiro.mostra('󰏤 c'))
+    base.QTest.qWait(450)
+    pedir('anterior')
+    conferir('e o comando segue a escolha dela', esperar(lambda: c.comandos == ['Previous']) and not a.comandos)
+    for parado in (tardio, terceiro, quarto):
+        parado.processo.terminate()
+        parado.processo.wait(10)
+        conferir('nada na saída de erro das barras tardias', parado.processo.stderr.read() == b'')
+    a.sair()
+    c.sair()
+    conferir('nada na saída de erro da primeira', modulo.processo.stderr.read() == b'')
+    modulo = Modulo()
+    esperar(lambda: modulo.ler())
+
+    testar_dona(base, barra, Modulo, conferir, modulo)
+    modulo = Modulo()
+    esperar(lambda: modulo.ler())
+
     # Duas saídas e o fim.
     segundo = Modulo()
     esperar(lambda: segundo.ler())
@@ -420,6 +471,41 @@ def testar_modulo():
         if processo.poll() is None:
             processo.kill()
     return base.falhas
+
+
+def testar_dona(base, barra, Modulo, conferir, modulo):
+    """O que uma barra aceita da dona do nome, com uma dona falsa."""
+    modulo.processo.terminate()
+    modulo.processo.wait(10)
+    respostas = []
+
+    @base.pyqtClassInfo('D-Bus Interface', barra.SERVICO)
+    class Dona(base.QDBusAbstractAdaptor):
+        Escolha = base.pyqtSignal(str)
+
+        @base.pyqtSlot(result=str)
+        def Atual(self):
+            respostas.append(1)
+            return base.P + 'inexistente'
+    objeto = base.QObject()
+    porta = Dona(objeto)
+    conexao = base.QDBusConnection.connectToBus(base.QDBusConnection.BusType.SessionBus, 'dona')
+    assert conexao.registerObject(barra.OBJETO, objeto) and conexao.registerService(barra.SERVICO)
+    b, a = base.ReprodutorFalso('b', PlaybackStatus='Paused'), base.ReprodutorFalso('a', PlaybackStatus='Paused')
+    segue = Modulo()
+    conferir('nome desconhecido publicado pela dona não vale', segue.mostra('󰏤 a') and respostas)
+    porta.Escolha.emit('nada')
+    porta.Escolha.emit(b.nome)
+    conferir('nome conhecido publicado por ela vale', segue.mostra('󰏤 b'))
+    b.sair()
+    conferir('se o escolhido sai, volta a própria escolha', segue.mostra('󰏤 a'))
+    base.QTest.qWait(1500)
+    conferir('a escolha é pedida uma vez só', len(respostas) == 1)
+    segue.processo.terminate()
+    conferir('e nada na saída de erro', segue.processo.stderr.read() == b'')
+    a.sair()
+    conexao.unregisterService(barra.SERVICO)
+    base.QDBusConnection.disconnectFromBus('dona')
 
 
 def principal():
