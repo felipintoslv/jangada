@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Confere os papéis de parede Crepúsculo: PNG contra o README e fontes SVG em lista fechada."""
+import hashlib
+from pathlib import Path
+import re
+import struct
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+REPO = Path(__file__).resolve().parents[1]
+PASTA = REPO / 'temas/papeis-de-parede/crepusculo'
+README = REPO / 'docs/crepusculo/README.md'
+DESENHOS = ('estratos', 'horizonte-mineral', 'prisma-noturno')
+PNGS = {f'{nome}{sufixo}.png': dimensoes
+        for nome in (*DESENHOS, 'mare-lunar')
+        for sufixo, dimensoes in (('', (3840, 2160)), ('-21x9', (5120, 2160)))}
+SVGS = {f'{nome}.svg' for nome in DESENHOS}
+
+ESPACO = '{http://www.w3.org/2000/svg}'
+NUMERO = r'-?\d+(?:\.\d+)?'
+COR = r'#[0-9A-F]{6}'
+# Todo elemento e atributo fora desta lista é recusado, e o valor precisa casar por inteiro.
+PERMITIDOS = {
+    'svg': {'viewBox': '0 0 5120 2160'},
+    'g': {'fill': COR},
+    'rect': {'fill': COR, 'x': NUMERO, 'y': NUMERO, 'width': NUMERO, 'height': NUMERO},
+    'circle': {'fill': COR, 'cx': NUMERO, 'cy': NUMERO, 'r': NUMERO},
+    'path': {'fill': COR, 'd': r'[MLHVCSQTAZ0-9 .,-]+'},
+    'polygon': {'fill': COR, 'points': rf'{NUMERO},{NUMERO}(?: {NUMERO},{NUMERO})+'},
+}
+# Recusados no texto cru, antes de o analisador XML ver o arquivo. '<!' cobre
+# DOCTYPE, ENTITY, CDATA e comentário; '&' cobre toda referência a entidade.
+PROIBIDOS = ('<!', '<?', '&', 'xmlns:', 'href', 'url(', 'style', 'data:', 'script')
+
+
+def erros_svg(caminho):
+    try:
+        texto = Path(caminho).read_bytes().decode('utf-8')
+    except UnicodeDecodeError:
+        return ['não é UTF-8']
+    erros = [f'trecho proibido: {trecho}' for trecho in PROIBIDOS if trecho in texto.lower()]
+    if erros:
+        return erros
+    try:
+        raiz = ET.fromstring(texto)
+    except ET.ParseError as erro:
+        return [f'XML inválido: {erro}']
+    if raiz.tag != ESPACO + 'svg':
+        return ['a raiz não é svg']
+    if 'viewBox' not in raiz.attrib:
+        erros.append('svg sem viewBox')
+    for elemento in raiz.iter():
+        nome = elemento.tag.removeprefix(ESPACO)
+        if elemento.tag != ESPACO + nome or nome not in PERMITIDOS:
+            erros.append(f'elemento fora da lista: {elemento.tag}')
+            continue
+        if nome == 'svg' and elemento is not raiz:
+            erros.append('svg dentro de svg')
+        for atributo, valor in elemento.attrib.items():
+            formato = PERMITIDOS[nome].get(atributo)
+            if formato is None:
+                erros.append(f'atributo fora da lista: {nome} {atributo}')
+            elif not re.fullmatch(formato, valor, re.ASCII):
+                erros.append(f'valor recusado: {nome} {atributo}="{valor}"')
+        if (elemento.text or '').strip() or (elemento.tail or '').strip():
+            erros.append(f'texto em {nome}')
+    return erros
+
+
+def somas_do_readme(texto):
+    """Devolve {arquivo: [SHA-256, ...]} das linhas da tabela de imagens."""
+    somas = {}
+    linha = (r'^\| [^|]+ \| \[([^\]]+\.png)\]'
+             r'\(\.\./\.\./temas/papeis-de-parede/crepusculo/\1\) \| `([0-9a-f]{64})` \|$')
+    for nome, soma in re.findall(linha, texto, re.MULTILINE):
+        somas.setdefault(nome, []).append(soma)
+    return somas
+
+
+def erros_png(caminho, dimensoes, somas):
+    dados = Path(caminho).read_bytes()
+    if len(dados) < 33 or dados[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
+        return ['cabeçalho PNG inválido']
+    largura, altura, bits, cor = struct.unpack('>IIBB', dados[16:26])
+    erros = []
+    if (largura, altura) != dimensoes:
+        erros.append(f'dimensões {largura} x {altura}')
+    if (bits, cor) != (8, 2):
+        erros.append(f'não é RGB de 8 bits sem transparência: bits {bits}, tipo {cor}')
+    if somas != [hashlib.sha256(dados).hexdigest()]:
+        erros.append('SHA-256 diferente do README, ausente ou repetido')
+    return erros
+
+
+class Entregues(unittest.TestCase):
+    def test_pngs(self):
+        self.assertEqual({p.name for p in PASTA.glob('*.png')}, set(PNGS))
+        somas = somas_do_readme(README.read_text(encoding='utf-8'))
+        self.assertEqual(set(somas), set(PNGS))
+        for nome, dimensoes in PNGS.items():
+            with self.subTest(nome):
+                self.assertEqual(erros_png(PASTA / nome, dimensoes, somas[nome]), [])
+
+    def test_fontes(self):
+        self.assertEqual({p.name for p in (PASTA / 'fontes').iterdir()}, SVGS)
+        for nome in sorted(SVGS):
+            with self.subTest(nome):
+                self.assertEqual(erros_svg(PASTA / 'fontes' / nome), [])
+
+
+class Recusas(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def svg(self, corpo='', raiz='viewBox="0 0 5120 2160"', antes=''):
+        caminho = self.pasta / 'caso.svg'
+        caminho.write_text(f'{antes}<svg xmlns="http://www.w3.org/2000/svg" {raiz}>{corpo}</svg>',
+                           encoding='utf-8')
+        return erros_svg(caminho)
+
+    def test_svg_bom(self):
+        self.assertEqual(self.svg('<g fill="#180F1B"><rect x="0" y="0" width="1" height="1.5"/></g>'
+                                  '<circle cx="1" cy="1" r="2" fill="#180F1B"/>'
+                                  '<path d="M0 1 Q2 3 4 5 V6 H0 Z" fill="#180F1B"/>'
+                                  '<polygon points="0,1 2,-3 4,5" fill="#180F1B"/>'), [])
+
+    def test_svg_ruim(self):
+        # Cada caso traz o trecho do motivo esperado, para não passar por outra recusa.
+        casos = {
+            'doctype': (dict(antes='<!DOCTYPE svg>'), '<!'),
+            'entidade': (dict(antes='<!DOCTYPE svg [<!ENTITY e "x">]>', corpo='&e;'), '&'),
+            'instrução': (dict(antes='<?xml-stylesheet href="a.css"?>'), '<?'),
+            'evento na raiz': (dict(raiz='viewBox="0 0 5120 2160" onload="a()"'), 'svg onload'),
+            'evento na forma': (dict(corpo='<rect onclick="a()"/>'), 'rect onclick'),
+            'href': (dict(corpo='<rect href="a"/>'), 'href'),
+            'xlink': (dict(raiz='viewBox="0 0 5120 2160" xmlns:x="http://www.w3.org/1999/xlink"'),
+                      'xmlns:'),
+            'url': (dict(corpo='<rect fill="url(#a)"/>'), 'url('),
+            'url em maiúsculas': (dict(corpo='<rect fill="URL(#a)"/>'), 'url('),
+            'atributo style': (dict(corpo='<rect style="fill:red"/>'), 'style'),
+            'elemento style': (dict(corpo='<style>a</style>'), 'style'),
+            'data': (dict(corpo='<rect fill="data:a"/>'), 'data:'),
+            'script': (dict(corpo='<script>a</script>'), 'script'),
+            'imagem': (dict(corpo='<image/>'), 'elemento fora da lista'),
+            'use': (dict(corpo='<use/>'), 'elemento fora da lista'),
+            'texto': (dict(corpo='<text>a</text>'), 'elemento fora da lista'),
+            'texto solto': (dict(corpo='a'), 'texto em svg'),
+            'texto após forma': (dict(corpo='<rect/>a'), 'texto em rect'),
+            'outro espaço de nomes': (dict(corpo='<rect xmlns="http://a"/>'),
+                                      'elemento fora da lista'),
+            'svg aninhado': (dict(corpo='<svg/>'), 'svg dentro de svg'),
+            'atributo desconhecido': (dict(corpo='<rect opacity="1"/>'), 'rect opacity'),
+            'atributo de outra forma': (dict(corpo='<rect r="1"/>'), 'rect r'),
+            'cor por nome': (dict(corpo='<rect fill="red"/>'), 'valor recusado'),
+            'número com unidade': (dict(corpo='<rect x="1px"/>'), 'valor recusado'),
+            'viewBox ausente': (dict(raiz=''), 'sem viewBox'),
+            'viewBox diferente': (dict(raiz='viewBox="0 0 1600 900"'), 'valor recusado'),
+            'XML quebrado': (dict(corpo='<rect>'), 'XML inválido'),
+        }
+        for nome, (partes, motivo) in casos.items():
+            with self.subTest(nome):
+                self.assertIn(motivo, ' | '.join(self.svg(**partes)))
+
+    def test_svg_em_outra_codificacao(self):
+        caminho = self.pasta / 'caso.svg'
+        caminho.write_text('<!DOCTYPE svg><svg/>', encoding='utf-16')
+        self.assertEqual(erros_svg(caminho), ['não é UTF-8'])
+
+    def png(self, largura=3840, altura=2160, bits=8, cor=2):
+        caminho = self.pasta / 'caso.png'
+        dados = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+                 + struct.pack('>IIBBBBB', largura, altura, bits, cor, 0, 0, 0) + b'\x00' * 4)
+        caminho.write_bytes(dados)
+        return caminho, [hashlib.sha256(dados).hexdigest()]
+
+    def test_png(self):
+        caminho, somas = self.png()
+        self.assertEqual(erros_png(caminho, (3840, 2160), somas), [])
+        for ruins in (['0' * 64], [], somas * 2):
+            self.assertIn('SHA-256', erros_png(caminho, (3840, 2160), ruins)[0])
+        for campos, motivo in ((dict(largura=1600, altura=900), 'dimensões 1600 x 900'),
+                               (dict(cor=6), 'tipo 6'), (dict(cor=4), 'tipo 4'),
+                               (dict(cor=3), 'tipo 3'), (dict(bits=16), 'bits 16')):
+            with self.subTest(motivo):
+                caminho, somas = self.png(**campos)
+                erros = erros_png(caminho, (3840, 2160), somas)
+                self.assertEqual(len(erros), 1)
+                self.assertIn(motivo, erros[0])
+        caminho.write_bytes(b'GIF89a')
+        self.assertEqual(erros_png(caminho, (3840, 2160), []), ['cabeçalho PNG inválido'])
+
+    def test_tabela_do_readme(self):
+        linha = ('| A | [a.png](../../temas/papeis-de-parede/crepusculo/{}.png) | `' + '0' * 64 + '` |')
+        self.assertEqual(somas_do_readme(linha.format('a')), {'a.png': ['0' * 64]})
+        self.assertEqual(somas_do_readme(linha.format('b')), {})
+
+
+if __name__ == '__main__':
+    unittest.main()

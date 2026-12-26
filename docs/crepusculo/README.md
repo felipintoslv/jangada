@@ -17,8 +17,11 @@ O arquivamento não autoriza as demais tarefas descritas no pacote.
 ## Papéis de parede do Atlas
 
 Os três papéis de parede da seção 03 / Wallpapers do Atlas V3 estão em
-`temas/papeis-de-parede/crepusculo/`. São PNGs de 1600 × 900, extraídos sem
-conversão nem recompressão dos dados incorporados em [atlas.html](atlas.html).
+`temas/papeis-de-parede/crepusculo/`. São PNGs de 3840 × 2160, com uma versão
+21:9 de 5120 × 2160 do mesmo desenho. Os dois saem de uma fonte SVG em
+[fontes](../../temas/papeis-de-parede/crepusculo/fontes/), refeita a partir das
+imagens de 1600 × 900 incorporadas em [atlas.html](atlas.html): a versão 16:9 é
+o recorte central da 21:9, e as laterais continuam o desenho.
 Esses três são opções para você escolher; nenhum é aplicado sozinho.
 
 A Maré lunar, criada pelo dono, é um PNG de 3840 × 2160 com a lua crescente e
@@ -28,11 +31,28 @@ de 5120 × 2160 do mesmo desenho. Ela é o padrão da tela de bloqueio desde
 
 | Imagem | Arquivo | SHA-256 |
 |---|---|---|
-| Estratos | [estratos.png](../../temas/papeis-de-parede/crepusculo/estratos.png) | `b26bd38d775ad32822ccce7e224aec8408f2fbb6343cb0435078e0c5c11f0fa2` |
-| Horizonte mineral | [horizonte-mineral.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) | `20c2a9d5f309b08e96fe37f33f10bcece7d50fe2a059f16f94fc03d6d4e8403b` |
-| Prisma noturno | [prisma-noturno.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | `34eb97a4d4424c1b8af2083284fbb16644fc28856918f6831aa06ca06a0faba3` |
+| Estratos | [estratos.png](../../temas/papeis-de-parede/crepusculo/estratos.png) | `ab099f6017f9d956902fc95c6ee244a317badeab38116ad83e8407865d49364a` |
+| Estratos 21:9 | [estratos-21x9.png](../../temas/papeis-de-parede/crepusculo/estratos-21x9.png) | `8853c371159cb023a0cbb8302b94d7e2a0f3f96ec64197837b91f1f8eae6157e` |
+| Horizonte mineral | [horizonte-mineral.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral.png) | `8be53a283eae3f90dc907d2bd7d339a31f66b354307f05aa6a993c99cd711691` |
+| Horizonte mineral 21:9 | [horizonte-mineral-21x9.png](../../temas/papeis-de-parede/crepusculo/horizonte-mineral-21x9.png) | `521858f3121b39793d29783e58d9986e0b4cffd0c3c3223d2a22da9f67052001` |
+| Prisma noturno | [prisma-noturno.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | `62a29727857de0bf1347733fa98715c5a9fad84b6c81eb0e7e09df63d8cd6e4e` |
+| Prisma noturno 21:9 | [prisma-noturno-21x9.png](../../temas/papeis-de-parede/crepusculo/prisma-noturno-21x9.png) | `48781f01bc136714e8f1d5ae693b2731b4b06a5627eaa75903373eb6ab0da058` |
 | Maré lunar | [mare-lunar.png](../../temas/papeis-de-parede/crepusculo/mare-lunar.png) | `a398687d789467d0c9e1fff48afa6df9c8874bed2854e58281ba90c0d01370f9` |
 | Maré lunar 21:9 | [mare-lunar-21x9.png](../../temas/papeis-de-parede/crepusculo/mare-lunar-21x9.png) | `ba0dfb0cf09a8f55084cd8f9ddaa3a80ec04fcb3ca6211881c3d6392c3cc0525` |
+
+Para exportar de novo os três desenhos, com `rsvg-convert` e `magick`:
+
+```sh
+cd temas/papeis-de-parede/crepusculo
+for nome in estratos horizonte-mineral prisma-noturno; do
+  rsvg-convert -w 5120 -h 2160 "fontes/$nome.svg" |
+    magick png:- -alpha off -strip "PNG24:$nome-21x9.png"
+  magick "$nome-21x9.png" -crop 3840x2160+640+0 +repage -strip "PNG24:$nome.png"
+done
+```
+
+Outra versão dessas ferramentas pode gerar bytes diferentes; nesse caso,
+atualize os SHA-256 da tabela.
 
 | Estratos | Horizonte mineral |
 |---|---|
