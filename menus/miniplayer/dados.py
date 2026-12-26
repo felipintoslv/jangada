@@ -55,16 +55,22 @@ class Estado:
         return self.status == 'Playing'
 
     @property
+    def sem_faixa(self):
+        """Aberto sem música escolhida: o qobine fica Paused, outros Stopped."""
+        f = self.faixa
+        return not (self.tocando or f.titulo or f.artista or f.album or f.duracao)
+
+    @property
     def pode_proxima(self):
-        return self.controla and self.proxima
+        return self.controla and self.proxima and not self.sem_faixa
 
     @property
     def pode_anterior(self):
-        return self.controla and self.anterior
+        return self.controla and self.anterior and not self.sem_faixa
 
     @property
     def pode_alternar(self):
-        return self.controla and (self.pausa if self.tocando else self.toca)
+        return self.controla and (self.pausa if self.tocando else self.toca) and not self.sem_faixa
 
     @property
     def pode_volume(self):

@@ -149,8 +149,7 @@ class Miniplayer(QWidget):
         atual = self.monitor.atual
         estado = atual.estado if atual else Estado()
         faixa = estado.faixa
-        sem_faixa = not faixa.titulo and estado.status == 'Stopped'
-        self.titulo.definir('Nada tocando' if sem_faixa else faixa.titulo or 'Faixa sem título')
+        self.titulo.definir('Nada tocando' if estado.sem_faixa else faixa.titulo or 'Faixa sem título')
         self.artista.definir(faixa.artista)
         self.album.definir(faixa.album)
         self._mostrar_tempo(estado)

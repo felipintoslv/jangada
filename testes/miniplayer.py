@@ -165,6 +165,18 @@ def testar_dados():
     conferir('relógio', [dados.relogio(v) for v in (None, 5, 65, 3661)] == ['-:--', '0:05', '1:05', '1:01:01'])
 
 
+def testar_sem_faixa():
+    def estado(status, **metadados):
+        return dados.aplicar(dados.Estado(), {'PlaybackStatus': status, 'Metadata': metadados,
+                                              'CanControl': True, 'CanPlay': True})
+    conferir('parado ou pausado sem dados: sem faixa',
+             estado('Paused').sem_faixa and estado('Stopped').sem_faixa and not estado('Paused').pode_alternar)
+    conferir('tocando sem dados: há faixa', not estado('Playing').sem_faixa)
+    for campo, valor in (('xesam:title', 'a'), ('xesam:artist', ['a']), ('xesam:album', 'a'), ('mpris:length', 9)):
+        conferir(f'pausado só com {campo}: há faixa',
+                 not estado('Paused', **{campo: valor}).sem_faixa and estado('Paused', **{campo: valor}).pode_alternar)
+
+
 def testar_escolha():
     q, a, b = P + 'Qobine.instance1', P + 'a', P + 'b'
     conferir('sem reprodutor, nada escolhido', mpris.escolher([]) is None)
@@ -473,7 +485,7 @@ def testar_janela(tmp):
     tocando.mudar(Metadata={'xesam:title': 'W' * 1000})
     conferir('texto longo recebe reticências', esperar(lambda: janela.titulo.text().endswith('…'))
              and len(titulo()) == 300 and janela.width() == 380)
-    tocando.mudar(Metadata={'xesam:title': 5, 'xesam:artist': 7, 'xesam:album': estrutura(),
+    tocando.mudar(PlaybackStatus='Playing', Metadata={'xesam:title': 5, 'xesam:artist': 7, 'xesam:album': estrutura(),
                             'mpris:length': 'x', 'mpris:artUrl': ['y']}, Position=-5, Volume='alto')
     conferir('metadados de tipo errado não derrubam a janela',
              esperar(lambda: titulo() == 'Faixa sem título') and janela.artista.text() == '')
@@ -483,8 +495,27 @@ def testar_janela(tmp):
     tocando.mudar(Metadata={}, Volume=0.5)
     conferir('metadados ausentes', esperar(janela.volume.isEnabled) and titulo() == 'Faixa sem título')
 
-    tocando.mudar(PlaybackStatus='Stopped')
-    conferir('parado e sem faixa: "Nada tocando"', esperar(lambda: titulo() == 'Nada tocando'))
+    for status in ('Stopped', 'Paused'):
+        tocando.mudar(PlaybackStatus=status, Metadata={'xesam:title': status})
+        esperar(lambda: titulo() == status)
+        tocando.mudar(Metadata={})
+        conferir(f'{status} e sem faixa: "Nada tocando", só o volume ligado',
+                 esperar(lambda: titulo() == 'Nada tocando')
+                 and [b.isEnabled() for b in botoes] == [False, False, False, True])
+
+    # O que o qobine 2026.12.03 publica aberto, sem música escolhida.
+    vazio = ReprodutorFalso('io.github.sofusa.qobine', PlaybackStatus='Paused', Metadata={}, Position=0,
+                            Volume=1.0, CanControl=True, CanPlay=True, CanPause=True, CanGoPrevious=True,
+                            CanGoNext=False)
+    conferir('qobine sem música: "Nada tocando", só o volume ligado',
+             esperar(lambda: janela.monitor.atual is not None and janela.monitor.atual.nome == vazio.nome)
+             and titulo() == 'Nada tocando' and [b.isEnabled() for b in botoes] == [False, False, False, True]
+             and janela.volume.value() == 100)
+    vazio.mudar(PlaybackStatus='Playing', CanGoNext=True, Metadata={'xesam:title': 'escolhida'})
+    conferir('qobine passa a uma faixa: título e botões ligados',
+             esperar(lambda: titulo() == 'escolhida') and all(b.isEnabled() for b in botoes))
+    vazio.sair()
+    esperar(lambda: janela.monitor.atual is not None and janela.monitor.atual.nome == tocando.nome)
 
     # Posição.
     tocando.mudar(PlaybackStatus='Playing', Metadata={'xesam:title': 't', 'mpris:length': 100_000_000})
@@ -774,6 +805,7 @@ def principal():
         ambiente_temporario(tmp)
         app = QApplication([])  # noqa: F841
         testar_dados()
+        testar_sem_faixa()
         testar_escolha()
         testar_cores(tmp)
         testar_capa()
