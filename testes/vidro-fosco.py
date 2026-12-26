@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confere migração, fundos e preservação em pastas descartáveis."""
+"""Confere migração, fundos, preservação e inatividade em pastas descartáveis."""
 import os
 from pathlib import Path
 import re
@@ -90,6 +90,36 @@ with tempfile.TemporaryDirectory() as pasta:
     rodar(comando, '--arquivos')
     assert barra.read_text() == antes
     print('ok: desligar, ajustar, preservar opções e recusar alpha inválido')
+
+# Inatividade: o comando vem do hypridle.conf e roda só com executáveis falsos.
+blocos = re.findall(r'^listener \{\n(.*?)^\}', (repo / 'default/hypridle/hypr/hypridle.conf').read_text(), re.M | re.S)
+inatividade = {}
+for bloco in blocos:
+    campos = dict(re.findall(r'^\s*([\w-]+)\s*=\s*(.+?)\s*$', bloco, re.M))
+    inatividade[int(campos['timeout'])] = campos['on-timeout']
+assert sorted(inatividade) == [300, 600, 1800], inatividade
+assert inatividade[300] == 'loginctl lock-session'
+assert 'hl.dsp.dpms({ action = "disable" })' in inatividade[600]
+# A igualdade vem antes da execução: um caminho absoluto alcançaria o systemctl real.
+# Sem assert, que o python3 -O descarta.
+if inatividade[1800] != 'systemd-ac-power || systemctl suspend':
+    raise SystemExit(f'comando de suspensão inesperado, não executado: {inatividade[1800]}')
+for situacao, codigo, esperado in [('tomada', 0, ['systemd-ac-power']),
+                                   ('bateria', 1, ['systemd-ac-power', 'systemctl suspend'])]:
+    with tempfile.TemporaryDirectory() as pasta:
+        tmp = Path(pasta)
+        falsos = tmp / 'bin'
+        falsos.mkdir()
+        registro = tmp / 'registro'
+        for nome, saida in [('systemd-ac-power', codigo), ('systemctl', 0)]:
+            falso = falsos / nome
+            falso.write_text(f'#!/bin/sh\necho "{nome}${{*:+ $*}}" >>"$REGISTRO"\nexit {saida}\n')
+            falso.chmod(0o755)
+        r = subprocess.run(['/bin/sh', '-c', inatividade[1800]], capture_output=True, text=True,
+                           env={'PATH': str(falsos), 'REGISTRO': str(registro)})
+        assert r.returncode == 0, r.stderr
+        assert registro.read_text().splitlines() == esperado, (situacao, registro.read_text())
+print('ok: suspensão automática só na bateria; bloqueio e tela nos mesmos tempos')
 
 # A composição de cores é uma verificação estática, sem inspeção de pixels.
 import shutil

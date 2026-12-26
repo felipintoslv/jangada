@@ -18,6 +18,10 @@ barra, a atualização tira o botão quando a definição é a que o jangada ou
 o próprio Catamarã punham; uma definição pessoal diferente fica, com aviso. Os indicadores do jangada ficam na aba
 Indicadores da Central.
 
+Sem uso, a sessão bloqueia aos 5 minutos, apaga a tela aos 10 e suspende aos
+30 só na bateria; na tomada ou em máquina sem bateria, a suspensão fica
+disponível no menu (`SUPER + Esc`).
+
 ## Cores e papel de parede
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
