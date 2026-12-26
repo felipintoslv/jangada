@@ -93,9 +93,15 @@ def erros_png(caminho, dimensoes, somas):
     return erros
 
 
+def arquivos_comuns(pasta):
+    """Nomes dos arquivos da pasta; link simbólico e subpasta aparecem marcados."""
+    return {p.name if p.is_file() and not p.is_symlink() else f'{p.name} (não é arquivo comum)'
+            for p in Path(pasta).iterdir()}
+
+
 class Entregues(unittest.TestCase):
     def test_pngs(self):
-        self.assertEqual({p.name for p in PASTA.glob('*.png')}, set(PNGS))
+        self.assertEqual(arquivos_comuns(PASTA), {*PNGS, 'fontes (não é arquivo comum)'})
         somas = somas_do_readme(README.read_text(encoding='utf-8'))
         self.assertEqual(set(somas), set(PNGS))
         for nome, dimensoes in PNGS.items():
@@ -103,7 +109,8 @@ class Entregues(unittest.TestCase):
                 self.assertEqual(erros_png(PASTA / nome, dimensoes, somas[nome]), [])
 
     def test_fontes(self):
-        self.assertEqual({p.name for p in (PASTA / 'fontes').iterdir()}, SVGS)
+        self.assertFalse((PASTA / 'fontes').is_symlink())
+        self.assertEqual(arquivos_comuns(PASTA / 'fontes'), SVGS)
         for nome in sorted(SVGS):
             with self.subTest(nome):
                 self.assertEqual(erros_svg(PASTA / 'fontes' / nome), [])
@@ -168,6 +175,21 @@ class Recusas(unittest.TestCase):
         caminho = self.pasta / 'caso.svg'
         caminho.write_text('<!DOCTYPE svg><svg/>', encoding='utf-16')
         self.assertEqual(erros_svg(caminho), ['não é UTF-8'])
+
+    def test_raiz_que_nao_e_svg(self):
+        caminho = self.pasta / 'caso.svg'
+        for texto in ('<html/>', '<svg viewBox="0 0 5120 2160"/>',
+                      '<g xmlns="http://www.w3.org/2000/svg"/>'):
+            with self.subTest(texto):
+                caminho.write_text(texto, encoding='utf-8')
+                self.assertEqual(erros_svg(caminho), ['a raiz não é svg'])
+
+    def test_link_e_pasta_nao_sao_arquivo_comum(self):
+        (self.pasta / 'a.svg').write_text('')
+        (self.pasta / 'b.svg').symlink_to('a.svg')
+        (self.pasta / 'c.svg').mkdir()
+        self.assertEqual(arquivos_comuns(self.pasta),
+                         {'a.svg', 'b.svg (não é arquivo comum)', 'c.svg (não é arquivo comum)'})
 
     def png(self, largura=3840, altura=2160, bits=8, cor=2):
         caminho = self.pasta / 'caso.png'
