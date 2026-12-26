@@ -45,7 +45,6 @@ Legenda:
 | Nova tarefa > pasta sem git | `menus/tarefas/janela.py, NovaTarefa.conferir` e `pedir_git`; `menus/tarefas/projeto.py`, `Conferencia` e `AvisoGit` | Real | A conferência do git roda fora da linha da interface, com o formulário todo desligado (pasta, pedido, modo, opções e botões de ação, menos Fechar) e "Conferindo o repositório git da pasta..." na linha de aviso, para a tarefa sair com o que está na tela. Iniciar tarefa, Escolher pasta, Nova pasta e "Já rodei, conferir" passam pela mesma conferência, uma por vez; só o resultado da conferência atual muda o campo, com a pasta conferida. Fechar o formulário cancela a conferência, descarta o resultado e religa os campos; um cadastro de "Já rodei, conferir" já pedido ao Core termina e o projeto entra na Central, sem mudar o formulário; o prazo de 20 segundos da abertura só começa depois dela. Pasta escolhida que não é raiz de repositório com commit mostra o aviso de Novo projeto (comandos, "Copiar comandos", "Já rodei, conferir") e não abre a tarefa. "Já rodei, conferir" cadastra a pasta quando ela passa a ter commit |
 | Nova tarefa > Opções avançadas | `menus/tarefas/janela.py, NovaTarefa.__init__` | Real | Mostra executor, revisor, segurança e delegação |
 | Nova tarefa > Iniciar tarefa | `menus/tarefas/janela.py, NovaTarefa.criar` e `Janela.abrir_tarefa` | Real; "Criar tarefa simulada" na simulação | Abre o terminal da Central (`jangada-terminal --classe org.jangada.agente`) com um invólucro que roda `jangada-agente` com os argumentos em lista, sem `--janela`. A saída de erro vai também para `$XDG_RUNTIME_DIR/jangada-tarefas/aberturas/NOME.erro` (pasta 0700, arquivo 0600, também quando o terminal sobe depois de a Central fechar: o gravador roda com `umask 077` e a Central remove os arquivos `.erro` com mais de 60 segundos ao criar o seguinte). Se o agente sair com erro, o terminal fica aberto com "A tarefa não abriu. Enter fecha." Se a sessão não aparecer na lista, a Central reconsulta aos 15 segundos e, sem a sessão aos 20 segundos no total, mostra "A tarefa não abriu" com as últimas linhas desse arquivo, em texto simples, na barra de estado e no formulário |
-| Painel de indicadores | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, abrir_indicadores` | Leitura | Vai à aba Indicadores |
 | Abrir terminal / Retomar no terminal | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, focar` | Real; simulado | `jangada-agentes --focar` |
 | Integrar pelo terminal | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, finalizar` | Real; simulado | `jangada-agente-fim --integrar` no terminal |
 | Conferir e integrar (Alt+I) | `menus/tarefas/janela.py`, `confirmar_entrega` e `integrar_interface` | Real; simulado | Mostra a entrega, pede confirmação e integra. A sessão permanece aberta, conforme a dica e o diálogo. Em [sessão de provedor único](#sessão-de-provedor-único), só mostra a entrega |
@@ -250,7 +249,7 @@ vazia.
 Com menos de 640 pixels de altura, a janela entra no modo baixo e o topo se
 compacta (`Janela.resizeEvent`): margens de 8 pixels em cima e embaixo e 6 entre
 as faixas; comandos na linha do cabeçalho, e, abaixo de 1080 de largura, Novo
-projeto, Novo coordenador, Painel de indicadores e Vigia no menu **Mais**, com o
+projeto, Novo coordenador e Vigia no menu **Mais**, com o
 mesmo texto, a mesma dica e o mesmo estado de cada botão (Ctrl+N continua
 valendo); faixa de cotas em uma linha, com a forma mais completa que couber,
 cortada com reticências quando nem a mais curta cabe, e o texto inteiro na dica;
@@ -296,12 +295,12 @@ Core foi acrescentada. As contagens vêm das sessões consultadas.
 | Cartão de vazio | Logo oficial, borda tracejada, título, orientação e Nova tarefa ou Limpar filtros | `menus/tarefas/janela.py`, `Janela.__init__` e `filtrar_sessoes` |
 | Projetos e fila | Hierarquia, formulários, relações, revisão e estados permitidos preservados; comandos em grade com motivos visíveis e rolagem | `menus/tarefas/operacional.py`, `Operacional` |
 | Navegação estreita | Lista e detalhe alternados em 700×460; retorno mantém seleção e foco. Ações e conteúdo acessíveis por rolagem | `menus/tarefas/janela.py`, `exibir_detalhe`; `aparencia.py`, `InspetorRolavel` |
-| Cores, fontes e estados | Fichas por modo; misturas de interação conferidas em 4,5:1. Inter e JetBrains Mono locais, corpo de 14 px e rótulos de 13 px | `menus/tarefas/aparencia.py`, `cores_interacao`; `janela.py`, `aplicar_tema` |
+| Cores, fontes e estados | Fichas por modo; misturas de interação conferidas em 4,5:1. Inter local, corpo de 14 px e rótulos de 13 px. Para largura fixa, JetBrains Mono, JetBrainsMono Nerd Font ou a fonte monoespaçada do sistema | `menus/tarefas/aparencia.py`, `cores_interacao`; `janela.py`, `aplicar_tema` |
 
 A suíte Qt confere 1440×900, 1200×780 e 700×460 nos dois modos de cor,
 ações visíveis no desktop, foco na janela baixa, seleção após atualização,
-grupos recolhidos e motivos de recusa. O menor contraste medido foi 5,07:1,
-incluindo as misturas de interação, acima do mínimo exigido de 4,5:1.
+grupos recolhidos e motivos de recusa. A suíte também confere o contraste mínimo de 4,5:1 nas misturas de interação,
+incluindo o estado na linha selecionada.
 
 ## O que o Core não entrega
 

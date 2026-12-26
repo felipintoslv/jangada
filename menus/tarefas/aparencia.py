@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollAr
                              QTextBrowser, QVBoxLayout, QWidget)
 from visual.fichas import ESTADOS, ICONES, contraste
 
+FONTE_MONO = "'JetBrains Mono', 'JetBrainsMono Nerd Font', monospace"
 TIPOS = ('principal', 'secundario', 'perigo')
 LADO_MARCA = 40
 SIMBOLO_RESERVA = '⚠'
@@ -25,11 +26,11 @@ def misturar(fundo, tinta, proporcao):
                     for x, y in zip(a.getRgb()[:3], b.getRgb()[:3]))).name()
 
 
-def tingir(fundo, tinta, texto, proporcao):
+def tingir(fundo, tinta, textos, proporcao):
     # A ficha valida as superfícies originais; uma mistura também precisa passar.
     for passo in range(round(proporcao * 100), -1, -1):
         cor = misturar(fundo, tinta, passo / 100)
-        if contraste(texto, cor) >= 4.5:
+        if all(contraste(frente, cor) >= 4.5 for frente in textos):
             return cor
     return fundo
 
@@ -45,10 +46,11 @@ def contorno(c):
 
 def cores_interacao(c, modo):
     falha = ESTADOS[modo]['Falhou']
-    hover = tingir(c['primaria'], c['texto_primario'], c['texto_primario'], .08)
-    destrutivo = tingir(c['superficie'], falha, falha, .12)
-    destrutivo_hover = tingir(c['superficie'], falha, falha, .18)
-    selecionado = tingir(c['superficie'], c['superficie_elevada'], c['primaria'], 1)
+    hover = tingir(c['primaria'], c['texto_primario'], (c['texto_primario'],), .08)
+    destrutivo = tingir(c['superficie'], falha, (falha,), .12)
+    destrutivo_hover = tingir(c['superficie'], falha, (falha,), .18)
+    selecionado = tingir(c['superficie'], c['superficie_elevada'],
+                         (c['primaria'], c['texto'], *ESTADOS[modo].values()), 1)
     return dict(hover=hover, destrutivo=destrutivo, destrutivo_hover=destrutivo_hover,
                 selecionado=selecionado, linha=misturar(c['superficie'], c['texto'], .22),
                 contorno=contorno(c),
@@ -65,6 +67,8 @@ def cores_interacao(c, modo):
                        'suave_elevado': (c['texto_suave'], c['superficie_elevada']),
                        'aba': (c['primaria'], c['superficie']),
                        'selecionado': (c['primaria'], selecionado),
+                       **{f'selecionado_{nome}': (cor, selecionado)
+                          for nome, cor in ESTADOS[modo].items()},
                        **{f'estado_{nome}': (cor, c['superficie_elevada'])
                           for nome, cor in ESTADOS[modo].items()}})
 
@@ -85,7 +89,11 @@ def folha_de_estilo(c, modo):
         QLabel[papel="suave"], QLabel#motivo_acao {{ color: {c['texto_suave']}; font-size: 13px; }}
         QTreeWidget, QPlainTextEdit, QTextBrowser, QLineEdit, QComboBox {{ background: {c['superficie']};
             border: 1px solid {i['contorno']}; border-radius: 8px; padding: 8px; }}
-        QPlainTextEdit {{ font-family: 'JetBrains Mono'; font-size: 13px; }}
+        QComboBox {{ padding-right: 18px; }}
+        QComboBox::drop-down {{ background: transparent; border: none; width: 16px; right: 3px; }}
+        QComboBox::down-arrow {{ width: 1px; height: 0; border: 4px solid {c['superficie']};
+            border-top-color: {c['texto_suave']}; border-bottom: 0; }}
+        QPlainTextEdit {{ font-family: {FONTE_MONO}; font-size: 13px; }}
         QTreeWidget {{ padding: 0; }}
         QTreeWidget::item {{ padding: 8px 4px; border-bottom: 1px solid {i['linha']}; }}
         QTreeWidget::item:hover {{ background: {c['superficie_elevada']}; }}
@@ -314,13 +322,13 @@ class CartaoResumo(QPushButton):
         super().__init__()
         self.setObjectName('resumo_estado')
         self.setCheckable(True)
-        self.setMinimumHeight(72)
+        self.setMinimumHeight(48)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.nome_inteiro = titulo
         self.nome_curto = curto or titulo
         self.baixo = False
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setContentsMargins(16, 4, 16, 4)
         layout.setSpacing(8)
         self.numero = QLabel('0')
         self.numero.setObjectName('resumo_numero')
@@ -345,8 +353,8 @@ class CartaoResumo(QPushButton):
         if baixo == self.baixo:
             return
         self.baixo = baixo
-        self.setMinimumHeight(0 if baixo else 72)
-        self.layout().setContentsMargins(*((10, 2, 10, 2) if baixo else (16, 8, 16, 8)))
+        self.setMinimumHeight(0 if baixo else 48)
+        self.layout().setContentsMargins(*((10, 2, 10, 2) if baixo else (16, 4, 16, 4)))
         self.titulo.setText(self.nome_curto if baixo else self.nome_inteiro)
         self.titulo.setWordWrap(not baixo)
         self.setToolTip(self.nome_inteiro if baixo else '')

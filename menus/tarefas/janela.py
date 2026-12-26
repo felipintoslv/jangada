@@ -17,8 +17,8 @@ from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout,
                             QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
-                            QSizePolicy, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                            QWidget)
+                            QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+                            QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from dados import (LIMITE, NOME, ORDEM, ROTULOS, Sessao, aviso_provedor_unico,
                    comando_disponivel, do_modo, estado_exibido, idade, ler_lista, ler_observacao, pasta_sessoes,
                    resolver_comando, sem_coordenadores, simuladas)
@@ -34,8 +34,9 @@ from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_
 from rodadas import Rodadas, limpar
 from coordenadores import FICHA_SESSAO, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
-from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, InspetorRolavel, LinhaTempo,
-                       cores_interacao, definir_tipo, folha_de_estilo, marca, misturar, separador, texto_estado)
+from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, FONTE_MONO,
+                       InspetorRolavel, LinhaTempo, cores_interacao, definir_tipo, folha_de_estilo, marca, misturar,
+                       separador, texto_estado)
 from projeto import (SEM_ERRO, AvisoGit, Conferencia, NovoProjeto, e_git, pasta_base, ultimas_linhas,
                      validar_nome)
 
@@ -404,6 +405,30 @@ class NovaTarefa(QDialog):
         self.raise_()
 
 
+class EstadoSessao(QStyledItemDelegate):
+    def paint(self, pintor, opcao, indice):
+        cor = indice.data(Qt.ItemDataRole.ForegroundRole)
+        if cor is None or not opcao.state & QStyle.StateFlag.State_Selected:
+            super().paint(pintor, opcao, indice)
+            return
+
+        opt = QStyleOptionViewItem(opcao)
+        self.initStyleOption(opt, indice)
+        estilo = opt.widget.style()
+        area = estilo.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, opt.widget)
+        margem = estilo.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, opt, opt.widget) + 1
+        area.adjust(margem, 0, -margem, 0)
+        texto = opt.fontMetrics.elidedText(opt.text, opt.textElideMode, area.width())
+        # A folha pinta fundo e foco, mas substitui a cor de texto dos itens selecionados.
+        opt.text = ''
+        estilo.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, pintor, opt.widget)
+        pintor.save()
+        pintor.setFont(opt.font)
+        pintor.setPen(cor.color())
+        pintor.drawText(area, int(opt.displayAlignment), texto)
+        pintor.restore()
+
+
 class Janela(QMainWindow):
 
     def __init__(self, real=False, jangada=None, estado=None):
@@ -464,8 +489,6 @@ class Janela(QMainWindow):
         self.novo_projeto.clicked.connect(self.abrir_novo_projeto)
         self.nova = definir_tipo(QPushButton('Nova tarefa'), 'principal')
         self.nova.clicked.connect(self.nova_tarefa)
-        self.painel = QPushButton('Painel de indicadores')
-        self.painel.clicked.connect(self.abrir_indicadores)
         self.vigia = QPushButton('Vigia')
         self.vigia.setToolTip('Abre a conversa com o Vigia sobre o retrato do sistema.' if real
                               else 'Simulação: o Vigia não abre.')
@@ -481,7 +504,7 @@ class Janela(QMainWindow):
         comandos.setContentsMargins(0, 0, 0, 0)
         comandos.setSpacing(8)
         comandos.addStretch()
-        for botao in (self.atualizar_botao, self.novo_projeto, self.nova, self.painel, self.vigia):
+        for botao in (self.atualizar_botao, self.novo_projeto, self.nova, self.vigia):
             comandos.addWidget(botao)
         layout.addWidget(self.comandos)
         self.cotas = ConsultaCotas(self)
@@ -491,12 +514,12 @@ class Janela(QMainWindow):
         self.coordenadores = Coordenadores(self)
         comandos.insertWidget(comandos.indexOf(self.nova), self.coordenadores.novo)
         # Em janela baixa e estreita, estes saem da linha e ficam no menu Mais, com o mesmo estado e a mesma dica.
-        self.secundarios = (self.novo_projeto, self.coordenadores.novo, self.painel, self.vigia)
+        self.secundarios = (self.novo_projeto, self.coordenadores.novo, self.vigia)
         self.mais_comandos = QToolButton()
         self.mais_comandos.setObjectName('comandos_mais')
         self.mais_comandos.setText('Mais ▾')
         self.mais_comandos.setAccessibleName('Mais comandos')
-        self.mais_comandos.setToolTip('Novo projeto, Novo coordenador, Painel de indicadores e Vigia.')
+        self.mais_comandos.setToolTip('Novo projeto, Novo coordenador e Vigia.')
         self.mais_comandos.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.mais_comandos.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu_comandos = QMenu(self.mais_comandos)
@@ -531,6 +554,7 @@ class Janela(QMainWindow):
         self.lista.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for coluna in (1, 2, 3):
             self.lista.header().setSectionResizeMode(coluna, QHeaderView.ResizeMode.ResizeToContents)
+        self.lista.setItemDelegateForColumn(2, EstadoSessao(self.lista))
         self.lista.setMinimumHeight(100)
         self.lista.currentItemChanged.connect(self.escolher_na_lista)
         self.conteudo_lista.addWidget(self.lista)
@@ -931,13 +955,6 @@ class Janela(QMainWindow):
         item = self.lista.currentItem()
         return item.data(0, Qt.ItemDataRole.UserRole) if item and item.parent() is not None else None
 
-    def abrir_indicadores(self):
-        if self.centrais.currentWidget() is self.indicadores:
-            self.indicadores.atualizar()
-        else:
-            self.centrais.setCurrentWidget(self.indicadores)
-        self.indicadores.cartoes[self.indicadores.escolhido()].setFocus()
-
     def trocar_central(self, _):
         if self.centrais.currentWidget() is self.indicadores:
             self.indicadores.atualizar()
@@ -1131,7 +1148,7 @@ class Janela(QMainWindow):
             dica = '<qt>' + html.escape((s.aviso + '\n\n' if s.aviso else '') + (s.tarefa or s.nome)).replace('\n', '<br>') + '</qt>'
             if item.toolTip(0) != dica:
                 item.setToolTip(0, dica)
-            item.setForeground(2, QColor(self.cores_estado.get(estado_exibido(s), self.fichas['dark']['texto'])))
+            item.setForeground(2, QColor(self.cores_estado.get(estado, self.cor_texto)))
         escolhido = itens.get(anterior)
         if primeira_carga and itens:
             prioridade = min(sessoes.values(), key=lambda s: (ORDEM.get(estado_exibido(s), 3), s.nome))
@@ -1302,6 +1319,7 @@ class Janela(QMainWindow):
         self.aviso_reserva.atualizar(self.diagnostico_fichas, modo)
         interacao = cores_interacao(c, modo)
         barra_antiga = misturar(c['superficie_elevada'], c['texto_suave'], .7)
+        self.cor_texto = c['texto']
         self.cores_estado = {estado: ESTADOS[modo][ficha] for estado, ficha in FICHA_SESSAO.items()}
         self.setStyleSheet(folha_de_estilo(c, modo) + f"""
             QLabel#situacao {{ background: {c['superficie_elevada']}; padding: 8px 12px; border-radius: 8px;
@@ -1344,9 +1362,9 @@ class Janela(QMainWindow):
                 border-left: 4px solid {c['texto_suave']}; border-radius: 8px; font-size: 13px; }}
             QLabel#coord_titulo, QLabel#coord_nome {{ font-size: 16px; font-weight: 600; }}
             QLabel#coord_hora, QLabel#coord_situacao {{ font-size: 13px; color: {c['texto_suave']}; }}
-            QLabel#coord_meta {{ font-size: 12px; color: {c['texto_suave']}; }}
-            QLabel#coord_linha {{ font-family: 'JetBrains Mono'; font-size: 12px; background: {c['superficie_elevada']};
-                border: 1px solid {c['texto_suave']}; border-radius: 6px; padding: 1px 6px; }}
+            QLabel#coord_meta {{ font-size: 13px; color: {c['texto_suave']}; }}
+            QLabel#coord_linha {{ font-family: {FONTE_MONO}; font-size: 13px; background: {c['superficie_elevada']};
+                border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 1px 6px; }}
             QToolButton#coord_mais, QToolButton#coord_detalhes, QToolButton#comandos_mais {{
                 background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
                 border-radius: 8px; padding: 5px 12px; }}
@@ -1379,7 +1397,7 @@ class Janela(QMainWindow):
         for nome, item in self.itens.items():
             sessao = self.sessoes.get(nome)
             if sessao:
-                item.setForeground(2, QColor(self.cores_estado.get(estado_exibido(sessao), c['texto'])))
+                item.setForeground(2, QColor(self.cores_estado.get(estado_exibido(sessao), self.cor_texto)))
         self.coordenadores.pintar()
         self.faixa_cotas.pintar(ESTADOS[modo]['Bloqueada'])
         for estado, cartao in self.cartoes.items():

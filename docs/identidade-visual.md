@@ -73,7 +73,8 @@ saem de misturas das fichas e também precisam passar no contraste:
 - linha divisória: `texto` a 22% sobre `superficie`;
 - contorno de controle: a mistura mais leve de `texto_suave` sobre
   `superficie` com 3:1;
-- linha selecionada: `superficie_elevada` com a primária por cima em 4,5:1.
+- fundo da linha selecionada: a mistura mais próxima de `superficie_elevada`
+  com contraste de pelo menos 4,5:1 para a primária e as cores de estado.
 
 ## Estados
 
@@ -134,7 +135,8 @@ Acompanha a paleta `turquesa` e fica em `temas/papeis-de-parede/turquesa/`. Não
 Fixos, iguais nos dois modos:
 
 - texto em Inter 14 px; o menor tamanho é 13 px;
-- dados e saída de terminal em JetBrains Mono 13 px;
+- dados e saída de terminal em 13 px, com JetBrains Mono, JetBrainsMono Nerd
+  Font ou a fonte monoespaçada do sistema, nessa ordem;
 - título da janela 24 px, peso 600; subtítulo 18 px, peso 600;
 - número da faixa de resumo 20 px, peso 500;
 - espaços em múltiplos de 4 px (4, 8, 12, 16, 20, 24);
@@ -153,6 +155,8 @@ Indisponível vale para qualquer tipo: desligado, o botão perde a cor do tipo.
 O motivo também vai para a descrição acessível do botão. Use
 `definir_tipo(botao, tipo)` e `BotaoComMotivo(botao)`.
 
+Seletores têm seta plana na cor de texto suave.
+
 ## Cabeçalho
 
 Logo à esquerda, "Jangada" pequeno em texto suave e, abaixo, o título grande.
@@ -163,7 +167,8 @@ linha seguinte. Componente: `Cabecalho`.
 ## Faixa de resumo
 
 Uma caixa elevada com os contadores lado a lado, separados por linhas. Cada
-contador mostra número, símbolo na cor do estado e nome. Clicar filtra; o
+contador mostra número, símbolo na cor do estado e nome. Na janela alta, a
+faixa ocupa cerca de 50 px. Clicar filtra; o
 contador marcado ganha fundo na primária e todo o texto em `texto_primario`.
 Componente: `FaixaResumo`.
 
@@ -178,7 +183,7 @@ O foco nunca depende só de cor de fundo.
 
 - Aba escolhida: texto na primária com sublinhado de 2 px.
 - Linha selecionada: fundo de seleção, texto na primária e barra de 3 px à
-  esquerda.
+  esquerda. Na lista de sessões, a coluna Estado conserva a cor do estado.
 - Cartão: borda de linha divisória ou, cheio, fundo elevado sem borda.
 
 ## Terminal

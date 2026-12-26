@@ -413,6 +413,40 @@ class LinhaDupla(QStyledItemDelegate):
         pintor.restore()
 
 
+class RotuloCompacto(QLabel):
+    def __init__(self, nome):
+        super().__init__()
+        self.inteiro = ''
+        self.setObjectName(nome)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+
+    def definir(self, texto):
+        self.inteiro = texto
+        self.setToolTip('<qt>' + html.escape(texto).replace('\n', '<br>') + '</qt>' if texto else '')
+        self.setAccessibleDescription(texto)
+        self.cortar()
+
+    def cortar(self):
+        metrica = self.fontMetrics()
+        largura = max(0, self.contentsRect().width())
+        texto = '\n'.join(metrica.elidedText(linha, Qt.TextElideMode.ElideRight, largura)
+                          for linha in self.inteiro.split('\n'))
+        if texto != self.text():
+            self.setText(texto)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.sizeHint().height())
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self.cortar()
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.cortar()
+
+
 class RotuloCortado(QLabel):
     """Uma linha; corta projeto e provedor com reticências quando não cabem."""
 
@@ -843,8 +877,7 @@ class Coordenadores(QWidget):
         dados.setSpacing(16)
         esquerda = QVBoxLayout()
         esquerda.setSpacing(2)
-        self.ultima = self.rotulo('coord_linha')
-        self.ultima.setWordWrap(False)
+        self.ultima = RotuloCompacto('coord_linha')
         self.ultima.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.ultima.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                             | Qt.TextInteractionFlag.TextSelectableByKeyboard)
@@ -855,18 +888,14 @@ class Coordenadores(QWidget):
         # Lado a lado na aba larga; empilhados na coluna única, onde também se cortam na largura.
         self.horas = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.horas.setSpacing(16)
-        self.atualizado = self.rotulo('coord_meta')
-        self.atualizado.setWordWrap(False)
-        self.horas.addWidget(self.atualizado)
-        self.consultada = self.rotulo('coord_meta')
-        self.consultada.setWordWrap(False)
-        self.horas.addWidget(self.consultada)
-        self.horas.addStretch()
+        self.atualizado = RotuloCompacto('coord_meta')
+        self.horas.addWidget(self.atualizado, 1)
+        self.consultada = RotuloCompacto('coord_meta')
+        self.horas.addWidget(self.consultada, 1)
         esquerda.addLayout(self.horas)
         dados.addLayout(esquerda, 3)
         # Uma linha por contagem, cortada na largura; o texto inteiro fica na dica.
-        self.contagem = self.rotulo('coord_meta')
-        self.contagem.setWordWrap(False)
+        self.contagem = RotuloCompacto('coord_meta')
         self.contagem.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         dados.addWidget(self.contagem, 2, Qt.AlignmentFlag.AlignTop)
         self.bloco_dados = QWidget()
@@ -1250,9 +1279,6 @@ class Coordenadores(QWidget):
         self.caixa.setFixedHeight(CAIXA_ALTURA[estreito])
         self.horas.setDirection(QBoxLayout.Direction.TopToBottom if estreito else QBoxLayout.Direction.LeftToRight)
         self.horas.setSpacing(0 if estreito else 16)
-        politica = QSizePolicy.Policy.Ignored if estreito else QSizePolicy.Policy.Preferred
-        for rotulo in (self.atualizado, self.consultada):
-            rotulo.setSizePolicy(politica, QSizePolicy.Policy.Preferred)
         self.aplicar_compacto()
         self.mostrar_painel()
 
@@ -1409,8 +1435,9 @@ class Coordenadores(QWidget):
             self.avisar(self.resultado, '')
         if c is None:
             self.nome.setText('Escolha um coordenador na lista.')
-            for rotulo in (self.situacao, self.onde_titulo, self.onde_em, self.ultima, self.atualizado,
-                           self.consultada, self.contagem, self.aviso):
+            for rotulo in (self.ultima, self.atualizado, self.consultada, self.contagem):
+                rotulo.definir('')
+            for rotulo in (self.situacao, self.onde_titulo, self.onde_em, self.aviso):
                 rotulo.clear()
             self.onde_texto.clear()
             self.vao.hide()
@@ -1429,15 +1456,12 @@ class Coordenadores(QWidget):
         self.situacao.setText(('Última situação conhecida: ' if antigo else '')
                               + f'{glifo} {rotulo} · sessão {c["sessao"]}\nProjeto: {projeto}')
         self.mostrar_onde_parou(c)
-        self.ultima.setText('Última linha: ' + (linha_limpa(c.get('ultima_linha')) or SEM_DADO))
-        self.atualizado.setText('Atualizado em ' + data(c.get('atualizado')))
-        self.consultada.setText('Última consulta válida: ' + self.ultima_valida.strftime(HORA)
+        self.ultima.definir('Última linha: ' + (linha_limpa(c.get('ultima_linha')) or SEM_DADO))
+        self.atualizado.definir('Atualizado em ' + data(c.get('atualizado')))
+        self.consultada.definir('Última consulta válida: ' + self.ultima_valida.strftime(HORA)
                                 if self.ultima_valida else SEM_CONSULTA)
         operacional = getattr(self.janela, 'operacional', None)
-        self.contagem.setText('\n'.join(operacional.contagem_do_caminho(c.get('projeto'))) if operacional else '')
-        # Rótulos da área compacta podem ser cortados na largura; a dica guarda o texto inteiro.
-        for rotulo in (self.ultima, self.contagem, self.atualizado, self.consultada):
-            rotulo.setToolTip('<qt>' + html.escape(rotulo.text()).replace('\n', '<br>') + '</qt>')
+        self.contagem.definir('\n'.join(operacional.contagem_do_caminho(c.get('projeto'))) if operacional else '')
         base = DESATUALIZADO if antigo else SEM_SINAL.format(idade=sinal) if sinal else AVISOS[chave]
         self.avisar(self.aviso, base)
         self.caixa.setEnabled(True)
