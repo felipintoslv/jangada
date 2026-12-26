@@ -408,7 +408,10 @@ def principal():
         print('pulado: dbus-run-session ausente ou sem funcionar aqui; faltou o módulo da barra')
         return not certo or 'dbus-run-session' in os.environ.get('JANGADA_TESTES_EXIGIR', '').split()
     with tempfile.TemporaryDirectory(prefix='jangada-barra-mini-') as nome:
-        ambiente = dict(os.environ, JANGADA_PATH=str(REPO))
+        # O método de entrada da máquina (fcitx, ibus) gravaria na pasta de configuração.
+        ambiente = dict(os.environ, JANGADA_PATH=str(REPO), QT_IM_MODULE='none')
+        for variavel in ('QT_IM_MODULES', 'GTK_IM_MODULE', 'XMODIFIERS'):
+            ambiente.pop(variavel, None)
         for variavel, destino in (('HOME', 'casa'), ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
                                   ('XDG_DATA_HOME', 'dados'), ('XDG_STATE_HOME', 'estado'),
                                   ('XDG_RUNTIME_DIR', 'execucao')):
