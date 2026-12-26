@@ -103,6 +103,15 @@ class Abridor(QObject):
         self._em_curso = True
         rodar(self, ['hyprctl', 'clients', '-j'], lambda saida: self._chegou(programa, levantar, saida))
 
+    def encerrar(self):
+        """Só para o fim do programa: destruído em curso, o processo ainda
+        emitiria finished, e o clique abriria algo com a janela já fechada."""
+        for processo in self.findChildren(QProcess):
+            processo.blockSignals(True)
+            processo.kill()
+            processo.waitForFinished(1000)
+            processo.setParent(None)
+
     def _chegou(self, programa, levantar, saida):
         self._em_curso = False
         endereco = achar_janela(saida, programa.entrada)

@@ -153,6 +153,9 @@ e comanda anterior, tocar ou pausar, próxima e o volume do reprodutor, que não
 o do sistema.
 SUPER e o botão esquerdo do mouse arrastam a janela.
 
+O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
+Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
+
 **Abrir o reprodutor.** Clicar na capa ou nos textos leva ao reprodutor na tela.
 Se ele tem janela, ela recebe o foco, mesmo em outra área de trabalho; com mais
 de uma, vale a usada por último. Sem janela, o miniplayer pede ao reprodutor
@@ -166,9 +169,6 @@ sistema. O pacote `qobine` 2026.12.03 não instala esse arquivo: sem um
 `io.github.sofusa.qobine.desktop` numa dessas pastas, o clique leva ao qobine
 aberto, mas não o abre.
 
-O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
-Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
-
 **Reprodutor.** Serve qualquer programa que publique o estado pelo MPRIS. A
 ordem é o qobine com faixa escolhida, o que está tocando, um que tenha faixa e,
 por fim, o primeiro disponível. No empate fica o que já está na tela, para que
@@ -178,8 +178,9 @@ aparece "Nada tocando" e só o volume pode ficar ligado. Um botão fica desligad
 quando o reprodutor não aceita o comando. A barra de posição é só leitura.
 
 **Teclado e mouse.** A janela abre sem botão em foco: Tab escolhe um, que ganha
-um anel, e Espaço o aciona. A capa é a última no Tab e abre o reprodutor. No volume, o clique vai ao ponto do trilho, e a roda
-e as setas andam 5. Título, artista ou álbum cortado aparece inteiro na dica.
+um anel, e Espaço o aciona. A capa é a última no Tab e abre o reprodutor. No
+volume, o clique vai ao ponto do trilho, e a roda e as setas andam 5. Título,
+artista ou álbum cortado aparece inteiro na dica.
 
 **Foco e posição.** Ao trocar de área de trabalho, o foco sai do miniplayer e
 vai para a janela da área usada por último, para que `SUPER + W` não o feche;

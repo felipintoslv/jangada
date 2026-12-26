@@ -31,8 +31,8 @@ try:
 except ImportError:
     print('PyQt6 ausente; testes do miniplayer ignorados')
     sys.exit(1 if os.environ.get('CI') else 0)
-from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, QRect, Qt,  # noqa: E402
-                          pyqtClassInfo, pyqtSignal, pyqtSlot)
+from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, QProcess, QRect,  # noqa: E402
+                          Qt, pyqtClassInfo, pyqtSignal, pyqtSlot)
 from PyQt6.QtDBus import (QDBusAbstractAdaptor, QDBusArgument, QDBusConnection,  # noqa: E402
                           QDBusMessage, QDBusObjectPath, QDBusVariant)
 from PyQt6.QtGui import QColor, QImage, QTextDocument, QWheelEvent  # noqa: E402
@@ -1177,6 +1177,14 @@ def cliques(tmp, falsos):
     falso.props['CanRaise'] = True
     conferir('hyprctl preso é encerrado no prazo e o Raise segue', clicar() == ([], [], ['Raise']))
     abrir.PRAZO_HYPRCTL = prazo
+
+    def fechar_no_meio():
+        QTest.mouseClick(janela.titulo, esquerdo)
+        esperar(lambda: linhas(falsos / 'hyprctl.log'))
+        janela.abridor.encerrar()
+    conferir('encerrar com o hyprctl em curso não leva a lugar nenhum', feitos(fechar_no_meio) == nada
+             and not janela.abridor.findChildren(QProcess))
+    janela.abridor._em_curso = False
     (falsos / 'preso').unlink()
 
     # DesktopEntry malicioso: nem com uma janela e um arquivo à espera dele.

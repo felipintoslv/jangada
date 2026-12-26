@@ -357,6 +357,7 @@ def main():
         return pedir_alternar(barramento)
     janela.show()
     codigo = app.exec()
+    janela.abridor.encerrar()
     if janela.escuta:
         janela.escuta.encerrar()
     return codigo

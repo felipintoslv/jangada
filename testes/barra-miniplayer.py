@@ -169,6 +169,9 @@ class Migracao(unittest.TestCase):
     def test_outros_formatos_validos(self):
         self.conferir('{"modules-left":["custom/agentes","clock"],"custom/agentes":{}}', ['custom/agentes', MODULO, 'clock'])
         self.conferir(self.antiga.replace('\n', '\r\n'))
+        depois = self.conferir('{\r\n  "modules-left": [\r\n    "custom/agentes", // c\r\n    "b"\r\n  ]\r\n}\r\n',
+                               ['custom/agentes', MODULO, 'b'])
+        self.assertNotRegex(depois, r'\r(?!\n)|(?<!\r)\n')
         depois = self.conferir('{"modules-left": ["a", "a"], "modules-right": ["custom/agentes"]}', ['a', 'a'])
         self.assertEqual(carregar(depois)['modules-right'], ['custom/agentes', MODULO])
         self.conferir('{ // minha\n  "modules-left": ["a", "a"]\n}', ['a', 'a', MODULO])
@@ -207,6 +210,8 @@ class Migracao(unittest.TestCase):
         self.assertEqual(self.migrar().returncode, 0)
         self.assertTrue(self.alvo.is_symlink())
         self.assertEqual(real.read_text(), self.padrao)
+        # A cópia é do conteúdo: a do link apontaria para o arquivo já mudado.
+        self.assertEqual([c.read_text() for c in self.tmp.rglob('*.bak')], [self.antiga])
 
 
 # Daqui em diante, dentro do dbus-run-session.

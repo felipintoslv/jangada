@@ -24,7 +24,7 @@ import shutil
 import sys
 
 # Posições dos tokens preservam comentários, espaços e comandos pessoais.
-PADRAO = r'\s+|//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,"]+|"'
+PADRAO = r'\s+|//[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,"]+|"'
 MODULO, MIDIA, VIZINHO = 'custom/miniplayer', 'custom/midia', 'custom/agentes'
 LISTAS = ('modules-left', 'modules-center', 'modules-right')
 DEFINICAO = {
@@ -222,6 +222,8 @@ PY
   exit 0
 fi
 [[ -s "$novo" ]] || { ok "a barra já tem o miniplayer; nada a migrar"; exit 0; }
-copia_seguranca "$alvo"
-executar gravar_atomico "$novo" "$alvo"
+# Pelo caminho real: a cópia de um link apontaria para o arquivo já mudado.
+real="$(realpath "$alvo")"
+copia_seguranca "$real"
+executar gravar_atomico "$novo" "$real"
 ok "miniplayer posto na barra: $alvo"
