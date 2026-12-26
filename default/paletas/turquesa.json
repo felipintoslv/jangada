@@ -1,0 +1,33 @@
+{
+ "versao": 1,
+ "nome": "turquesa",
+ "padrao": "dark",
+ "dark": {
+  "surface": "#0d1513",
+  "surface_container": "#19211f",
+  "on_surface": "#dce4e0",
+  "on_surface_variant": "#bacac4",
+  "primary": "#84ffe1",
+  "on_primary": "#00382e",
+  "primary_container": "#32e6c4",
+  "on_primary_container": "#004338",
+  "tertiary": "#FFC857",
+  "error": "#FF7168",
+  "outline_variant": "#3b4a45",
+  "shadow": "#000000"
+ },
+ "light": {
+  "surface": "#f3fbf7",
+  "surface_container": "#e8f0eb",
+  "on_surface": "#161d1b",
+  "on_surface_variant": "#3b4a45",
+  "primary": "#006b59",
+  "on_primary": "#ffffff",
+  "primary_container": "#32e6c4",
+  "on_primary_container": "#004338",
+  "tertiary": "#7f5700",
+  "error": "#ba1a1a",
+  "outline_variant": "#bacac4",
+  "shadow": "#000000"
+ }
+}
