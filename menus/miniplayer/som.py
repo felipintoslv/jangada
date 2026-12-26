@@ -13,7 +13,8 @@ from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSig
 BARRAS = 48
 MAXIMO = 1000
 CLASSE_DE_SAIDA = 'Stream/Output/Audio'
-NOME_DE_NO = re.compile(r'[A-Za-z0-9_.-]{1,200}', re.A)
+# Começar por letra afasta 42, 0x2a e 1e2, que o WirePlumber leria como número de série.
+NOME_DE_NO = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,199}', re.A)
 LINHA = re.compile(rb'(?:[0-9]{1,4};){%d}[0-9]{1,4};?' % (BARRAS - 1))
 LIMITE_LINHA = 1024
 LIMITE_DUMP = 4 * 1024 * 1024
@@ -50,8 +51,8 @@ def achar_cava():
 
 
 def nome_permitido(nome):
-    """O Cava lê "auto" e ".monitor" como outra fonte, e número como série."""
-    return (isinstance(nome, str) and NOME_DE_NO.fullmatch(nome) is not None and not nome.isdigit()
+    """O Cava lê "auto" e o fim ".monitor" como outra fonte."""
+    return (isinstance(nome, str) and NOME_DE_NO.fullmatch(nome) is not None
             and nome not in ('auto', 'auto_input') and not nome.endswith('.monitor'))
 
 
@@ -167,10 +168,12 @@ class Escuta(QObject):
         def identificado(pid, nomes):
             if pedido == self._pedido:
                 self._prazo.start()
-                self._lancar('pw-dump', [], self._leu_dump, lambda: self._chegou_dump(pid, nomes))
+                self._lancar(['pw-dump'], self._leu_dump, lambda: self._chegou_dump(pid, nomes))
         self._alvo.identificar(identificado)
 
-    def _lancar(self, programa, argumentos, leu, acabou, no=None):
+    def _lancar(self, comando, leu, acabou, no=None):
+        # O sinal de morte do pai encerra o filho mesmo se o miniplayer cair.
+        argumentos = ['--pdeathsig', 'KILL', '--', *comando]
         processo = self._processo = QProcess(self)
         processo.setStandardErrorFile(QProcess.nullDevice())
         processo.readyReadStandardOutput.connect(leu)
@@ -178,7 +181,7 @@ class Escuta(QObject):
         processo.errorOccurred.connect(
             lambda erro: self._falhou() if erro == QProcess.ProcessError.FailedToStart else None)
         if no is None:
-            processo.start(programa, argumentos)
+            processo.start('setpriv', argumentos)
             return
         processo.setProcessEnvironment(ambiente_do_cava())
         # Memfd, e não um cano: o Cava abre a configuração mais de uma vez.
@@ -186,7 +189,7 @@ class Escuta(QObject):
         try:
             os.write(memoria, (CONFIGURACAO % no).encode())
             processo.setStandardInputFile(f'/proc/self/fd/{memoria}')
-            processo.start(programa, argumentos)
+            processo.start('setpriv', argumentos)
         finally:
             os.close(memoria)
 
@@ -208,9 +211,7 @@ class Escuta(QObject):
         if not no:
             self._falhou()
             return
-        # O sinal de morte do pai encerra o Cava mesmo se o miniplayer cair.
-        self._lancar('setpriv', ['--pdeathsig', 'KILL', self._cava, '-p', '/dev/stdin'],
-                     self._leu_barras, self._falhou, no)
+        self._lancar([self._cava, '-p', '/dev/stdin'], self._leu_barras, self._falhou, no)
 
     def _leu_barras(self):
         *linhas, resto = (bytes(self._saida) + bytes(self._processo.readAllStandardOutput())).split(b'\n')

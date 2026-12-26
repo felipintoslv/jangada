@@ -331,7 +331,7 @@ def testar_no():
              som.escolher_no([no('m', classe='Audio/Source', application_name='mpv')], None, {'mpv'}) == '')
     conferir('nome de nó repetido, repouso',
              som.escolher_no(dump + [no(q, classe='Audio/Source')], 20, set()) == '')
-    for ruim in ('auto', 'auto_input', '', 'saida.monitor', '42', 'a\nsource = auto', 'a;b', 'a b', 'a#', 'ç',
+    for ruim in ('auto', 'auto_input', '', 'saida.monitor', '42', '0x2a', '42.0', '1e2', '-1', 'a\nsource = auto', 'a;b', 'a b', 'a#', 'ç',
                  'a\n', '../x', 'x' * 201, None, 7, ['a']):
         conferir(f'nome de nó recusado: {str(ruim)[:16]!r}',
                  som.escolher_no([no(ruim, application_process_id=20)], 20, set()) == '')
@@ -996,6 +996,7 @@ def testar_teclado():
 
 PW_DUMP_FALSO = """#!/bin/sh
 echo $$ >>"$FALSOS/dumps"
+[ "$(cat "$FALSOS/modo")" = preso ] && exec sleep 60
 cat "$FALSOS/dump.json"
 """
 # Como o de verdade, tenta criar a pasta de configuração e escreve sem parar.
@@ -1055,6 +1056,10 @@ class Falsos:
     def dumps(self):
         registro = self.pasta / 'dumps'
         return len(registro.read_text().splitlines()) if registro.exists() else 0
+
+    def dumps_vivos(self):
+        registro = self.pasta / 'dumps'
+        return [p for p in registro.read_text().split() if Path(f'/proc/{p}').exists()] if registro.exists() else []
 
     def vivos(self):
         return [c['pid'] for c in self.cavas() if Path(f'/proc/{c["pid"]}').exists()]
@@ -1132,6 +1137,16 @@ def testar_som(falsos):
         esperar(lambda: monitor.atual is None)
 
     falsos.limpar()
+    falsos.modo('preso')
+    janela.escuta._prazo.setInterval(100)
+    novo = ReprodutorFalso('espera')
+    conferir('pw-dump que não responde é encerrado no prazo',
+             esperar(lambda: falsos.dumps() == 4 and not falsos.dumps_vivos()) and not falsos.cavas())
+    janela.escuta._prazo.setInterval(som.PRAZO_DUMP)
+    novo.sair()
+    esperar(lambda: monitor.atual is None)
+
+    falsos.limpar()
     falsos.dump([no('certo', application_process_id=os.getpid())])
     falsos.modo('sai')
     tocador = ReprodutorFalso('cai')
@@ -1174,6 +1189,14 @@ def testar_quedas(falsos):
         processo.communicate(timeout=10)
         conferir(f'miniplayer morto por {sinal.name} não deixa Cava', ligou and esperar(lambda: not falsos.vivos()))
         esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
+    falsos.modo('preso')
+    processo = abrir()
+    ligou = esperar(lambda: falsos.dumps_vivos(), 10000)
+    processo.kill()
+    processo.communicate(timeout=10)
+    conferir('nem um pw-dump preso', ligou and esperar(lambda: not falsos.dumps_vivos()))
+    falsos.modo('toca')
+    esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
     conf.write_text('JANGADA_MINIPLAYER_ANIMACAO=0\n')
     processo = abrir()
     falso.consultas.clear()
