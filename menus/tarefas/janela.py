@@ -19,8 +19,8 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFor
                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
                             QSizePolicy, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                             QWidget)
-from dados import (LIMITE, NOME, ORDEM, ROTULOS, Sessao,
-                   comando_disponivel, estado_exibido, idade, ler_lista, ler_observacao, pasta_sessoes,
+from dados import (LIMITE, NOME, ORDEM, ROTULOS, Sessao, aviso_provedor_unico,
+                   comando_disponivel, do_modo, estado_exibido, idade, ler_lista, ler_observacao, pasta_sessoes,
                    resolver_comando, sem_coordenadores, simuladas)
 
 sys.dont_write_bytecode = True
@@ -31,7 +31,7 @@ sys.path.insert(0, str(RAIZ / 'default'))
 from visual.fichas import carregar_com_diagnostico, ESTADOS, ICONES
 from operacional import Operacional
 from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa
-from rodadas import Rodadas
+from rodadas import Rodadas, limpar
 from coordenadores import FICHA_SESSAO, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
 from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, InspetorRolavel, LinhaTempo,
@@ -102,6 +102,9 @@ AGENTES = ("claude", "codex")
 # e parecer não o determinam. Um campo contratual futuro entra aqui.
 NIVEL_VALIDACAO = ('Nível de validação: desconhecido. A prévia da entrega não traz campo de nível; '
                    'marca, validação local e parecer não o determinam.')
+ENTREGA_INICIAL = 'Use Conferir e integrar para consultar a entrega antes da confirmação.'
+DICA_INTEGRAR = 'Integra as alterações ao projeto; a sessão permanece aberta. Atalho: Alt+I.'
+SO_MOSTRA = 'Sessão de provedor único: este botão só mostra a entrega. A integração é pelo terminal.'
 GRUPOS = {'aguardando': 'Precisa da sua resposta', 'interrompido': 'Interrompidas',
           'trabalhando': 'Em execução', 'concluido': 'Pronto para conferir'}
 # Nomes dos cartões de resumo quando viram botões baixos; o nome inteiro fica na dica e no nome acessível.
@@ -610,7 +613,7 @@ class Janela(QMainWindow):
         self.abas.currentChanged.connect(self.trocar_aba)
         self.entrega = QPlainTextEdit()
         self.entrega.setReadOnly(True)
-        self.entrega.setPlainText('Use Conferir e integrar para consultar a entrega antes da confirmação.')
+        self.escrever_entrega(ENTREGA_INICIAL)
         self.abas.addTab(self.entrega, 'Entrega')
         direito.addWidget(self.abas)
         painel_detalhes = Cartao()
@@ -633,7 +636,7 @@ class Janela(QMainWindow):
         self.encerrar = definir_tipo(QPushButton('Encerrar sem integrar'), 'perigo')
         self.integrar.setObjectName('integrar')
         self.encerrar.setObjectName('encerrar')
-        self.integrar.setToolTip('Integra as alterações ao projeto; a sessão permanece aberta. Atalho: Alt+I.')
+        self.integrar.setToolTip(DICA_INTEGRAR)
         self.integrar.setShortcut(QKeySequence('Alt+I'))
         self.encerrar.setToolTip('Pede confirmação antes de encerrar sem integrar. Atalho: Ctrl+Shift+E.')
         self.integrar.setEnabled(False)
@@ -706,6 +709,7 @@ class Janela(QMainWindow):
         self.integracao.errorOccurred.connect(self.integracao_erro)
         self.integracao_etapa = None
         self.integracao_nome = None
+        self.integracao_unica = False
         self.integracao_pasta = None
         self.consulta = QProcess(self)
         self.consulta.finished.connect(self.consulta_fim)
@@ -1205,6 +1209,7 @@ class Janela(QMainWindow):
         ocupada = (self.acao.state() != QProcess.ProcessState.NotRunning
                    or self.integracao_etapa is not None)
         pendente = self.finalizacao_pendente(s.nome) if self.dados_validos and s else False
+        self.conferir_entrega()
         for botao in (self.abrir, self.integrar, self.integrar_terminal, self.encerrar):
             botao.setEnabled(self.dados_validos and s is not None and (not ocupada) and not pendente)
         motivo = ('Atualize a consulta para liberar as ações.' if not self.dados_validos else
@@ -1214,6 +1219,9 @@ class Janela(QMainWindow):
                   'Selecione uma sessão.' if not s else '')
         for celula in self.celulas.values():
             celula.explicar(motivo)
+        self.integrar.setToolTip(SO_MOSTRA + ' Atalho: Alt+I.' if s and s.aviso else DICA_INTEGRAR)
+        if s and s.aviso and not motivo:
+            self.celulas['integrar'].explicar(SO_MOSTRA)
         concluido = bool(s and estado_exibido(s) == 'concluido')
         definir_tipo(self.abrir, 'secundario' if concluido or not s else 'principal')
         definir_tipo(self.integrar, 'principal' if concluido else 'secundario')
@@ -1632,11 +1640,39 @@ class Janela(QMainWindow):
         if liberou:
             self.selecionar()
 
+    def escrever_entrega(self, conteudo, tipo='neutro', nome=None):
+        """Troca o texto da aba Entrega.
+
+        O tipo é 'comum' (prévia de confirmar_entrega), 'modo' (mostrar_entrega_unica) ou
+        'neutro' (o resto); NOME é a sessão dona do texto.
+        """
+        self.entrega_tipo, self.entrega_de, self.entrega_mescla = tipo, nome, None
+        self.entrega.setPlainText(conteudo)
+        self.conferir_entrega()
+
+    def registrar_mescla(self, situacao):
+        """Guarda a situação da mescla, que substitui a prévia quando ela sai da aba."""
+        if self.entrega_tipo == 'neutro':
+            self.escrever_entrega(f'Sessão: {self.integracao_nome}\n{situacao}', nome=self.integracao_nome)
+        self.entrega_mescla = situacao
+        self.conferir_entrega()
+
+    def conferir_entrega(self):
+        """Com sessão do modo selecionada, tira da aba a prévia comum e a prévia do modo de outra sessão."""
+        s = self.sessoes.get(self.selecionada())
+        if (not s or not s.aviso or self.entrega_tipo == 'neutro'
+                or self.entrega_tipo == 'modo' and self.entrega_de == s.nome):
+            return
+        if self.entrega_mescla is None:
+            self.escrever_entrega(ENTREGA_INICIAL)
+        else:
+            self.escrever_entrega(f'Sessão: {self.entrega_de}\n{self.entrega_mescla}', nome=self.entrega_de)
+
     def confirmar_entrega(self, dados):
         marca = dados.get('marca') or {}
         independencia = ('Sim' if marca['independent'] else 'Não') if isinstance(marca.get('independent'), bool) else 'Não informado'
         correspondencia = ('Sim' if dados['marca_atual'] else 'Não') if isinstance(dados.get('marca_atual'), bool) else 'Não informado'
-        texto = (f"Base: {dados['base_sha']}\nCandidato: {dados['candidate_sha']}\n\n"
+        texto = (f"Sessão: {self.integracao_nome}\nBase: {dados['base_sha']}\nCandidato: {dados['candidate_sha']}\n\n"
                  f"Arquivos e linhas (+/-)\n{dados['arquivos']}\n\n"
                  f"Validação local: {dados['validacao_local']}\n"
                  f"{NIVEL_VALIDACAO}\n"
@@ -1646,7 +1682,7 @@ class Janela(QMainWindow):
                  f"Base da aprovação: {marca.get('base_sha', 'Sem marca')}\n"
                  f"Candidato aprovado: {marca.get('candidate_sha', 'Sem marca')}\n\n"
                  f"Parecer\n{dados['parecer'] or 'Sem parecer externo'}")
-        self.entrega.setPlainText(texto)
+        self.escrever_entrega(texto, 'comum', self.integracao_nome)
         self.abas.setCurrentWidget(self.entrega)
         pergunta = QMessageBox(self)
         pergunta.setWindowTitle('Confirmar integração')
@@ -1656,6 +1692,43 @@ class Janela(QMainWindow):
         pergunta.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         pergunta.setDefaultButton(QMessageBox.StandardButton.No)
         return pergunta.exec() == QMessageBox.StandardButton.Yes
+
+    def entrega_do_modo(self, dados):
+        """A lista, no clique ou agora, ou a prévia diz que a sessão é de provedor único."""
+        s = self.sessoes.get(self.integracao_nome)
+        return self.integracao_unica or do_modo(dados) or bool(s and s.aviso)
+
+    def mostrar_entrega_unica(self, dados):
+        """Mostra a entrega da sessão de provedor único; nada é perguntado nem integrado."""
+        nome = self.integracao_nome
+        s = self.sessoes.get(nome)
+        unico = dados.get('provedor_unico')
+        aviso = (s.aviso if s and not do_modo(dados) else '') or aviso_provedor_unico(unico)
+        unico = unico if isinstance(unico, dict) else {}
+        marca = unico.get('marca') if isinstance(unico.get('marca'), dict) else {}
+        corresponde = 'Não informado'
+        if isinstance(unico.get('marca_atual'), bool):
+            corresponde = 'Sim' if (unico['marca_atual'] and unico.get('vale') is True and all(
+                marca.get(c) == dados[c] for c in ('base_sha', 'candidate_sha'))) else 'Não'
+        local = ('passou na foto da entrega' if corresponde == 'Sim' and marca.get('local_verified') is True
+                 else texto(dados['validacao_local']))
+        self.escrever_entrega(
+            f"Não houve revisão de outro provedor.\n{aviso}\n\n"
+            f"Sessão: {nome}\nBase: {dados['base_sha']}\nCandidato: {dados['candidate_sha']}\n\n"
+            f"Marca do próprio provedor corresponde aos SHA exibidos: {corresponde}\n"
+            f"Independência: Não\n"
+            f"Revisor da marca: {texto(marca.get('reviewer'))}\n"
+            f"Base da marca: {texto(marca.get('base_sha'))}\n"
+            f"Candidato da marca: {texto(marca.get('candidate_sha'))}\n"
+            f"Validação local: {local}\n{NIVEL_VALIDACAO}\n\n"
+            f"Este botão não integra esta sessão. Para integrar, copie e rode num terminal:\n"
+            f"jangada-agente-fim --integrar {nome}\n\n"
+            f"Arquivos e linhas (+/-)\n{limpar(dados['arquivos'])}\n\n"
+            f"Parecer do próprio provedor\n{limpar(dados['parecer']) or 'Sem parecer'}", 'modo', nome)
+        self.abas.setCurrentWidget(self.entrega)
+        self.status.setText('Sessão de provedor único: a entrega está na aba Entrega e nada foi integrado.'
+                            if self.entrega_tipo == 'modo' else
+                            f'Sessão de provedor único: nada foi integrado. Escolha {nome} para conferir a entrega.')
 
     def integrar_interface(self):
         nome = self.selecionada()
@@ -1668,7 +1741,10 @@ class Janela(QMainWindow):
             self.status.setText('Simulação: integração não executada.')
             return
         self.integracao_nome = nome
+        self.integracao_unica = bool(self.sessoes[nome].aviso)
         self.integracao_etapa = 'previa'
+        # A aba guarda o texto da consulta anterior, que pode ser de outra sessão.
+        self.escrever_entrega(f'Consultando a entrega da sessão {nome}.', nome=nome)
         self.preparar(self.integracao, ['--integracao-json', nome])
         self.integracao.start()
         self.selecionar()
@@ -1687,16 +1763,24 @@ class Janela(QMainWindow):
         self.integracao_etapa = None
         self.selecionar()
 
+    def previa_falhou(self):
+        self.escrever_entrega(f'Não foi possível consultar a entrega da sessão {self.integracao_nome}.',
+                              nome=self.integracao_nome)
+
     def integracao_fim(self, codigo, tipo):
         bruto = bytes(self.integracao.readAllStandardOutput())
         erro = bytes(self.integracao.readAllStandardError()).decode('utf-8', 'replace')[:16000]
         if self.integracao_etapa != 'previa':
-            self.entrega.appendPlainText(bruto.decode('utf-8', 'replace')[:16000] + '\n' + erro)
+            saida = bruto.decode('utf-8', 'replace')[:16000] + '\n' + erro
+            if self.entrega_tipo == 'comum':
+                self.entrega.appendPlainText(saida)
+            self.registrar_mescla('Resultado da integração\n' + saida)
             self.status.setText('Integração encerrada; confira o resultado na aba Entrega.'
                                 if codigo == 0 else 'Integração recusada ou falhou. Confira a aba Entrega ou o terminal.')
             self.limpar_integracao()
             self.atualizar()
             return
+        exibida = False
         try:
             if codigo != 0 or tipo != QProcess.ExitStatus.NormalExit or len(bruto) > LIMITE:
                 raise ValueError('consulta da entrega falhou')
@@ -1708,7 +1792,14 @@ class Janela(QMainWindow):
             for campo in ('base_sha', 'candidate_sha'):
                 if not isinstance(dados.get(campo), str) or not re.fullmatch('[0-9a-f]{40}', dados[campo]):
                     raise ValueError('SHA inválido na prévia')
-            if not self.confirmar_entrega(dados):
+            confirmado = not self.entrega_do_modo(dados) and self.confirmar_entrega(dados)
+            exibida = True
+            # O diálogo modal processa consultas: a lista pode ter trazido o modo enquanto ele estava aberto.
+            if self.entrega_do_modo(dados):
+                self.mostrar_entrega_unica(dados)
+                self.limpar_integracao()
+                return
+            if not confirmado:
                 self.status.setText('Integração cancelada; nenhum merge solicitado.')
                 self.limpar_integracao()
                 return
@@ -1727,16 +1818,23 @@ class Janela(QMainWindow):
             self.integracao.setArguments(['-n', str(raiz.with_suffix('.trava')),
                 resolver_comando('jangada-agente-fim', self.jangada)[0], *argumentos])
             self.integracao_etapa = 'mescla'
+            self.registrar_mescla('Integração em andamento.')
             self.integracao.start()
             self.integracao.closeWriteChannel()
             self.status.setText('Integrando a entrega confirmada; acompanhe a aba Entrega.')
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
             self.status.setText(f'Não foi possível integrar pela interface: {exc}. Use o terminal para diagnóstico.')
+            if not exibida:
+                self.previa_falhou()
             self.limpar_integracao()
 
     def integracao_erro(self, erro):
         if erro == QProcess.ProcessError.FailedToStart:
             self.status.setText('Não foi possível iniciar a integração. Use o terminal para diagnóstico.')
+            if self.integracao_etapa == 'previa':
+                self.previa_falhou()
+            else:
+                self.registrar_mescla('Resultado da integração\nNão foi possível iniciar a integração.')
             self.limpar_integracao()
 
     def confirmar_encerramento(self, nome):
@@ -1757,7 +1855,7 @@ class Janela(QMainWindow):
                 or self.integracao_etapa is not None
                 or self.finalizacao_pendente(nome)):
             return
-        acao = 'integrar e encerrar' if integrar else 'encerrar sem integrar'
+        acao = 'integrar' if integrar else 'encerrar sem integrar'
         if not self.real:
             self.status.setText(f'Simulação: solicitaria {acao} a sessão {nome}. Nenhum comando foi executado.')
             return

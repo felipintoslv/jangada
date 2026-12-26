@@ -3737,6 +3737,349 @@ while not (pasta / 'parar-clientes').exists():
                          ['--integrar', '--confirmacao', 'a' * 40, 'b' * 40, 'projeto--um'])
         self.assertFalse(self.janela.pasta_finalizacao('projeto--um').exists())
 
+    def entrega_falsa(self, **campos):
+        """--integracao-json lê o arquivo integracao.json; o jangada-agente-fim falso grava gui.json."""
+        dados = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='+2 -1 teste.py', marca={},
+                     marca_atual=False, parecer='STATUS: APROVADO_PROVEDOR_UNICO', validacao_local='não informado')
+        (self.raiz / 'integracao.json').write_text(json.dumps(dict(dados, **campos)))
+        if 'integracao-json' not in self.comando.read_text():
+            self.comando.write_text(self.comando.read_text().replace(
+                "elif sys.argv[1] == '--previa':",
+                "elif sys.argv[1] == '--integracao-json':\n    print((pasta / 'integracao.json').read_text())\n"
+                "elif sys.argv[1] == '--previa':"))
+        fim = self.bin / 'jangada-agente-fim'
+        fim.write_text('#!/usr/bin/env python3\nimport json, pathlib, sys\n'
+                       'pathlib.Path(__file__).parent.parent.joinpath("gui.json").write_text(json.dumps(sys.argv[1:]))\n')
+        fim.chmod(0o700)
+
+    def integrar_ate_o_fim(self, resposta=QMessageBox.StandardButton.Yes):
+        """Clica no botão; devolve o diálogo falso e os argumentos com que cada processo da integração saiu."""
+        saidas = []
+        def anotar():
+            if self.janela.integracao.state() == QProcess.ProcessState.Starting:
+                saidas.append(self.janela.integracao.arguments())
+        self.janela.integracao.stateChanged.connect(anotar)
+        try:
+            with patch.object(janela.QMessageBox, 'exec', side_effect=resposta if callable(resposta) else None,
+                              return_value=resposta) as dialogo:
+                self.janela.integrar.click()
+                aguardar(lambda: self.janela.integracao_etapa is None)
+        finally:
+            self.janela.integracao.stateChanged.disconnect(anotar)
+        return dialogo, saidas
+
+    def conferir_sem_integracao(self, saidas):
+        self.assertEqual(saidas, [['--integracao-json', 'projeto--um']])
+        self.assertFalse((self.raiz / 'gui.json').exists())
+        self.assertFalse(self.janela.pasta_finalizacao('projeto--um').exists())
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.entrega)
+        texto = self.janela.entrega.toPlainText()
+        self.assertTrue(texto.startswith('Não houve revisão de outro provedor.\n'))
+        self.assertIn('\nIndependência: Não\n', texto)
+        self.assertNotRegex(texto, r'Independência[^\n]*Sim')
+        self.assertIn('\njangada-agente-fim --integrar projeto--um\n', texto)
+        self.assertIn('nada foi integrado', self.janela.status.text())
+        return texto
+
+    def marca_unica(self, **campos):
+        return dict(dict(base_sha='a' * 40, candidate_sha='b' * 40, reviewer='agy', author='agy',
+                         independent=False, local_verified=True), **campos)
+
+    def test_provedor_unico_na_previa_ou_na_lista_nunca_integra(self):
+        independente = dict(marca={'reviewer': 'claude', 'independent': True}, marca_atual=True)
+        previa = dict(self.unico(), marca=self.marca_unica(), marca_atual=True)
+        for nome, na_lista, campos in (
+                ('só na prévia', False, dict(provedor_unico=previa)),
+                ('só na lista', True, independente),
+                ('nas duas', True, dict(provedor_unico=previa)),
+                ('prévia nula', False, dict(provedor_unico=None, **independente)),
+                ('prévia que não é objeto', False, dict(provedor_unico='agy', **independente)),
+                ('prévia com campos tortos', False, dict(provedor_unico=dict(marca=[], marca_atual='sim')))):
+            with self.subTest(nome):
+                lista = json.loads(self.lista.read_text())
+                lista['sessoes'][0].pop('provedor_unico', None)
+                if na_lista:
+                    lista['sessoes'][0]['provedor_unico'] = self.unico()
+                self.lista.write_text(json.dumps(lista))
+                self.janela.atualizar()
+                self.esperar_consulta()
+                self.assertEqual('só mostra a entrega' in self.janela.motivos['integrar'].text(), na_lista)
+                self.assertEqual('só mostra a entrega' in self.janela.integrar.toolTip(), na_lista)
+                self.assertTrue(self.janela.integrar.isEnabled())
+                self.assertEqual(self.janela.integrar.shortcut(), QKeySequence('Alt+I'))
+                self.entrega_falsa(**campos)
+                dialogo, saidas = self.integrar_ate_o_fim()
+                dialogo.assert_not_called()
+                self.conferir_sem_integracao(saidas)
+
+    def test_provedor_unico_diz_se_a_marca_corresponde(self):
+        corresponde = 'Marca do próprio provedor corresponde aos SHA exibidos: '
+        for nome, unico, esperado in (
+                ('atual', dict(marca=self.marca_unica(), marca_atual=True), 'Sim'),
+                ('antiga', dict(marca=self.marca_unica(candidate_sha='c' * 40), marca_atual=False), 'Não'),
+                ('sem marca', dict(marca={}, marca_atual=False), 'Não'),
+                ('diz atual com outro SHA', dict(marca=self.marca_unica(base_sha='c' * 40), marca_atual=True), 'Não'),
+                ('modo vencido', dict(vale=False, motivo='venceu', marca=self.marca_unica(), marca_atual=True), 'Não'),
+                ('sem o campo', {}, 'Não informado')):
+            with self.subTest(nome):
+                self.entrega_falsa(provedor_unico=dict(self.unico(), **unico), arquivos='+1 -0 a\u202e.py',
+                                   parecer='STATUS: APROVADO_PROVEDOR_UNICO\n\x1b[31mfim')
+                texto = self.conferir_sem_integracao(self.integrar_ate_o_fim()[1])
+                self.assertIn(f'{corresponde}{esperado}\n', texto)
+                self.assertEqual('Validação local: passou na foto da entrega' in texto, esperado == 'Sim')
+                self.assertNotRegex(texto, '[\x1b\u202e]')
+
+    def test_provedor_unico_que_chega_com_o_dialogo_aberto_nao_integra(self):
+        self.entrega_falsa(marca={'reviewer': 'claude', 'independent': True}, marca_atual=True)
+        def ligar():
+            self.marcar_lista(self.unico())
+            return QMessageBox.StandardButton.Yes
+        dialogo, saidas = self.integrar_ate_o_fim(ligar)
+        dialogo.assert_called_once()
+        self.conferir_sem_integracao(saidas)
+
+    def test_previa_que_falha_nao_deixa_a_entrega_de_outra_sessao(self):
+        j = self.janela
+        def modo_pela_lista():
+            s = j.sessoes['projeto--um']
+            j.sessoes = dict(j.sessoes, **{s.nome: janela.replace(s, aviso='provedor único: situação desconhecida')})
+        casos = (('SHA inválido', dict(base_sha='x'), None, None),
+                 ('SHA inválido no modo', dict(base_sha='x', provedor_unico=self.unico()), None, None),
+                 ('saída que não é JSON', {}, lambda: (self.raiz / 'integracao.json').write_text('{'), None),
+                 ('JSON aninhado demais', {}, lambda: (self.raiz / 'integracao.json').write_text('[' * 400000), None),
+                 ('código de erro', {}, lambda: (self.raiz / 'integracao.json').unlink(), None),
+                 ('modo pela lista depois do clique', dict(base_sha='x'), None, modo_pela_lista),
+                 ('processo que não inicia', {}, self.comando.unlink, None))
+        for nome, campos, estragar, depois in casos:
+            with self.subTest(nome):
+                j.entrega.setPlainText('Independência declarada na marca: Sim')
+                self.entrega_falsa(**campos)
+                if estragar:
+                    estragar()
+                durante = []
+                iniciar = j.integracao.start
+                def anotar():
+                    durante.append(j.entrega.toPlainText())
+                    iniciar()
+                    if depois:
+                        depois()
+                with patch.object(j.integracao, 'start', side_effect=anotar):
+                    dialogo, _ = self.integrar_ate_o_fim()
+                dialogo.assert_not_called()
+                self.assertEqual(durante, ['Consultando a entrega da sessão projeto--um.'])
+                self.assertEqual(j.entrega.toPlainText(),
+                                 'Não foi possível consultar a entrega da sessão projeto--um.')
+                self.assertIn('Não foi possível', j.status.text())
+                self.assertFalse((self.raiz / 'gui.json').exists())
+
+    def test_falha_depois_da_previa_mantem_a_entrega_exibida(self):
+        self.entrega_falsa(parecer='STATUS: APROVADO')
+        with patch.object(self.janela, 'pasta_finalizacao', return_value=self.raiz / 'ausente' / 'acao'):
+            _, saidas = self.integrar_ate_o_fim()
+        self.assertEqual(saidas, [['--integracao-json', 'projeto--um']])
+        self.assertIn('Não foi possível integrar pela interface', self.janela.status.text())
+        self.assertTrue(self.janela.entrega.toPlainText().startswith('Sessão: projeto--um\nBase: ' + 'a' * 40))
+
+    INICIAL = 'Use Conferir e integrar para consultar a entrega antes da confirmação.'
+
+    def entrega_independente(self, resposta=QMessageBox.StandardButton.No):
+        """Deixa na aba a entrega independente da sessão comum projeto--um."""
+        self.entrega_falsa(marca={'reviewer': 'claude', 'independent': True}, marca_atual=True)
+        self.integrar_ate_o_fim(resposta)
+        texto = self.janela.entrega.toPlainText()
+        self.assertTrue(texto.startswith('Sessão: projeto--um\nBase: '))
+        self.assertIn('Independência declarada na marca: Sim', texto)
+        return texto
+
+    def test_entrega_de_outra_sessao_sai_ao_escolher_uma_do_modo(self):
+        j = self.janela
+        self.assertEqual(j.entrega.toPlainText(), self.INICIAL)
+        texto = self.entrega_independente()
+        self.assertEqual(j.entrega_de, 'projeto--um')
+        # Sessão comum: trocar a seleção não mexe na aba.
+        j.selecionar_nome('projeto--dois')
+        self.assertEqual(j.entrega.toPlainText(), texto)
+        # O aviso chega pela lista com a sessão já escolhida.
+        lista = json.loads(self.lista.read_text())
+        lista['sessoes'][1]['provedor_unico'] = self.unico()
+        self.lista.write_text(json.dumps(lista))
+        j.atualizar()
+        self.esperar_consulta()
+        self.assertEqual(j.selecionada(), 'projeto--dois')
+        self.assertEqual(j.entrega.toPlainText(), self.INICIAL)
+        self.assertIsNone(j.entrega_de)
+        # O aviso já está na lista e a sessão é escolhida depois.
+        j.selecionar_nome('projeto--um')
+        self.assertEqual(self.entrega_independente(), texto)
+        j.selecionar_nome('projeto--dois')
+        self.assertEqual(j.entrega.toPlainText(), self.INICIAL)
+        # O texto da própria sessão do modo fica entre atualizações.
+        self.entrega_falsa(provedor_unico=self.unico())
+        self.integrar_ate_o_fim()
+        proprio = j.entrega.toPlainText()
+        self.assertIn('Sessão: projeto--dois\n', proprio)
+        j.atualizar()
+        self.esperar_consulta()
+        self.assertEqual(j.entrega.toPlainText(), proprio)
+
+    def test_resultado_da_mescla_nao_some_com_sessao_do_modo_escolhida(self):
+        j = self.janela
+        lista = json.loads(self.lista.read_text())
+        lista['sessoes'][1]['provedor_unico'] = self.unico()
+        self.lista.write_text(json.dumps(lista))
+        j.atualizar()
+        self.esperar_consulta()
+        self.entrega_falsa(marca={'reviewer': 'claude', 'independent': True}, marca_atual=True)
+        fim = self.bin / 'jangada-agente-fim'
+        fim.write_text('#!/bin/sh\nwhile [ ! -e "$(dirname "$0")/../seguir" ]; do sleep .02; done\necho base avançada\n')
+        with patch.object(janela.QMessageBox, 'exec', return_value=QMessageBox.StandardButton.Yes):
+            j.integrar.click()
+            aguardar(lambda: j.integracao_etapa == 'mescla')
+        j.selecionar_nome('projeto--dois')
+        self.assertIn('Sessão: projeto--um', j.entrega.toPlainText())
+        (self.raiz / 'seguir').touch()
+        aguardar(lambda: j.integracao_etapa is None)
+        self.esperar_consulta()
+        j.atualizar()
+        self.esperar_consulta()
+        self.assertEqual(j.selecionada(), 'projeto--dois')
+        texto = j.entrega.toPlainText()
+        self.assertTrue(texto.startswith('Sessão: projeto--um\n'))
+        self.assertIn('base avançada', texto)
+        self.assertNotIn('Independência', texto)
+        # O resultado continua entre trocas de seleção, até a próxima consulta.
+        for nome in ('projeto--um', 'projeto--dois'):
+            j.selecionar_nome(nome)
+            self.assertEqual(j.entrega.toPlainText(), texto)
+
+    def com_aviso(self, *nomes):
+        """As sessões da janela, com o aviso do modo só nas de NOMES."""
+        aviso = dados.aviso_provedor_unico(self.unico())
+        return {s.nome: janela.replace(s, aviso=aviso if s.nome in nomes else '')
+                for s in self.janela.sessoes.values()}
+
+    def test_entrega_com_sessao_do_modo_selecionada_nunca_mostra_a_comum(self):
+        """Tipo do texto x dono x momento x aviso, com projeto--um selecionada."""
+        j = self.janela
+        previa = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='+1 -0 a.py', parecer='STATUS: APROVADO',
+                      validacao_local='passou', marca={'reviewer': 'claude', 'independent': True}, marca_atual=True)
+        saida = type('Saida', (), dict(readAllStandardOutput=lambda _: 'base avançada\n'.encode(),
+                                       readAllStandardError=lambda _: b''))()
+        rotulo = 'Independência declarada na marca'
+        proprio = 'Não houve revisão de outro provedor.'
+        for tipo in ('neutro', 'comum', 'modo'):
+            for dono in ('projeto--um', 'projeto--dois'):
+                for momento in ('parado', 'diálogo aberto', 'mescla em curso', 'mescla encerrada'):
+                    for chega in ('antes', 'depois'):
+                        with self.subTest(tipo=tipo, dono=dono, momento=momento, aviso=chega):
+                            vistos = []
+                            def conferir(*_):
+                                if chega == 'depois':
+                                    if tipo == 'comum':
+                                        self.assertIn(rotulo, j.entrega.toPlainText())
+                                    j.mostrar(self.com_aviso('projeto--um'))
+                                # Com o aviso antes, a aba é lida logo após a escrita, sem passar por selecionar.
+                                self.assertEqual(j.selecionada(), 'projeto--um')
+                                vistos.append(j.entrega.toPlainText())
+                                return QMessageBox.StandardButton.No
+                            j.integracao_etapa = None
+                            j.mostrar(self.com_aviso(*['projeto--um'] * (chega == 'antes')))
+                            j.selecionar_nome('projeto--um')
+                            j.integracao_nome = dono
+                            j.integracao_etapa = None if momento == 'parado' else 'previa'
+                            dialogo = conferir if momento == 'diálogo aberto' else None
+                            with patch.object(janela.QMessageBox, 'exec', side_effect=dialogo,
+                                              return_value=QMessageBox.StandardButton.No):
+                                if tipo == 'comum':
+                                    j.confirmar_entrega(previa)
+                                elif tipo == 'modo':
+                                    j.mostrar_entrega_unica(dict(previa, provedor_unico=self.unico()))
+                                else:
+                                    j.previa_falhou()
+                            if momento.startswith('mescla'):
+                                j.integracao_etapa = 'mescla'
+                                j.registrar_mescla('Integração em andamento.')
+                            if momento == 'mescla encerrada':
+                                with patch.object(j, 'integracao', saida), patch.object(j, 'atualizar'):
+                                    j.integracao_fim(0, QProcess.ExitStatus.NormalExit)
+                            if not vistos:
+                                conferir()
+                            j.integracao_etapa = None
+                            texto = vistos[-1]
+                            self.assertNotIn(rotulo, texto)
+                            if tipo == 'modo' and dono == 'projeto--um':
+                                self.assertTrue(texto.startswith(proprio))
+                                continue
+                            self.assertNotIn(proprio, texto)
+                            if momento == 'mescla em curso':
+                                self.assertEqual(texto, f'Sessão: {dono}\nIntegração em andamento.')
+                            elif momento == 'mescla encerrada':
+                                self.assertEqual(texto.rstrip(),
+                                                 f'Sessão: {dono}\nResultado da integração\nbase avançada')
+                            elif tipo == 'neutro':
+                                self.assertEqual(texto, f'Não foi possível consultar a entrega da sessão {dono}.')
+                            else:
+                                self.assertEqual(texto, self.INICIAL)
+
+    def test_previa_independente_cancelada_sai_quando_a_mesma_sessao_passa_ao_modo(self):
+        j = self.janela
+        texto = self.entrega_independente()
+        j.atualizar()
+        self.esperar_consulta()
+        self.assertEqual(j.entrega.toPlainText(), texto)
+        self.marcar_lista(self.unico())
+        self.assertEqual(j.selecionada(), 'projeto--um')
+        self.assertEqual(j.entrega.toPlainText(), self.INICIAL)
+
+    def test_mescla_comum_acrescenta_o_resultado_a_entrega(self):
+        texto = self.entrega_independente(QMessageBox.StandardButton.Yes)
+        self.assertTrue((self.raiz / 'gui.json').exists())
+        self.assertNotIn('Resultado da integração', texto)
+        self.assertNotIn('Integração em andamento', texto)
+
+    def test_mescla_que_nao_inicia_mantem_a_entrega_exibida(self):
+        self.janela.integracao_nome = 'projeto--um'
+        self.janela.integracao_etapa = 'mescla'
+        self.janela.escrever_entrega('Entrega confirmada', 'comum', 'projeto--um')
+        self.janela.integracao_erro(QProcess.ProcessError.FailedToStart)
+        self.assertEqual(self.janela.entrega.toPlainText(), 'Entrega confirmada')
+
+    def test_sessao_comum_integra_com_os_mesmos_argumentos(self):
+        self.entrega_falsa(marca={'reviewer': 'claude', 'independent': True}, marca_atual=True,
+                           parecer='STATUS: APROVADO', validacao_local='passou na foto da entrega')
+        trava = str(self.janela.pasta_finalizacao('projeto--um').with_suffix('.trava'))
+        self.assertEqual(self.janela.integrar.toolTip(),
+                         'Integra as alterações ao projeto; a sessão permanece aberta. Atalho: Alt+I.')
+        dialogo, saidas = self.integrar_ate_o_fim()
+        dialogo.assert_called_once()
+        argumentos = ['--integrar', '--confirmacao', 'a' * 40, 'b' * 40, 'projeto--um']
+        self.assertEqual(saidas, [['--integracao-json', 'projeto--um'],
+                                  ['-n', trava, str(self.bin / 'jangada-agente-fim'), *argumentos]])
+        self.assertEqual(json.loads((self.raiz / 'gui.json').read_text()), argumentos)
+        self.assertTrue(self.janela.entrega.toPlainText().startswith(
+            f"Sessão: projeto--um\nBase: {'a' * 40}\nCandidato: {'b' * 40}\n\nArquivos e linhas (+/-)\n+2 -1 teste.py\n\n"
+            f"Validação local: passou na foto da entrega\n{janela.NIVEL_VALIDACAO}\nRevisor da marca: claude\n"
+            "Independência declarada na marca: Sim\nMarca corresponde aos SHA exibidos: Sim\n"
+            'Base da aprovação: Sem marca\nCandidato aprovado: Sem marca\n\nParecer\nSTATUS: APROVADO'))
+
+    def test_provedor_unico_integra_pelo_terminal_sem_confirmacao(self):
+        self.marcar_lista(self.unico())
+        with patch.object(QProcess, 'startDetached', return_value=(True, 123)), \
+             patch.object(self.janela, 'preparar') as preparar:
+            self.janela.finalizar(True)
+        argumentos = preparar.call_args.args[1]
+        self.assertEqual(argumentos[-3:], [str(self.bin / 'jangada-agente-fim'), '--integrar', 'projeto--um'])
+        self.assertNotIn('--confirmacao', argumentos)
+        self.assertEqual(self.janela.status.text(),
+                         'Pedido para integrar projeto--um enviado ao terminal. Confira o resultado lá.')
+
+    def test_operacional_nao_monta_integracao(self):
+        import operacional
+        with self.assertRaises(ValueError):
+            operacional.comando(self.raiz, 'integrar', ['--confirmacao', 'a' * 40, 'b' * 40, 'projeto--um'], True)
+        self.assertEqual(operacional.comando(self.raiz, 'encerrar', ['projeto--um'], True),
+                         [str(self.bin / 'jangada-agente-fim'), 'projeto--um'])
+
     def test_botoes_acionam_a_tarefa_selecionada(self):
         self.assertEqual(self.janela.integrar.shortcut(), QKeySequence("Alt+I"))
         self.assertTrue(any(a.key() == QKeySequence('Ctrl+Shift+E')

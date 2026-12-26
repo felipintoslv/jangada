@@ -68,16 +68,11 @@ def linha_limpa(valor):
 def comando(shell, acao, argumentos, confirmar=False):
     comandos = {'iniciar': 'jangada-agente', 'importar': 'jangada-fila', 'tarefa': 'jangada-task',
                 'executar': 'jangada-executar', 'provedor': 'jangada-provedor',
-                'integrar': 'jangada-agente-fim', 'encerrar': 'jangada-agente-fim',
-                'projeto': 'jangada-projeto'}
+                'encerrar': 'jangada-agente-fim', 'projeto': 'jangada-projeto'}
     if acao not in comandos or not isinstance(argumentos, list) or any(not isinstance(a, str) for a in argumentos):
         raise ValueError('ação ou argumentos inválidos')
-    if (acao in {'integrar', 'encerrar'} or acao == 'tarefa' and 'cancelar' in argumentos) and not confirmar:
+    if (acao == 'encerrar' or acao == 'tarefa' and 'cancelar' in argumentos) and not confirmar:
         raise ValueError('ação exige confirmação explícita')
-    if acao == 'integrar':
-        if '--confirmacao' not in argumentos:
-            raise ValueError('integração exige os SHA completos confirmados')
-        argumentos = ['--integrar', *argumentos]
     return [resolver_comando(comandos[acao], shell)[0], *argumentos]
 
 

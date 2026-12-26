@@ -48,7 +48,7 @@ Legenda:
 | Painel de indicadores | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, abrir_indicadores` | Leitura | Vai à aba Indicadores |
 | Abrir terminal / Retomar no terminal | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, focar` | Real; simulado | `jangada-agentes --focar` |
 | Integrar pelo terminal | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/janela.py, finalizar` | Real; simulado | `jangada-agente-fim --integrar` no terminal |
-| Conferir e integrar (Alt+I) | `menus/tarefas/janela.py`, `confirmar_entrega` e `integrar_interface` | Real; simulado | Mostra a entrega, pede confirmação e integra. A sessão permanece aberta, conforme a dica e o diálogo |
+| Conferir e integrar (Alt+I) | `menus/tarefas/janela.py`, `confirmar_entrega` e `integrar_interface` | Real; simulado | Mostra a entrega, pede confirmação e integra. A sessão permanece aberta, conforme a dica e o diálogo. Em [sessão de provedor único](#sessão-de-provedor-único), só mostra a entrega |
 | Encerrar sem integrar (Ctrl+Shift+E) | `menus/tarefas/janela.py`, `confirmar_encerramento` e `finalizar` | Real; simulado | Pede confirmação com Não como padrão; chama `jangada-agente-fim` sem integrar. Na simulação, só informa a ação |
 | Alt+2 a Alt+5 | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Vai à aba de detalhe de mesmo número, com foco na barra de abas. Acompanhamento ficou sem atalho: Alt+1 é da coluna de coordenadores |
 | Alt+1 | `menus/tarefas/coordenadores.py`, `focar_lista` | Leitura | Foco na lista de coordenadores |
@@ -172,6 +172,45 @@ aba Detalhes e na dica da barra. O texto do Core perde os caracteres de controle
 e de troca de direção e vai até 200 caracteres. `ate` só vale como inteiro de 0
 a 253402300799; perto do limite, a conversão para a hora local ainda pode
 falhar, e o aviso passa a "situação desconhecida".
+
+**Durante a consulta, em toda sessão.** Ao iniciar a prévia, a aba Entrega troca
+o texto anterior por "Consultando a entrega da sessão NOME."; se a prévia
+falhar, por "Não foi possível consultar a entrega da sessão NOME.". Antes, a aba
+guardava a entrega de outra sessão, que podia dizer que a revisão era
+independente. O texto da sessão comum passa a começar com "Sessão: NOME", como
+o do modo. São as únicas mudanças na sessão comum; JSON aninhado demais na
+prévia também vira falha, em vez de derrubar a Central.
+
+**Regra da aba Entrega.** Com uma sessão do modo selecionada, a aba nunca mostra
+a prévia comum, de nenhuma sessão, nem a prévia do modo de outra sessão. Vale em
+qualquer etapa, com o diálogo aberto e quando o aviso chega depois pela lista. A
+regra fica só em `conferir_entrega`, chamada ao selecionar e depois de cada
+escrita na aba. No lugar da prévia que sai, a aba mostra:
+
+| Mescla | Texto |
+|---|---|
+| nenhuma | o texto inicial |
+| em curso | "Sessão: NOME" e "Integração em andamento." |
+| encerrada | "Sessão: NOME", "Resultado da integração" e a saída do comando |
+
+A prévia retirada não volta sozinha: Conferir e integrar a consulta de novo. Com
+sessão comum selecionada, trocar a seleção não mexe na aba.
+
+**Entrega.** Conferir e integrar mostra a prévia na aba Entrega e para ali: não
+pergunta, não integra e não inicia processo com `--confirmacao`
+(`menus/tarefas/janela.py`, `entrega_do_modo` e `mostrar_entrega_unica`). O texto
+abre com "Não houve revisão de outro provedor", diz se a marca do próprio
+provedor corresponde aos SHA exibidos e traz o comando
+`jangada-agente-fim --integrar SESSAO` para copiar. "Independência" é sempre
+"Não". Integrar pelo terminal continua: lá o usuário confirma.
+
+- A sessão é do modo se a lista, no clique ou agora, ou a prévia trouxer o campo.
+  A decisão é refeita depois do diálogo de confirmação, porque a lista continua
+  sendo consultada enquanto ele está aberto.
+- `marca` e `marca_atual` do topo da prévia vêm vazias nessa sessão. As da
+  aprovação do próprio provedor ficam dentro de `provedor_unico`.
+- O parecer traz `APROVADO_PROVEDOR_UNICO`, que contém `APROVADO`: compare o
+  valor inteiro, nunca um pedaço do texto.
 
 ## Uso em janela reduzida
 

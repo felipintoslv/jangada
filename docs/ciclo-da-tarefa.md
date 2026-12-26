@@ -339,7 +339,9 @@ não libera. As etapas, na ordem:
    independente, verificação local, worktree limpo e o commit, a árvore e a
    base exatos.
 4. O usuário confirma: a resposta `s` no terminal (`Alt+I`) ou o botão da
-   Central, que passa em `--confirmacao` os dois commits exibidos.
+   Central, que passa em `--confirmacao` os dois commits exibidos. Em
+   [sessão de provedor único](central-o-que-funciona.md#sessão-de-provedor-único),
+   o botão da Central só mostra a entrega e o comando para o terminal.
 5. `testes/verificar.sh` roda numa cópia do commit tirada do espelho, em
    `integracoes/` do estado, e tem de sair com 0. O registro fica em
    `revisoes/verificar-SESSAO.log`. Projeto sem esse arquivo na base e no
