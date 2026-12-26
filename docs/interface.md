@@ -283,6 +283,23 @@ chame o `jangada-midia`, comando que não existe, dá lugar a ele; qualquer outr
 fica. Se o `config.jsonc` for um link para fora de `~/.config/jangada`, nada muda
 e um aviso diz o que copiar.
 
+## Taxas de som
+
+De fábrica o PipeWire toca tudo a 48 kHz e converte o que foi gravado em outra
+taxa. No início da sessão, o `jangada-som-taxas` permite 44,1, 48, 88,2, 96,
+176,4 e 192 kHz, e o PipeWire passa a trocar sozinho para a taxa da música, se a
+placa de som a aceitar. A troca acontece com a saída parada: se outro programa já
+estiver tocando, vale a taxa em uso.
+
+A mudança fica em memória e só acontece se a lista for a de fábrica, `[ 48000 ]`.
+Uma lista própria em `~/.config/pipewire` não é tocada. Se a sua for igual à de
+fábrica, o comando não tem como distinguir: use `JANGADA_SOM_TAXAS_NATIVAS=0` em
+`jangada.conf`. Para ver a lista em uso:
+
+```sh
+pw-metadata -n settings 0 clock.allowed-rates
+```
+
 ## Central de tarefas v0.1
 
 Capturas no modo de simulação com a paleta Crepúsculo (modos escuro e claro e aba Indicadores):

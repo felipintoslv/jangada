@@ -16,6 +16,9 @@ hl.on("hyprland.start", function()
   -- escrever em ~/.config/hypr, que a sessão não toca.
   hl.exec_cmd("env XDG_CONFIG_HOME=" .. string.format("%q", j.path .. "/default/hypridle") .. " hypridle")
 
+  -- Taxas de som, nos dois modos de interface. Espera o PipeWire por conta própria.
+  hl.exec_cmd(j.cmd("jangada-som-taxas"))
+
   if j.interface() == "noctalia" then
     -- O Noctalia cuida de barra, notificações, lançador e papel de parede.
     hl.exec_cmd("qs -c noctalia-shell")

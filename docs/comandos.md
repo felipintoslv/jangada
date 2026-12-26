@@ -45,6 +45,7 @@
 | `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
 | `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](interface.md#indicador-na-barra); com argumento, comanda a música que ele mostra |
 | `jangada-qobine` | abre o qobine ou traz de volta a janela dele, sem iniciar um segundo; é o que a [entrada do lançador](interface.md#miniplayer) chama |
+| `jangada-som-taxas` | libera no PipeWire as taxas de 44,1 a 192 kHz, se a lista for a de fábrica; roda no início da sessão. `JANGADA_SOM_TAXAS_NATIVAS=0` desliga. Veja [taxas de som](interface.md#taxas-de-som) |
 | `jangada-menu` | menu central com as ações acima, mais bloquear, suspender, reiniciar, desligar e sair |
 | `jangada-logo` | mostra o símbolo do jangada com as informações do sistema (fastfetch; neofetch como alternativa) |
 | `jangada-mapear` | inventário da configuração atual da máquina (Hyprland, Noctalia, terminal, agentes), sem alterar nada |

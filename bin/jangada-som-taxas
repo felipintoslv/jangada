@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Libera no PipeWire as taxas de amostragem usuais, para a música tocar na taxa
+# em que foi gravada em vez de ser convertida para 48 kHz. O PipeWire troca de
+# taxa sozinho entre as permitidas. Roda uma vez, no início da sessão, e vale
+# até o PipeWire reiniciar; nada é gravado em disco.
+#
+# Só age se a lista for a de fábrica, com uma taxa só: outro valor é escolha
+# pessoal e fica. JANGADA_SOM_TAXAS_NATIVAS=0 no jangada.conf desliga.
+#
+# Uso: jangada-som-taxas
+set -euo pipefail
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+if (($#)); then
+  echo "uso: jangada-som-taxas" >&2
+  exit 1
+fi
+[[ "$JANGADA_SOM_TAXAS_NATIVAS" != 0 ]] || exit 0
+command -v pw-metadata >/dev/null 2>&1 || exit 0
+
+fabrica='[ 48000 ]'
+taxas='[ 44100 48000 88200 96000 176400 192000 ]'
+
+metadados() { timeout -k 1 1 pw-metadata -n settings 0 clock.allowed-rates "$@" 2>/dev/null </dev/null; }
+
+# No início da sessão o PipeWire pode ainda não atender: até 10 s de espera.
+SECONDS=0
+while ((SECONDS < 10)); do
+  saida="$(metadados)" || saida=""
+  if [[ "$saida" == *"key:'clock.allowed-rates' value:'"* ]]; then
+    atual="${saida#*"key:'clock.allowed-rates' value:'"}"
+    atual="${atual%%"'"*}"
+    [[ "$atual" == "$fabrica" ]] || exit 0
+    metadados "$taxas" >/dev/null || echo "jangada-som-taxas: o PipeWire não aceitou as taxas" >&2
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "jangada-som-taxas: o PipeWire não respondeu; taxas mantidas" >&2
