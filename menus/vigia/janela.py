@@ -50,7 +50,7 @@ LINK_NAO_PUBLICO = 'o link não foi aberto: o nome aponta para endereço local o
 SUFIXOS_LOCAIS = ('local', 'localhost', 'lan', 'home', 'internal', 'intranet', 'corp', 'home.arpa')
 MARKDOWN = QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
 TAMANHO_TITULO = {1: 20, 2: 18}
-FONTE_CODIGO = ['JetBrains Mono', 'monospace']
+FONTE_CODIGO = ['JetBrains Mono', 'JetBrainsMono Nerd Font', 'monospace']
 # Os mesmos caracteres que filtrar() tira; o leitor de Markdown pode recriá-los por entidade (&#x202E;).
 INVISIVEIS = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]')
 ENTIDADE_NUMERICA = re.compile(r'&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));')
