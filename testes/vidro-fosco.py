@@ -53,6 +53,19 @@ with tempfile.TemporaryDirectory() as pasta:
         assert any(p.read_text() == antigos[rel] for p in (config / rel).parent.glob('*.bak'))
     print('ok: migração, cópias, repetibilidade e simulação')
 
+    # Cópia do modelo do mako anterior à lavanda, com o aviso de agente na terciária.
+    antigo = antigos['mako/config'].split('[app-name=jangada-agente]')[0] + (
+        '[app-name=jangada-agente]\nborder-color=#123456\ndefault-timeout=0\n')
+    assert antigo != antigos['mako/config']
+    mako = gravar('mako/config', antigo)
+    rodar('bash', migracao)
+    assert mako.read_text() == antigo.replace('background-color=#123456', 'background-color=#123456e0')
+    alterado = antigo.replace('default-timeout=0\n', 'default-timeout=9\n')
+    mako.write_text(alterado)
+    rodar('bash', migracao)
+    assert mako.read_text() == alterado
+    print('ok: migração reconhece a cópia do modelo anterior do mako')
+
     # Personalização integral sai da comparação com o modelo.
     personalizados = {}
     for rel, texto in antigos.items():
@@ -156,6 +169,12 @@ else:
                          (cores['primaria'], cores['superficie'], 0.88),
                          (cores['atencao'], cores['superficie'], 0.88),
                          (cores['texto_primario'], cores['primaria'], 1)]
+                if modo == 'dark':  # A barra é sempre gerada no modo escuro.
+                    base = (pasta_waybar / 'base.css').read_text()
+                    estados = re.findall(r'@define-color \w+ #(\w{6});', base)
+                    assert len(estados) == 3
+                    pares.extend((cor_estado, cores['superficie'], 0.88) for cor_estado in estados)
+                    pares.extend((cores['texto_primario'], fundo, 1) for fundo in (*estados, cores['atencao']))
                 menu = dict(re.findall(r'^(\S+)=([0-9a-f]{8})$', (tmp / 'fuzzel').read_text(), re.M))
                 pares.extend([(menu['text'][:6], menu['background'][:6], 224 / 255),
                               (menu['selection-text'][:6], menu['selection'][:6], 1),

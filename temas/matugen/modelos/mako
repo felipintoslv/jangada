@@ -16,5 +16,8 @@ border-color={{colors.error.default.hex}}
 default-timeout=0
 
 [app-name=jangada-agente]
-border-color={{colors.tertiary.default.hex}}
+border-color=#B9A8FF
 default-timeout=0
+
+[app-name=jangada-agente urgency=critical]
+border-color={{colors.tertiary.default.hex}}

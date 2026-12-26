@@ -77,11 +77,17 @@ for indice, (relativo, modelo) in enumerate([
             antigo = antigo.replace('hex_stripped}}e0', 'hex_stripped}}f2')
         else:
             antigo = antigo.replace('hex}}e0', 'hex}}')
-        partes = re.split(r'(\{\{.*?\}\})', antigo)
+        aceitos = [antigo]
+        if modelo == 'mako':
+            # Até 26/12/2026 o aviso de agente usava a terciária em qualquer urgência.
+            aceitos.append(antigo.split('[app-name=jangada-agente]')[0]
+                           + '[app-name=jangada-agente]\n'
+                             'border-color={{colors.tertiary.default.hex}}\ndefault-timeout=0\n')
         # .hex inclui o #; ele não aparece no texto literal do modelo.
-        padrao = ''.join(('[0-9a-fA-F]{6}' if 'hex_stripped' in parte else '#[0-9a-fA-F]{6}')
-                         if parte.startswith('{{') else re.escape(parte) for parte in partes)
-        if not re.fullmatch(padrao, texto):
+        padroes = [''.join(('[0-9a-fA-F]{6}' if 'hex_stripped' in parte else '#[0-9a-fA-F]{6}')
+                           if parte.startswith('{{') else re.escape(parte)
+                           for parte in re.split(r'(\{\{.*?\}\})', aceito)) for aceito in aceitos]
+        if not any(re.fullmatch(padrao, texto) for padrao in padroes):
             print(f'mantido: {relativo} (personalizado ou já adaptado)')
             continue
     if modelo == 'style.css.modelo':

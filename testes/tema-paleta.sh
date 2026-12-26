@@ -220,6 +220,34 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         self.assertFalse((self.raiz / 'cache').exists())
         self.conferir_limpeza()
 
+    def test_turquesa_e_cores_de_agente(self):
+        r = self.executar('paleta', 'turquesa')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fichas = json.loads((self.config / 'fichas.json').read_text())
+        self.assertEqual(fichas['dark']['primaria'], '#84ffe1')
+        self.assertEqual(fichas['light']['primaria'], '#006b59')
+        self.assertIn('@define-color superficie #0d1513;', (self.config / 'waybar/cores.css').read_text())
+        lua = (self.config / 'hypr/cores.lua').read_text()
+        self.assertIn('borda_ativa = "rgba(84ffe1ee)"', lua)
+        self.assertIn('borda_agente = "rgba(b9a8ffee)"', lua)
+        self.assertIn('"rgba(b9a8ffee)"', (RAIZ / 'hyprland/regras.lua').read_text())
+
+        # No mako, todas as seções que casam se aplicam, na ordem do arquivo.
+        geral, *secoes = re.split(r'(?m)^\[(.+)\]$', (self.config / 'mako/config').read_text())
+        def opcoes(texto):
+            return dict(re.findall(r'(?m)^([\w-]+)=(.*)$', texto))
+        def aviso(app, urgencia):
+            campos = {'app-name': app, 'urgency': urgencia}
+            final = opcoes(geral)
+            for criterio, corpo in zip(secoes[::2], secoes[1::2]):
+                if all(campos[c] == v for c, v in (p.split('=') for p in criterio.split())):
+                    final |= opcoes(corpo)
+            return final['border-color'].upper(), final['default-timeout']
+        self.assertEqual(aviso('jangada-agente', 'normal'), ('#B9A8FF', '0'))
+        self.assertEqual(aviso('jangada-agente', 'critical'), ('#FFC857', '0'))
+        self.assertEqual(aviso('jangada', 'critical'), ('#FF7168', '0'))
+        self.assertEqual(aviso('jangada', 'normal'), ('#84FFE1', '6000'))
+
     def test_recusas_preservam_todos_destinos(self):
         for falha, mensagem in [('contraste', 'fichas.json: dark: texto_suave'),
                                 ('marcador', 'ghostty/cores: papel não resolvido: {{colors.ausente'),

@@ -76,7 +76,7 @@ local cores = j.opcional("cores")
 hl.window_rule({
   name = "borda-agente",
   match = { tag = "agente" },
-  border_color = (cores and cores.borda_agente) or "rgba(e0a458ee)",
+  border_color = (cores and cores.borda_agente) or "rgba(b9a8ffee)",
 })
 
 -- Diálogos pequenos e seletores flutuam.
