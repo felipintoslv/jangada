@@ -125,4 +125,5 @@ if [[ -z "$modo" ]]; then
     hyprctl configerrors
   fi
 fi
+[[ "$modo" == --migrar || "$modo" == --tema ]] && exit 0
 exit "$falhas"

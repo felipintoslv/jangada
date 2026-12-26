@@ -33,7 +33,8 @@ ORIGEM DESTINO`. Ela recusa destinos resolvidos fora de `JANGADA_CONFIG`,
 faz cópia do conteúdo e grava atomicamente. Links internos continuam válidos.
 Retorna 2 para destino externo e 1 para falhas de gravação. As migrações
 ignoram apenas o retorno 2, para não impedir as seguintes. O `jangada-vidro`
-continua nos demais arquivos e termina com erro se algum destino for externo.
+continua nos demais arquivos. Na chamada direta, termina com erro se algum
+destino for externo; em `--migrar` e `--tema`, apenas avisa.
 
 ## jangada-sistema-update
 
