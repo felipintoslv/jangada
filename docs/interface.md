@@ -156,12 +156,12 @@ O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
 Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
 
 **Reprodutor.** Serve qualquer programa que publique o estado pelo MPRIS. A
-ordem é o qobine, depois o que está tocando, depois o primeiro disponível. No
-empate fica o que já está na tela, para que pausar não troque de reprodutor.
-O `playerctld` é ignorado porque repete outro da lista. Sem reprodutor,
-ou com ele parado ou pausado sem faixa escolhida, aparece "Nada tocando" e só o
-volume pode ficar ligado. Um botão fica desligado quando o reprodutor não aceita
-o comando. A barra de posição é só leitura.
+ordem é o qobine com faixa escolhida, o que está tocando, um que tenha faixa e,
+por fim, o primeiro disponível. No empate fica o que já está na tela, para que
+pausar não troque de reprodutor. O `playerctld` é ignorado porque repete outro
+da lista. Sem reprodutor, ou com ele parado ou pausado sem faixa escolhida,
+aparece "Nada tocando" e só o volume pode ficar ligado. Um botão fica desligado
+quando o reprodutor não aceita o comando. A barra de posição é só leitura.
 
 **Teclado e mouse.** A janela abre sem botão em foco: Tab escolhe um, que ganha
 um anel, e Espaço o aciona. No volume, o clique vai ao ponto do trilho, e a roda

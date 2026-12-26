@@ -14,6 +14,25 @@ def mistura(cor, fundo, parte):
                     for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
 
 
+def contraste(a, b):
+    """Razão de contraste da WCAG entre duas cores."""
+    def luz(cor):
+        partes = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+                  for c in (x / 255 for x in QColor(cor).getRgb()[:3])]
+        return 0.2126 * partes[0] + 0.7152 * partes[1] + 0.0722 * partes[2]
+    clara, escura = sorted((luz(a), luz(b)), reverse=True)
+    return (clara + 0.05) / (escura + 0.05)
+
+
+def cor_do_trilho(cores):
+    """A mistura mais leve, a partir de 40%, com 3:1 sobre a superfície."""
+    for parte in range(40, 101):
+        cor = mistura(cores['texto'], cores['superficie'], parte / 100)
+        if contraste(cor, cores['superficie']) >= 3:
+            break
+    return cor
+
+
 class Rotulo(QLabel):
     """Texto puro numa linha, com reticências quando não cabe."""
 
@@ -57,8 +76,8 @@ def desenho(nome):
     if nome == 'tocar':
         caminho = triangulo(4.5, 2, 10, 12)
     elif nome == 'pausar':
-        caminho.addRect(QRectF(3.5, 2.5, 3, 11))
-        caminho.addRect(QRectF(9.5, 2.5, 3, 11))
+        caminho.addRoundedRect(QRectF(3.5, 2.5, 3, 11), 1, 1)
+        caminho.addRoundedRect(QRectF(9.5, 2.5, 3, 11), 1, 1)
     elif nome == 'proxima':
         caminho = triangulo(3, 3, 8, 10)
         caminho.addRect(QRectF(11, 3, 2, 10))
@@ -69,15 +88,16 @@ def desenho(nome):
         caminho.setFillRule(Qt.FillRule.WindingFill)
         caminho.addEllipse(QRectF(2, 10.5, 5, 4))
         caminho.addEllipse(QRectF(9, 9, 5, 4))
-        caminho.addRect(QRectF(5.8, 3, 1.2, 9.5))
-        caminho.addRect(QRectF(12.8, 1.5, 1.2, 9.5))
+        # As hastes começam abaixo da barra, para não formar dente no canto.
+        caminho.addRect(QRectF(5.8, 4, 1.2, 8.5))
+        caminho.addRect(QRectF(12.8, 2.5, 1.2, 8.5))
         caminho.addPolygon(QPolygonF([QPointF(5.8, 3), QPointF(14, 1.5), QPointF(14, 4), QPointF(5.8, 5.5),
                                       QPointF(5.8, 3)]))
     elif nome == 'volume':
         caminho.addPolygon(QPolygonF([QPointF(1.5, 6), QPointF(4.5, 6), QPointF(8.5, 2.5), QPointF(8.5, 13.5),
                                       QPointF(4.5, 10), QPointF(1.5, 10), QPointF(1.5, 6)]))
-        caminho.addRect(QRectF(10.5, 6, 1.3, 4))
-        caminho.addRect(QRectF(13, 4, 1.3, 8))
+        caminho.addRect(QRectF(11, 6.2, 0.2, 3.6))
+        caminho.addRect(QRectF(13.6, 4.2, 0.2, 7.6))
     return caminho
 
 
@@ -85,7 +105,11 @@ def pintar(pintor, nome, centro, lado, cor):
     pintor.save()
     pintor.translate(centro.x() - lado / 2, centro.y() - lado / 2)
     pintor.scale(lado / 16, lado / 16)
-    pintor.fillPath(desenho(nome), QColor(cor))
+    traco = QPen(QColor(cor), 0.8)
+    traco.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    pintor.setPen(traco)
+    pintor.setBrush(QColor(cor))
+    pintor.drawPath(desenho(nome))
     pintor.restore()
 
 
@@ -127,6 +151,8 @@ class BotaoMidia(QAbstractButton):
         circulo = None
         if not self.isEnabled():
             cor = mistura(cores['texto_suave'], fundo, 0.45)
+            if self.principal:
+                circulo = mistura(cores['texto'], fundo, 0.1)
         elif self.principal:
             circulo, cor = QColor(cores['primaria']), QColor(cores['texto_primario'])
             if self.isDown() or self.underMouse():
@@ -216,13 +242,20 @@ class Capa(QWidget):
         pintor = QPainter(self)
         pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
         pintor.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        pintor.fillPath(recorte, mistura(self.cores['texto'], self.cores['superficie'], 0.1))
+        fundo = mistura(self.cores['texto'], self.cores['superficie'], 0.1)
+        pintor.fillPath(recorte, fundo)
         if self.imagem is None:
-            pintar(pintor, 'nota', area.center(), 48, self.cores['texto_suave'])
+            pintar(pintor, 'nota', area.center(), 40, mistura(self.cores['texto_suave'], fundo, 0.6))
         else:
             tamanho = self.imagem.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
             alvo = QRectF(0, 0, max(1, tamanho.width()), max(1, tamanho.height()))
             alvo.moveCenter(area.center())
             pintor.setClipPath(recorte)
             pintor.drawImage(alvo, self.imagem)
+            pintor.setClipping(False)
+        fio = QColor(self.cores['texto'])
+        fio.setAlphaF(0.14)
+        pintor.setPen(QPen(fio, 1))
+        pintor.setBrush(Qt.BrushStyle.NoBrush)
+        pintor.drawRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), self.RAIO - 0.5, self.RAIO - 0.5)
         pintor.end()

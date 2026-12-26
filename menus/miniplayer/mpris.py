@@ -26,14 +26,15 @@ IGNORADOS = (PREFIXO + 'playerctld',)
 
 
 def escolher(candidatos, atual=None):
-    """Nome do reprodutor a mostrar, entre pares (nome, está tocando).
+    """Nome do reprodutor a mostrar, entre trios (nome, está tocando, tem faixa).
 
-    Ordem: qobine, o que toca, o primeiro. No empate fica o atual: sem isso,
-    pausar pela janela faria ela pular para outro reprodutor parado.
+    Ordem: qobine com faixa, o que toca, um com faixa, o primeiro. No empate
+    fica o atual: sem isso, pausar pela janela faria ela pular para outro.
     """
-    preferidos = [nome for nome, _ in candidatos if 'qobine' in nome[len(PREFIXO):].lower()]
-    tocando = [nome for nome, toca in candidatos if toca]
-    for grupo in (preferidos, tocando, [nome for nome, _ in candidatos]):
+    com_faixa = [nome for nome, _, tem in candidatos if tem]
+    preferidos = [nome for nome in com_faixa if 'qobine' in nome[len(PREFIXO):].lower()]
+    tocando = [nome for nome, toca, _ in candidatos if toca]
+    for grupo in (preferidos, tocando, com_faixa, [nome for nome, _, _ in candidatos]):
         if grupo:
             return atual if atual in grupo else grupo[0]
     return None
@@ -252,7 +253,8 @@ class Monitor(QObject):
             reprodutor.definir_visivel(True)
 
     def _escolher(self):
-        candidatos = [(r.nome, r.estado.tocando) for r in self._reprodutores.values() if r.pronto]
+        candidatos = [(r.nome, r.estado.tocando, not r.estado.sem_faixa)
+                      for r in self._reprodutores.values() if r.pronto]
         nome = escolher(candidatos, self.atual.nome if self.atual else None)
         self.atual = self._reprodutores.get(nome)
         for reprodutor in self._reprodutores.values():

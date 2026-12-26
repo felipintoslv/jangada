@@ -16,6 +16,7 @@ if _PASTA not in sys.path:
 
 from PyQt6.QtCore import QObject, Qt, pyqtClassInfo, pyqtSlot  # noqa: E402
 from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection, QDBusMessage  # noqa: E402
+from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QProgressBar,  # noqa: E402
                              QVBoxLayout, QWidget)
 
@@ -23,12 +24,15 @@ from animacao import FaixaAnimacao  # noqa: E402
 from capa import BuscaCapa  # noqa: E402
 from dados import Estado, carregar_cores, relogio  # noqa: E402
 from mpris import PRAZO, Monitor  # noqa: E402
-from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, mistura  # noqa: E402
+from pecas import BotaoMidia, Capa, Deslizador, Icone, Rotulo, cor_do_trilho, mistura  # noqa: E402
 
 CLASSE = 'org.jangada.miniplayer'
 SERVICO = 'org.jangada.Miniplayer'
 OBJETO = '/org/jangada/Miniplayer'
 LARGURA, ALTURA, MARGEM = 380, 150, 12
+# O desenho de "anterior" começa 11 px dentro do botão. Os textos recuam o
+# mesmo tanto para alinhar com ele; com 5 px de vão, a capa fica a 16 deles.
+RECUO, VAO = 11, 5
 
 
 class Miniplayer(QWidget):
@@ -60,6 +64,10 @@ class Miniplayer(QWidget):
         self.album = Rotulo('Album')
         self.decorrido = QLabel(objectName='Tempo', textFormat=Qt.TextFormat.PlainText)
         self.duracao = QLabel(objectName='Tempo', textFormat=Qt.TextFormat.PlainText)
+        for tempo in (self.decorrido, self.duracao):
+            fonte = tempo.font()
+            fonte.setFeature(QFont.Tag('tnum'), 1)
+            tempo.setFont(fonte)
         self.barra = QProgressBar(maximum=1000, textVisible=False)
         self.barra.setFixedHeight(4)
         self.barra.setAccessibleName('Posição na faixa')
@@ -68,6 +76,7 @@ class Miniplayer(QWidget):
         self.proxima = BotaoMidia('proxima', 'Próxima faixa')
         self.icone_volume = Icone('volume')
         self.volume = Deslizador(Qt.Orientation.Horizontal, maximum=100, singleStep=5, pageStep=5)
+        self.volume.setFixedWidth(72)
         self.volume.setAccessibleName('Volume do reprodutor')
 
         self.anterior.clicked.connect(lambda: self._comandar('Previous'))
@@ -76,7 +85,9 @@ class Miniplayer(QWidget):
         self.volume.valueChanged.connect(self._volume_mudou)
         self.volume.sliderReleased.connect(self.atualizar)
 
-        tempos = QHBoxLayout()
+        self.linha_tempos = QWidget()
+        tempos = QHBoxLayout(self.linha_tempos)
+        tempos.setContentsMargins(RECUO, 0, 0, 0)
         tempos.setSpacing(8)
         tempos.addWidget(self.decorrido)
         tempos.addWidget(self.barra, 1)
@@ -86,22 +97,23 @@ class Miniplayer(QWidget):
         comandos.setSpacing(4)
         for botao in (self.anterior, self.alternar_musica, self.proxima):
             comandos.addWidget(botao)
-        comandos.addSpacing(8)
+        comandos.addStretch(1)
         comandos.addWidget(self.icone_volume)
-        comandos.addWidget(self.volume, 1)
+        comandos.addWidget(self.volume)
 
         textos = QVBoxLayout()
         textos.setSpacing(2)
         for rotulo in (self.titulo, self.artista, self.album):
+            rotulo.setContentsMargins(RECUO, 0, 0, 0)
             textos.addWidget(rotulo)
         textos.addStretch(1)
-        textos.addLayout(tempos)
+        textos.addWidget(self.linha_tempos)
         textos.addSpacing(4)
         textos.addLayout(comandos)
 
         corpo = QHBoxLayout()
         corpo.setContentsMargins(MARGEM, MARGEM, MARGEM, MARGEM)
-        corpo.setSpacing(MARGEM)
+        corpo.setSpacing(VAO)
         corpo.addWidget(self.capa)
         corpo.addLayout(textos, 1)
 
@@ -115,29 +127,32 @@ class Miniplayer(QWidget):
     def aplicar_cores(self):
         cores = self.cores = carregar_cores()
         linha = mistura(cores['texto'], cores['superficie'], 0.22).name()
-        trilho = mistura(cores['texto'], cores['superficie'], 0.4).name()
-        apagado = mistura(cores['texto_suave'], cores['superficie'], 0.45).name()
+        trilho = cor_do_trilho(cores).name()
+        apoio = mistura(cores['texto_suave'], cores['superficie'], 0.82).name()
         self.setStyleSheet(f"""
             #Miniplayer {{ background: {cores['superficie']}; }}
-            QLabel {{ color: {cores['texto_suave']}; font-family: 'Inter', sans-serif; font-size: 13px; }}
-            #Titulo {{ color: {cores['texto']}; font-size: 14px; font-weight: 600; }}
-            #Tempo {{ font-family: 'JetBrains Mono', 'JetBrainsMono Nerd Font', monospace; }}
+            QLabel {{ color: {cores['texto_suave']}; font-size: 13px;
+                      font-family: 'Inter', 'Adwaita Sans', sans-serif; }}
+            #Titulo {{ color: {cores['texto']}; font-size: 16px; font-weight: 600; }}
+            #Album, #Tempo {{ color: {apoio}; }}
             QToolTip {{ color: {cores['texto']}; background: {cores['superficie']};
                         border: 1px solid {linha}; }}
             QProgressBar {{ background: {trilho}; border: none; border-radius: 2px; }}
             QProgressBar::chunk {{ background: {cores['primaria']}; border-radius: 2px; }}
             QSlider {{ min-height: 20px; }}
             QSlider::groove:horizontal {{ background: {trilho}; height: 4px; border-radius: 2px; }}
-            QSlider::sub-page:horizontal {{ background: {cores['primaria']}; border-radius: 2px; }}
-            QSlider::groove:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{ background: {linha}; }}
-            QSlider::handle:horizontal {{ background: {cores['texto']}; width: 12px; margin: -4px 0;
-                                          border-radius: 6px; }}
-            QSlider::handle:horizontal:focus {{ background: {cores['superficie']}; width: 8px;
+            QSlider::sub-page:horizontal {{ background: {cores['texto_suave']}; border-radius: 2px; }}
+            QSlider::sub-page:horizontal:disabled {{ background: {trilho}; }}
+            QSlider::handle:horizontal {{ background: {cores['texto']}; width: 10px; margin: -3px 0;
+                                          border-radius: 5px; }}
+            QSlider::handle:horizontal:focus {{ background: {cores['superficie']}; width: 6px;
                                                 border: 2px solid {cores['texto']}; }}
-            QSlider::handle:horizontal:disabled {{ background: {apagado}; }}
+            QSlider::handle:horizontal:disabled {{ background: transparent; }}
         """)
         for peca in (self.capa, self.anterior, self.alternar_musica, self.proxima):
             peca.aplicar_cores(cores)
+        # Altura própria: sem ela, esconder os tempos faria a barra descer.
+        self.linha_tempos.setFixedHeight(self.duracao.sizeHint().height())
         self._pintar_volume()
 
     def _pintar_volume(self):
@@ -150,7 +165,7 @@ class Miniplayer(QWidget):
         estado = atual.estado if atual else Estado()
         faixa = estado.faixa
         self.titulo.definir('Nada tocando' if estado.sem_faixa else faixa.titulo or 'Faixa sem título')
-        self.artista.definir(faixa.artista)
+        self.artista.definir('Escolha uma música' if estado.sem_faixa else faixa.artista)
         self.album.definir(faixa.album)
         self._mostrar_tempo(estado)
 
@@ -182,6 +197,8 @@ class Miniplayer(QWidget):
         self.duracao.setText(relogio(duracao))
         # Sem a reserva, a barra encolheria quando o decorrido ganha dígitos.
         self.decorrido.setMinimumWidth(self.duracao.sizeHint().width())
+        for tempo in (self.decorrido, self.duracao):
+            tempo.setVisible(not estado.sem_faixa)
         self.decorrido.setAccessibleName(f'Tempo decorrido: {relogio(posicao)}')
         self.duracao.setAccessibleName(f'Duração: {relogio(duracao)}')
         self.barra.setValue(round(1000 * posicao / duracao) if posicao is not None and duracao else 0)

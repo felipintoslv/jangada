@@ -43,6 +43,7 @@ import capa  # noqa: E402
 import dados  # noqa: E402
 import janela as modulo  # noqa: E402
 import mpris  # noqa: E402
+import pecas  # noqa: E402
 
 falhas = 0
 P = mpris.PREFIXO
@@ -180,11 +181,25 @@ def testar_sem_faixa():
 def testar_escolha():
     q, a, b = P + 'Qobine.instance1', P + 'a', P + 'b'
     conferir('sem reprodutor, nada escolhido', mpris.escolher([]) is None)
-    conferir('qobine vence mesmo parado', mpris.escolher([(a, True), (q, False)], a) == q)
-    conferir('sem qobine, vence o que toca', mpris.escolher([(a, False), (b, True)], a) == b)
-    conferir('nenhum tocando, o primeiro', mpris.escolher([(a, False), (b, False)]) == a)
-    conferir('no empate fica o atual', mpris.escolher([(a, False), (b, False)], b) == b)
+    conferir('qobine com faixa vence mesmo pausado', mpris.escolher([(a, True, True), (q, False, True)], a) == q)
+    conferir('qobine vazio perde para o que toca', mpris.escolher([(q, False, False), (a, True, True)], q) == a)
+    conferir('qobine vazio perde para um com faixa', mpris.escolher([(q, False, False), (a, False, True)], q) == a)
+    conferir('só vazios, o primeiro', mpris.escolher([(a, False, False), (q, False, False)]) == a)
+    conferir('sem qobine, vence o que toca', mpris.escolher([(a, False, True), (b, True, True)], a) == b)
+    conferir('nenhum tocando, o primeiro com faixa',
+             mpris.escolher([(q, False, False), (a, False, True), (b, False, True)]) == a)
+    conferir('no empate fica o atual', mpris.escolher([(a, False, True), (b, False, True)], b) == b)
 
+
+def testar_trilho():
+    claras = {'superficie': '#f7f3ee', 'texto': '#2a2320', 'texto_suave': '#5c5450'}
+    crepusculo = {'superficie': '#300a24', 'texto': '#eadbc9', 'texto_suave': '#a3a8bd'}
+    for nome, cores in (('padrão', dados.CORES_PADRAO), ('atual', crepusculo), ('claro', claras)):
+        cor = pecas.cor_do_trilho(cores)
+        base = pecas.mistura(cores['texto'], cores['superficie'], 0.4)
+        conferir(f'trilho com 3:1 ou mais, tema {nome}', pecas.contraste(cor, cores['superficie']) >= 3
+                 and pecas.contraste(cor, cores['superficie']) >= pecas.contraste(base, cores['superficie']))
+    conferir('contraste de preto e branco', round(pecas.contraste('#000000', '#ffffff'), 2) == 21)
 
 def testar_cores(tmp):
     arquivo = tmp / 'config/jangada/waybar/cores.css'
@@ -495,6 +510,8 @@ def testar_janela(tmp):
     tocando.mudar(Metadata={}, Volume=0.5)
     conferir('metadados ausentes', esperar(janela.volume.isEnabled) and titulo() == 'Faixa sem título')
 
+    # Sem faixa no outro, para que ele não passe à frente do que fica vazio.
+    parado.mudar(Metadata={})
     for status in ('Stopped', 'Paused'):
         tocando.mudar(PlaybackStatus=status, Metadata={'xesam:title': status})
         esperar(lambda: titulo() == status)
@@ -504,17 +521,34 @@ def testar_janela(tmp):
                  and [b.isEnabled() for b in botoes] == [False, False, False, True])
 
     # O que o qobine 2026.12.03 publica aberto, sem música escolhida.
+    tocando.mudar(PlaybackStatus='Playing', Metadata={'xesam:title': 'do outro'})
+    esperar(lambda: titulo() == 'do outro')
     vazio = ReprodutorFalso('io.github.sofusa.qobine', PlaybackStatus='Paused', Metadata={}, Position=0,
                             Volume=1.0, CanControl=True, CanPlay=True, CanPause=True, CanGoPrevious=True,
                             CanGoNext=False)
-    conferir('qobine sem música: "Nada tocando", só o volume ligado',
-             esperar(lambda: janela.monitor.atual is not None and janela.monitor.atual.nome == vazio.nome)
-             and titulo() == 'Nada tocando' and [b.isEnabled() for b in botoes] == [False, False, False, True]
-             and janela.volume.value() == 100)
-    vazio.mudar(PlaybackStatus='Playing', CanGoNext=True, Metadata={'xesam:title': 'escolhida'})
-    conferir('qobine passa a uma faixa: título e botões ligados',
+    esperar(lambda: vazio.consultas)
+    QTest.qWait(200)
+    conferir('qobine vazio com outro tocando mostra o outro', titulo() == 'do outro')
+    tocando.mudar(PlaybackStatus='Paused')
+    esperar(lambda: janela.alternar_musica.accessibleName() == 'Tocar')
+    conferir('pausar o outro não passa ao qobine vazio', titulo() == 'do outro')
+    vazio.mudar(PlaybackStatus='Paused', CanGoNext=True, Metadata={'xesam:title': 'escolhida'})
+    conferir('qobine que ganha faixa passa à frente',
              esperar(lambda: titulo() == 'escolhida') and all(b.isEnabled() for b in botoes))
+    altura = janela.barra.mapTo(janela, QPoint()).y()
+    tocando.mudar(Metadata={})
+    parado.mudar(Metadata={})
+    vazio.mudar(CanGoNext=False, Metadata={})
+    conferir('qobine sem música: "Nada tocando", só o volume ligado',
+             esperar(lambda: titulo() == 'Nada tocando') and janela.monitor.atual.nome == vazio.nome
+             and [b.isEnabled() for b in botoes] == [False, False, False, True] and janela.volume.value() == 100)
+    QTest.qWait(50)
+    conferir('sem faixa: convite, tempos invisíveis e barra na mesma altura',
+             janela.artista.text() == 'Escolha uma música' and not janela.decorrido.isVisible()
+             and not janela.duracao.isVisible() and janela.barra.mapTo(janela, QPoint()).y() == altura)
     vazio.sair()
+    parado.mudar(Metadata={'xesam:title': 'parado'})
+    tocando.mudar(PlaybackStatus='Playing', Metadata={'xesam:title': 't'})
     esperar(lambda: janela.monitor.atual is not None and janela.monitor.atual.nome == tocando.nome)
 
     # Posição.
@@ -526,7 +560,8 @@ def testar_janela(tmp):
     esperar(lambda: janela.duracao.text() == '97:13:20')
     QTest.qWait(50)
     conferir('tempos cabem inteiros na janela', all(
-        r.width() >= r.sizeHint().width() and r.geometry().right() <= janela.width() - modulo.MARGEM
+        r.width() >= r.sizeHint().width()
+        and r.mapTo(janela, r.rect().topRight()).x() <= janela.width() - modulo.MARGEM
         for r in (janela.decorrido, janela.duracao)))
     tocando.consultas.clear()
     QTest.qWait(3300)
@@ -647,7 +682,7 @@ def testar_teclado():
     meio = volume.height() // 2
     esperar(volume.isEnabled)
     for parte in (0.9, 0.2):
-        x = round(6 + (volume.width() - 12) * parte)
+        x = round(5 + (volume.width() - 10) * parte)
         falso.comandos.clear()
         QTest.mouseClick(volume, Qt.MouseButton.LeftButton, pos=QPoint(x, meio))
         conferir(f'clique no trilho vai a {parte:.0%}', abs(volume.value() - parte * 100) <= 2
@@ -807,6 +842,7 @@ def principal():
         testar_dados()
         testar_sem_faixa()
         testar_escolha()
+        testar_trilho()
         testar_cores(tmp)
         testar_capa()
         testar_gancho(tmp)
