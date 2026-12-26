@@ -999,11 +999,27 @@ echo $$ >>"$FALSOS/dumps"
 [ "$(cat "$FALSOS/modo")" = preso ] && exec sleep 60
 cat "$FALSOS/dump.json"
 """
+# Nos modos de corrida, só chama o setpriv de verdade depois que o pai morre.
+SETPRIV_FALSO = """#!/bin/sh
+modo=$(cat "$FALSOS/modo")
+case "$modo:$*" in
+  corrida-dump:*pw-dump|corrida-cava:*/dev/stdin)
+    echo $$ >>"$FALSOS/corridas"
+    while kill -0 "$PPID" 2>/dev/null; do sleep 0.02; done ;;
+esac
+exec "$SETPRIV" "$@"
+"""
 # Como o de verdade, tenta criar a pasta de configuração e escreve sem parar.
 CAVA_FALSO = """#!/usr/bin/python3 -SE
-import json, os, sys, time
+import fcntl, json, os, sys, time
 pasta = os.environ['FALSOS']
 modo = open(pasta + '/modo').read()
+# A trava dura a vida do processo: quem não a consegue nasceu com outro vivo.
+trava = open(pasta + '/trava', 'w')
+try:
+    fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    open(pasta + '/dois', 'w').close()
 with open(sys.argv[2]) as f, open(sys.argv[2]) as de_novo:
     configuracao = f.read()
     igual = configuracao == de_novo.read()
@@ -1017,6 +1033,8 @@ with open(pasta + '/cavas', 'a') as f:
                         'criou': criou, 'env': dict(os.environ)}) + chr(10))
 if modo == 'sai':
     sys.exit(1)
+while modo == 'mudo':
+    time.sleep(1)
 i = 0
 while True:
     i += 1
@@ -1027,16 +1045,17 @@ while True:
 
 
 class Falsos:
-    """Cava e pw-dump falsos no PATH, com registro fora da pasta vigiada."""
+    """Cava, pw-dump e setpriv falsos no PATH, com registro fora da pasta vigiada."""
 
     def __init__(self, pasta):
         self.pasta = pasta
-        for nome, conteudo in (('cava', CAVA_FALSO), ('pw-dump', PW_DUMP_FALSO)):
+        for nome, conteudo in (('cava', CAVA_FALSO), ('pw-dump', PW_DUMP_FALSO), ('setpriv', SETPRIV_FALSO)):
             (pasta / nome).write_text(conteudo)
             (pasta / nome).chmod(0o755)
         self.dump([])
         self.modo('toca')
         os.environ['FALSOS'] = str(pasta)
+        self.setpriv = os.environ['SETPRIV'] = shutil.which('setpriv')
         os.environ['PATH'] = f'{pasta}:{os.environ["PATH"]}'
 
     def dump(self, objetos):
@@ -1046,7 +1065,7 @@ class Falsos:
         (self.pasta / 'modo').write_text(nome)
 
     def limpar(self):
-        for nome in ('cavas', 'dumps'):
+        for nome in ('cavas', 'dumps', 'corridas'):
             (self.pasta / nome).unlink(missing_ok=True)
 
     def cavas(self):
@@ -1057,8 +1076,13 @@ class Falsos:
         registro = self.pasta / 'dumps'
         return len(registro.read_text().splitlines()) if registro.exists() else 0
 
-    def dumps_vivos(self):
-        registro = self.pasta / 'dumps'
+    def abrir(self, comando, **opcoes):
+        """Popen que morre com este teste: se ele cair, nenhum miniplayer sobra."""
+        return subprocess.Popen([self.setpriv, '--pdeathsig', 'KILL', '--', *comando],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **opcoes)
+
+    def dumps_vivos(self, nome='dumps'):
+        registro = self.pasta / nome
         return [p for p in registro.read_text().split() if Path(f'/proc/{p}').exists()] if registro.exists() else []
 
     def vivos(self):
@@ -1138,11 +1162,11 @@ def testar_som(falsos):
 
     falsos.limpar()
     falsos.modo('preso')
-    janela.escuta._prazo.setInterval(100)
+    prazos, som.PRAZO_DUMP, som.PRAZO_QUADRO = (som.PRAZO_DUMP, som.PRAZO_QUADRO), 100, 400
     novo = ReprodutorFalso('espera')
     conferir('pw-dump que não responde é encerrado no prazo',
              esperar(lambda: falsos.dumps() == 4 and not falsos.dumps_vivos()) and not falsos.cavas())
-    janela.escuta._prazo.setInterval(som.PRAZO_DUMP)
+    som.PRAZO_DUMP = prazos[0]
     novo.sair()
     esperar(lambda: monitor.atual is None)
 
@@ -1156,17 +1180,87 @@ def testar_som(falsos):
     falsos.modo('toca')
     tocador.mudar(Metadata={'xesam:title': 'outra faixa'})
     conferir('faixa nova renova as tentativas', esperar(lambda: any(faixa.alturas)))
-    falsos.modo('lixo')
+    QTest.qWait(1000)
+    conferir('cada quadro válido renova o prazo', prazos[1] == 5000 and len(falsos.cavas()) == 5
+             and len(falsos.vivos()) == 1 and janela.escuta._falhas == 0)
     os.kill(falsos.vivos()[0], signal.SIGKILL)
     conferir('Cava morto é religado', esperar(lambda: len(falsos.cavas()) == 6 and len(falsos.vivos()) == 1))
-    QTest.qWait(300)
-    conferir('linhas enormes de lixo: barras em repouso e memória curta',
-             esperar(lambda: not any(faixa.alturas)) and len(janela.escuta._saida) <= som.LIMITE_LINHA)
+    for modo, nome in (('mudo', 'vivo e mudo'), ('lixo', 'só com lixo')):
+        janela.hide()
+        esperar(lambda: not falsos.vivos())
+        falsos.limpar()
+        falsos.modo(modo)
+        janela.show()
+        esperar(lambda: len(falsos.cavas()) == 4)
+        curta = len(janela.escuta._saida) <= som.LIMITE_LINHA
+        conferir(f'Cava {nome}: encerrado no prazo, três novas tentativas e repouso',
+                 esperar(lambda: not falsos.vivos() and janela.escuta._processo is None) and curta)
+        QTest.qWait(500)
+        conferir(f'Cava {nome}: não volta depois da última', len(falsos.cavas()) == 4 and not any(faixa.alturas))
     janela.hide()
-    conferir('nenhum Cava sobra', esperar(lambda: not falsos.vivos()))
     falsos.modo('toca')
     tocador.sair()
-    som.ESPERAS = esperas
+    esperar(lambda: monitor.atual is None)
+    som.ESPERAS, som.PRAZO_QUADRO = esperas, prazos[1]
+    testar_trocas(falsos, janela)
+
+
+def testar_trocas(falsos, janela):
+    """Trocas rápidas: nunca dois Cavas, e o antigo não mexe no novo."""
+    escuta, faixa = janela.escuta, janela.animacao
+    falsos.limpar()
+    a = ReprodutorFalso('a')
+    janela.show()
+    esperar(lambda: any(faixa.alturas))
+    velho = escuta._processo
+    janela.hide()
+    conferir('esconder não espera o Cava sair', escuta._processo is None and escuta._saindo is velho)
+    janela.show()
+    conferir('o seguinte espera o antigo sair', escuta._processo is None and escuta._adiada)
+    esperar(lambda: escuta._processo is not None)
+    conferir('o antigo já saiu quando o novo começa', escuta._saindo is None and not falsos.vivos())
+    esperar(lambda: len(falsos.vivos()) == 1)
+
+    velho = escuta._processo
+    janela.hide()
+    janela.show()
+    quadros = []
+    escuta.barras.connect(quadros.append)
+    velho.readyReadStandardOutput.emit()
+    conferir('saída atrasada do antigo é ignorada', not quadros and escuta._saindo is velho and escuta._falhas == 0)
+    escuta.barras.disconnect(quadros.append)
+    janela.hide()
+    esperar(lambda: escuta._saindo is None)
+    QTest.qWait(100)
+    conferir('esconder de novo cancela a busca adiada', escuta._processo is None and not falsos.vivos())
+    janela.show()
+
+    b = None
+    for volta in range(40):
+        acao = volta % 4
+        if acao == 0:
+            a.mudar(PlaybackStatus='Paused')
+        elif acao == 1:
+            janela.alternar()
+        elif acao == 2:
+            a.mudar(PlaybackStatus='Playing')
+            janela.show()
+        elif b is None:
+            b = ReprodutorFalso('qobine')
+        else:
+            b.sair()
+            b = None
+        QTest.qWait((0, 15, 60, 130, 5)[volta % 5])
+    if b is not None:
+        b.sair()
+    janela.show()
+    conferir('depois de 40 trocas rápidas, um Cava só e barras no ar',
+             esperar(lambda: len(falsos.vivos()) == 1 and any(faixa.alturas)) and len(falsos.cavas()) > 4)
+    conferir('em nenhum momento houve dois Cavas', not (falsos.pasta / 'dois').exists())
+    conferir('trocas não contam como falha', escuta._falhas == 0)
+    janela.hide()
+    a.sair()
+    conferir('nenhum Cava sobra', esperar(lambda: not falsos.vivos() and escuta._saindo is None))
 
 
 def testar_quedas(falsos):
@@ -1179,8 +1273,7 @@ def testar_quedas(falsos):
 
     def abrir():
         falsos.limpar()
-        return subprocess.Popen([str(repo / 'bin/jangada-miniplayer')], env={**os.environ, 'JANGADA_PATH': str(repo)},
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return falsos.abrir([str(repo / 'bin/jangada-miniplayer')], env={**os.environ, 'JANGADA_PATH': str(repo)})
 
     for sinal in (signal.SIGKILL, signal.SIGTERM, signal.SIGSEGV):
         processo = abrir()
@@ -1195,8 +1288,23 @@ def testar_quedas(falsos):
     processo.kill()
     processo.communicate(timeout=10)
     conferir('nem um pw-dump preso', ligou and esperar(lambda: not falsos.dumps_vivos()))
-    falsos.modo('toca')
     esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
+    for modo, dumps in (('corrida-dump', 0), ('corrida-cava', 1)):
+        falsos.modo(modo)
+        processo = abrir()
+        chegou = esperar(lambda: falsos.dumps_vivos('corridas'), 10000)
+        processo.kill()
+        processo.communicate(timeout=10)
+        conferir(f'{modo}: pai morto antes do sinal, o comando nem começa',
+                 chegou and esperar(lambda: not falsos.dumps_vivos('corridas'))
+                 and falsos.dumps() == dumps and not falsos.cavas())
+        esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
+    falsos.modo('toca')
+    falsos.limpar()
+    processo = falsos.abrir([sys.executable, '-B', '-c', FECHA_SOZINHO, str(pasta)])
+    esperar(lambda: processo.poll() is not None, 15000)
+    conferir('fechar a janela com o Cava ligado sai limpo', processo.poll() == 0
+             and processo.communicate(timeout=10)[0] == '' and len(falsos.cavas()) == 1 and not falsos.vivos())
     conf.write_text('JANGADA_MINIPLAYER_ANIMACAO=0\n')
     processo = abrir()
     falso.consultas.clear()
@@ -1219,8 +1327,7 @@ def testar_comando(tmp, falsos):
                                               'mpris:artUrl': 'https://exemplo.com/a.jpg'})
 
     def chamar(*args):
-        return subprocess.Popen(comando + list(args), env=ambiente, cwd=tmp / 'casa',
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return falsos.abrir(comando + list(args), env=ambiente, cwd=tmp / 'casa')
 
     def terminar(processo):
         esperar(lambda: processo.poll() is not None, 10000)
@@ -1280,6 +1387,17 @@ def testar_comando(tmp, falsos):
     falso.sair()
 
 
+FECHA_SOZINHO = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+import janela, som
+def montar(monitor, cava):
+    peca = janela_original(monitor, cava=cava)
+    peca.escuta.barras.connect(lambda _: peca.close())
+    return peca
+janela_original, janela.Miniplayer = janela.Miniplayer, montar
+sys.exit(janela.main())
+'''
 INTROSPECCAO = '''
 import sys
 from PyQt6.QtCore import QCoreApplication

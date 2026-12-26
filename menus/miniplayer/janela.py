@@ -326,7 +326,10 @@ def main():
     if not barramento.registerService(SERVICO):
         return pedir_alternar(barramento)
     janela.show()
-    return app.exec()
+    codigo = app.exec()
+    if janela.escuta:
+        janela.escuta.encerrar()
+    return codigo
 
 
 if __name__ == '__main__':

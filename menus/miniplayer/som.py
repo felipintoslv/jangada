@@ -19,6 +19,8 @@ LINHA = re.compile(rb'(?:[0-9]{1,4};){%d}[0-9]{1,4};?' % (BARRAS - 1))
 LIMITE_LINHA = 1024
 LIMITE_DUMP = 4 * 1024 * 1024
 PRAZO_DUMP = 3000
+# Em silêncio o Cava segue mandando zeros: ficar sem quadro válido é defeito.
+PRAZO_QUADRO = 5000
 ESPERAS = (1000, 2000, 4000)
 
 # active=0 torna a captura passiva: ela não segura a saída nem a taxa dela.
@@ -41,6 +43,16 @@ channels = mono
 # quando o nó do reprodutor some. A latência é a que não reduz o bloco da saída.
 PROPRIEDADES = ('{ node.passive = true node.dont-fallback = true node.dont-reconnect = true '
                 'node.dont-move = true node.latency = "2048/48000" }')
+
+
+# O pai pode morrer antes de o setpriv pedir o sinal, que então nunca viria. O
+# sh nasce depois do pedido, e o PPID dele diz se o pai ainda é o miniplayer.
+CONFERE_PAI = '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"'
+
+
+def com_morte_do_pai(comando, pai):
+    """O comando, que morre com o pai ou nem começa se ele já morreu."""
+    return ['setpriv', '--pdeathsig', 'KILL', '--', 'sh', '-c', CONFERE_PAI, 'sh', str(pai), *comando]
 
 
 def achar_cava():
@@ -115,7 +127,11 @@ def ambiente_do_cava():
 
 
 class Escuta(QObject):
-    """Mantém um Cava ligado enquanto houver reprodutor a seguir."""
+    """Mantém um Cava ligado enquanto houver reprodutor a seguir.
+
+    Há no máximo um processo por vez: o encerrado fica em _saindo até sair de
+    fato, e só então a busca adiada começa.
+    """
 
     barras = pyqtSignal(list)
 
@@ -125,12 +141,14 @@ class Escuta(QObject):
         self._alvo = None
         self._faixa = None
         self._processo = None
+        self._saindo = None
+        self._adiada = False
         self._pedido = 0
         self._falhas = 0
         self._saida = bytearray()
         self._espera = QTimer(self, singleShot=True)
         self._espera.timeout.connect(self._procurar)
-        self._prazo = QTimer(self, singleShot=True, interval=PRAZO_DUMP)
+        self._prazo = QTimer(self, singleShot=True)
         self._prazo.timeout.connect(self._falhou)
 
     def seguir(self, reprodutor, faixa=None):
@@ -145,15 +163,36 @@ class Escuta(QObject):
 
     def _parar(self):
         self._pedido += 1
+        self._adiada = False
         self._espera.stop()
         self._prazo.stop()
         self._saida.clear()
         processo, self._processo = self._processo, None
-        if processo is not None:
-            processo.disconnect()
-            processo.kill()
-            processo.waitForFinished(200)
+        if processo is None:
+            return
+        if processo.state() == QProcess.ProcessState.NotRunning:
             processo.deleteLater()
+        else:
+            self._saindo = processo
+            processo.kill()
+
+    def encerrar(self):
+        """Só para o fim do programa, com a janela já fechada: aqui se espera.
+
+        Sem isso, o Qt destruiria o processo ainda em saída e emitiria finished.
+        """
+        self._parar()
+        if self._saindo is not None:
+            self._saindo.waitForFinished(1000)
+
+    def _acabou(self, processo, atual):
+        if processo is self._saindo:
+            self._saindo = None
+            processo.deleteLater()
+            if self._adiada:
+                self._procurar()
+        elif processo is self._processo:
+            atual()
 
     def _falhou(self):
         self._parar()
@@ -163,25 +202,30 @@ class Escuta(QObject):
 
     def _procurar(self):
         self._parar()
+        if self._saindo is not None:
+            self._adiada = True
+            return
         pedido = self._pedido
 
         def identificado(pid, nomes):
             if pedido == self._pedido:
-                self._prazo.start()
+                self._prazo.start(PRAZO_DUMP)
                 self._lancar(['pw-dump'], self._leu_dump, lambda: self._chegou_dump(pid, nomes))
         self._alvo.identificar(identificado)
 
     def _lancar(self, comando, leu, acabou, no=None):
-        # O sinal de morte do pai encerra o filho mesmo se o miniplayer cair.
-        argumentos = ['--pdeathsig', 'KILL', '--', *comando]
+        programa, *argumentos = com_morte_do_pai(comando, os.getpid())
         processo = self._processo = QProcess(self)
         processo.setStandardErrorFile(QProcess.nullDevice())
-        processo.readyReadStandardOutput.connect(leu)
-        processo.finished.connect(acabou)
+        # Um sinal atrasado do processo encerrado não chega ao seguinte.
+        processo.readyReadStandardOutput.connect(lambda: leu() if processo is self._processo else None)
+        processo.finished.connect(lambda: self._acabou(processo, acabou))
+        # Sem ter começado, o processo não emite finished.
         processo.errorOccurred.connect(
-            lambda erro: self._falhou() if erro == QProcess.ProcessError.FailedToStart else None)
+            lambda erro: self._acabou(processo, self._falhou)
+            if erro == QProcess.ProcessError.FailedToStart else None)
         if no is None:
-            processo.start('setpriv', argumentos)
+            processo.start(programa, argumentos)
             return
         processo.setProcessEnvironment(ambiente_do_cava())
         # Memfd, e não um cano: o Cava abre a configuração mais de uma vez.
@@ -189,7 +233,7 @@ class Escuta(QObject):
         try:
             os.write(memoria, (CONFIGURACAO % no).encode())
             processo.setStandardInputFile(f'/proc/self/fd/{memoria}')
-            processo.start('setpriv', argumentos)
+            processo.start(programa, argumentos)
         finally:
             os.close(memoria)
 
@@ -211,6 +255,7 @@ class Escuta(QObject):
         if not no:
             self._falhou()
             return
+        self._prazo.start(PRAZO_QUADRO)
         self._lancar([self._cava, '-p', '/dev/stdin'], self._leu_barras, self._falhou, no)
 
     def _leu_barras(self):
@@ -220,4 +265,5 @@ class Escuta(QObject):
         # Se a janela atrasar, só o quadro mais novo interessa.
         valores = next(filter(None, map(ler_linha, reversed(linhas))), None)
         if valores is not None:
+            self._prazo.start(PRAZO_QUADRO)
             self.barras.emit(valores)
