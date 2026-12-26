@@ -550,6 +550,12 @@ def testar_programa(tmp):
              and not abrir.achar_desktop(''))
     shutil.rmtree(aplicativos)
 
+    for nome, caminho in (('io.github.sofusa.qobine', '/io/github/sofusa/qobine'), ('org.x_y.Z1', '/org/x_y/Z1'),
+                          ('org.toca-dor', '')):
+        conferir(f'nome D-Bus {nome} e o caminho dele', abrir.nome_dbus(nome) == nome and abrir.caminho_dbus(nome) == caminho)
+    for ruim in ('', 'mpv', '.org.x', 'org.x.', 'org..x', 'org.1x', 'a.' + 'b' * 254):
+        conferir(f'não é nome D-Bus: {ruim[:12]!r}', abrir.nome_dbus(ruim) == '')
+
 
 REGRAS = r"""
 local gancho
@@ -670,6 +676,37 @@ class Raiz(QDBusAbstractAdaptor):
     @pyqtSlot()
     def Raise(self):
         self.dono.comandos.append('Raise')
+
+
+@pyqtClassInfo('D-Bus Interface', abrir.APLICATIVO)
+class Aplicativo(QDBusAbstractAdaptor):
+    def __init__(self, dono):
+        super().__init__(dono)
+        self.dono = dono
+
+    @pyqtSlot('QVariantMap', QDBusMessage)
+    def Activate(self, dados_da_plataforma, mensagem):
+        self.dono.ativacoes.append((dados_da_plataforma, mensagem.signature()))
+        if self.dono.modo == 'recusa':
+            self.dono.conexao.send(mensagem.createErrorReply('org.teste.Erro', 'não'))
+        elif self.dono.modo == 'preso':
+            mensagem.setDelayedReply(True)
+
+
+class ProgramaFalso(QObject):
+    """Dono do nome de um programa, com ou sem o objeto que atende o Activate."""
+
+    def __init__(self, nome, caminho=None, modo='atende'):
+        super().__init__()
+        self.nome, self.modo, self.ativacoes = nome, modo, []
+        self.adaptador = Aplicativo(self)
+        self.conexao = QDBusConnection.connectToBus(QDBusConnection.BusType.SessionBus, 'programa ' + nome)
+        assert not caminho or self.conexao.registerObject(caminho, self)
+        assert self.conexao.registerService(nome)
+
+    def sair(self):
+        self.conexao.unregisterService(self.nome)
+        QDBusConnection.disconnectFromBus('programa ' + self.nome)
 
 
 class ReprodutorFalso(QObject):
@@ -1190,6 +1227,62 @@ def cliques(tmp, falsos):
     janela.abridor._em_curso = False
     (falsos / 'preso').unlink()
 
+    # Sem janela, com o programa rodando: o nome D-Bus igual ao DesktopEntry tem dono.
+    entrada, objeto = 'org.tocador', '/org/tocador'
+    lancador = aplicativos / f'{entrada}.desktop'
+    lancador.write_text('')
+    clientes('outra')
+
+    def com_programa(caminho=objeto, modo='atende', nome=entrada, acao=clicar):
+        """O que o clique fez e as ativações que o programa recebeu."""
+        janela.abridor._abertos.clear()
+        programa = ProgramaFalso(nome, caminho, modo)
+        try:
+            return acao(), programa.ativacoes
+        finally:
+            programa.sair()
+    ativou = [({}, 'a{sv}')]
+    for levanta in (True, False):
+        falso.props['CanRaise'] = levanta
+        conferir(f'nome em uso e CanRaise {levanta}: só o Activate, com a{{sv}} vazio', com_programa() == (nada, ativou))
+    conferir('o Activate pode repetir logo depois',
+             com_programa(acao=lambda: (clicar(), clicar())) == ((nada, nada), ativou * 2))
+    conferir('dois cliques seguidos não abrem nada', com_programa(acao=lambda: feitos(lambda: [
+        QTest.mouseClick(janela.titulo, esquerdo), QTest.mouseDClick(janela.titulo, esquerdo)]))[0] == nada)
+    conferir('nome em uso sem Activate: não abre outro', com_programa(caminho=None) == (nada, []))
+    conferir('nome em uso e Activate recusado: não abre outro', com_programa(modo='recusa') == (nada, ativou))
+    conferir('nome em uso e Activate sem resposta: não abre outro no prazo', com_programa(
+        modo='preso', acao=lambda: feitos(lambda: QTest.mouseClick(janela.titulo, esquerdo), mpris.PRAZO + 300))
+        == (nada, ativou) and not janela.abridor._em_curso)
+
+    def fechar_na_ativacao():
+        QTest.mouseClick(janela.titulo, esquerdo)
+        esperar(lambda: janela.abridor.findChildren(abrir.QDBusPendingCallWatcher))
+        janela.abridor.encerrar()
+    falso.props['CanRaise'] = True
+    conferir('encerrar com o D-Bus em curso não leva a lugar nenhum', com_programa(caminho=None, acao=lambda: feitos(
+        fechar_na_ativacao)) == (nada, []))
+    janela.abridor._em_curso = False
+    conferir('sem Activate e com CanRaise, Raise', com_programa(caminho=None) == (([], [], ['Raise']), []))
+    clientes(entrada)
+    conferir('com janela, o Activate não é usado', com_programa() == (foco(10), []))
+    clientes('outra')
+    falso.props['CanRaise'] = False
+    conferir('nome livre: abre o programa', clicar() == abriu)
+    com_hifen = 'org.toca-dor'
+    falso.props['DesktopEntry'] = com_hifen
+    (aplicativos / f'{com_hifen}.desktop').write_text('')
+    conferir('nome em uso que não dá caminho válido: nem Activate nem outro programa',
+             com_programa(nome=com_hifen) == (nada, []))
+    (aplicativos / f'{com_hifen}.desktop').unlink()
+    falso.props['DesktopEntry'] = 'simples'
+    (aplicativos / 'simples.desktop').write_text('')
+    janela.abridor._abertos.clear()
+    conferir('DesktopEntry que não é nome D-Bus: abre como antes',
+             clicar() == ([], [f'gio launch {aplicativos}/simples.desktop'], []))
+    (aplicativos / 'simples.desktop').unlink()
+    lancador.unlink()
+
     # DesktopEntry malicioso: nem com uma janela e um arquivo à espera dele.
     falso.props['CanRaise'] = False
     (tmp / 'dados/fora.desktop').write_text('')
@@ -1249,7 +1342,9 @@ def cliques(tmp, falsos):
     falso = ReprodutorFalso('io.github.sofusa.qobine', DesktopEntry=qobine)
     esperar(lambda: monitor.atual is not None and monitor.atual.programa is not None)
     janela.abridor._abertos.clear()
-    conferir('qobine tocando sem janela: abre pelo executável', clicar() == direto)
+    conferir('qobine tocando sem janela e sem o nome dele: abre pelo executável', clicar() == direto)
+    conferir('qobine com a janela escondida: Activate, e o qobine-gtk não abre',
+             com_programa('/io/github/sofusa/qobine', nome=qobine) == (nada, ativou))
     falso.sair()
     falso = ReprodutorFalso('outro', DesktopEntry='org.outro')
     esperar(lambda: monitor.atual is not None and monitor.atual.nome == falso.nome and monitor.atual.programa is not None)

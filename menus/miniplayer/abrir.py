@@ -1,8 +1,9 @@
-"""Leva à janela do reprodutor: foco pelo Hyprland, Raise do MPRIS ou abertura
-do programa, nessa ordem.
+"""Leva à janela do reprodutor: foco pelo Hyprland, Activate do programa que já
+roda, Raise do MPRIS ou abertura do programa, nessa ordem.
 
 O DesktopEntry vem do reprodutor, já conferido em dados.programa; aqui ele só é
-comparado por igualdade ou usado como nome de arquivo.
+comparado por igualdade ou usado como nome de arquivo e, se for válido para o
+D-Bus, como nome e caminho do programa no barramento.
 """
 import json
 import os
@@ -12,8 +13,10 @@ import shutil
 import time
 
 from PyQt6.QtCore import QObject, QProcess, QTimer
+from PyQt6.QtDBus import QDBusConnection, QDBusPendingCallWatcher
 
 from dados import Programa
+from mpris import DBUS, chamar
 
 QOBINE = Programa('qobine', 'io.github.sofusa.qobine')
 # O pacote qobine não instala .desktop: só para ele, vale também o executável.
@@ -23,6 +26,10 @@ LIMITE_CLIENTES = 4 * 1024 * 1024
 # Até a janela aparecer, outro clique não acharia nada e abriria o programa de novo.
 ESPERA_ABRIR = 10.0
 ENDERECO = re.compile(r'0x[0-9a-f]{1,16}', re.A)
+APLICATIVO = 'org.freedesktop.Application'
+NOME_DBUS = re.compile(r'[A-Za-z_-][A-Za-z0-9_-]*(\.[A-Za-z_-][A-Za-z0-9_-]*)+', re.A)
+LIMITE_NOME_DBUS = 255
+CAMINHO_DBUS = re.compile(r'(/[A-Za-z0-9_]+)+', re.A)
 
 
 def achar_janela(saida, classe):
@@ -56,6 +63,17 @@ def achar_desktop(entrada):
         if pasta.startswith('/') and arquivo.is_file():
             return str(arquivo)
     return ''
+
+
+def nome_dbus(entrada):
+    """O DesktopEntry como nome do D-Bus, ou vazio se não servir."""
+    return entrada if len(entrada) <= LIMITE_NOME_DBUS and NOME_DBUS.fullmatch(entrada) else ''
+
+
+def caminho_dbus(nome):
+    """O objeto do programa, com "/" no lugar de ".", ou vazio se não for válido."""
+    caminho = '/' + nome.replace('.', '/')
+    return caminho if CAMINHO_DBUS.fullmatch(caminho) else ''
 
 
 def como_abrir(entrada):
@@ -118,6 +136,8 @@ class Abridor(QObject):
     def encerrar(self):
         """Só para o fim do programa: destruído em curso, o processo ainda
         emitiria finished, e o clique abriria algo com a janela já fechada."""
+        for chamada in self.findChildren(QDBusPendingCallWatcher):
+            chamada.blockSignals(True)
         for processo in self.findChildren(QProcess):
             processo.blockSignals(True)
             processo.kill()
@@ -125,15 +145,47 @@ class Abridor(QObject):
             processo.setParent(None)
 
     def _chegou(self, programa, levantar, saida):
-        self._em_curso = False
         endereco = achar_janela(saida, programa.entrada)
+        nome = nome_dbus(programa.entrada)
         if endereco:
+            self._em_curso = False
             rodar(self, ['hyprctl', 'dispatch', f'hl.dsp.focus({{ window = "address:{endereco}" }})'],
                   lambda _: None)
-        elif programa.levanta and levantar:
-            levantar()
+        elif nome:
+            self._chamar(DBUS, '/org/freedesktop/DBus', DBUS, 'NameHasOwner', (nome,),
+                         lambda resposta: self._chegou_dono(programa, levantar, nome, resposta))
         else:
+            self._sem_janela(programa, levantar)
+
+    def _chegou_dono(self, programa, levantar, nome, resposta):
+        """Só a resposta de que o nome está livre deixa abrir o programa: um
+        segundo qobine toma o nome MPRIS do primeiro, e a música some daqui."""
+        if resposta == [False]:
+            self._sem_janela(programa, levantar)
+            return
+
+        def ativou(resposta):
+            if resposta is None:
+                self._sem_janela(programa, levantar, abrir=False)
+            else:
+                self._em_curso = False
+
+        caminho = caminho_dbus(nome) if resposta == [True] else ''
+        if caminho:
+            self._chamar(nome, caminho, APLICATIVO, 'Activate', ({},), ativou)
+        else:
+            ativou(None)
+
+    def _sem_janela(self, programa, levantar, abrir=True):
+        self._em_curso = False
+        if programa.levanta and levantar:
+            levantar()
+        elif abrir:
             self._abrir(programa.entrada)
+
+    def _chamar(self, *argumentos):
+        """Chamada assíncrona, com prazo e sem iniciar serviço."""
+        chamar(QDBusConnection.sessionBus(), self, *argumentos)
 
     def _abrir(self, entrada):
         agora = time.monotonic()

@@ -194,6 +194,13 @@ que apareça e, se ele não aceita esse pedido, abre o programa. Com "Nada
 tocando", o clique leva ao qobine. O clique vale ao soltar o botão, sem arrastar
 e sem SUPER.
 
+O qobine continua rodando quando a janela é fechada, e um segundo `qobine-gtk`
+toma o nome MPRIS do primeiro: o miniplayer perde a música até o qobine
+reiniciar. Por isso, se o programa já roda sem janela, com o nome D-Bus igual ao
+`DesktopEntry`, o pedido é o `Activate` de `org.freedesktop.Application`, que
+traz a janela de volta. Com esse nome em uso, nenhum outro programa é aberto,
+nem quando o pedido falha.
+
 O programa só é aberto pelo arquivo `.desktop` de mesmo nome que o
 `DesktopEntry` do reprodutor, em `~/.local/share/applications` ou nas pastas do
 sistema. A exceção é o qobine, cujo pacote não instala esse arquivo: sem o
