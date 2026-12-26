@@ -3369,6 +3369,23 @@ while not (pasta / 'parar-clientes').exists():
         finally:
             simulada.close()
 
+    def test_cartoes_dos_indicadores_igualam_altura_com_textos_distintos(self):
+        j = self.janela
+        j.resize(1280, 900)
+        j.show()
+        j.centrais.setCurrentWidget(j.indicadores)
+        cartoes = list(j.indicadores.cartoes.values())
+        for longo in (0, len(cartoes) - 1):
+            with self.subTest(cartao_longo=longo):
+                for indice, cartao in enumerate(cartoes):
+                    apoio = 'Primeira linha\nSegunda linha' if indice == longo else 'Uma linha'
+                    cartao.mostrar('15%', apoio, 'Lido agora')
+                assentar()
+                self.assertEqual(len({(c.y(), c.height()) for c in cartoes}), 1)
+                self.assertEqual(len({c.rotulos['titulo'].y() for c in cartoes}), 1)
+                self.assertGreater(cartoes[longo].rotulos['apoio'].height(),
+                                   cartoes[(longo + 1) % len(cartoes)].rotulos['apoio'].height())
+
     def test_cartao_cotas_entra_na_ordem_de_foco_e_as_barras_tem_nome(self):
         ind = self.aba_cotas(self.cotas_dos_provedores())
         self.janela.activateWindow()

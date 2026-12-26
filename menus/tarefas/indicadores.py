@@ -193,6 +193,7 @@ class Cartao(QPushButton):
         super().__init__()
         self.setObjectName('cartao')
         self.setCheckable(True)
+        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         self.titulo = titulo
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -206,6 +207,7 @@ class Cartao(QPushButton):
             rotulo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             layout.addWidget(rotulo)
             self.rotulos[nome] = rotulo
+        layout.addStretch()
         self.rotulos['titulo'].setText(titulo)
         self.mostrar(SEM_DADO, '', '')
 
