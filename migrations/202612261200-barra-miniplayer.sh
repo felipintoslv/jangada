@@ -7,7 +7,8 @@
 # trocado no mesmo lugar. Se o comando existir na máquina, ou se o módulo
 # chamar outra coisa, ele é pessoal e fica.
 # Barra que já cita o custom/miniplayer não muda, então roda de novo sem
-# efeito. Formato que não for entendido sai com aviso, sem mudar nada.
+# efeito. Formato que não for entendido, ou arquivo que na verdade fica fora da
+# pasta do jangada (link simbólico), sai com aviso, sem mudar nada.
 set -euo pipefail
 # shellcheck source=install/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../install/lib.sh"
@@ -224,6 +225,11 @@ fi
 [[ -s "$novo" ]] || { ok "a barra já tem o miniplayer; nada a migrar"; exit 0; }
 # Pelo caminho real: a cópia de um link apontaria para o arquivo já mudado.
 real="$(realpath "$alvo")"
+if [[ "$real" != "$(realpath "$JANGADA_CONFIG")"/* ]]; then
+  aviso "$alvo leva a $real, fora de $JANGADA_CONFIG, e nada mudou"
+  aviso "para ter a música na barra, copie o custom/miniplayer de $JANGADA_PATH/waybar/config.jsonc"
+  exit 0
+fi
 copia_seguranca "$real"
 executar gravar_atomico "$novo" "$real"
 ok "miniplayer posto na barra: $alvo"

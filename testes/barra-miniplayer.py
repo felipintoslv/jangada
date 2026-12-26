@@ -203,8 +203,39 @@ class Migracao(unittest.TestCase):
         self.assertEqual(self.migrar().returncode, 0)
         self.assertFalse(self.alvo.exists())
 
-    def test_link_simbolico_continua_link(self):
-        real = self.tmp / 'real.jsonc'
+    def test_link_para_fora_nao_muda_nada(self):
+        fora = self.tmp / 'fora'
+        # O nome que só começa como o da pasta também é de fora.
+        for pasta in (fora, self.tmp / 'jangada-outra'):
+            with self.subTest(pasta.name):
+                pasta.mkdir()
+                real = pasta / 'config.jsonc'
+                real.write_text(self.antiga)
+                self.alvo.unlink(missing_ok=True)
+                self.alvo.symlink_to(real)
+                self.recusar_link(real, pasta)
+        # A pasta waybar inteira como link.
+        self.alvo.unlink()
+        self.alvo.parent.rmdir()
+        self.alvo.parent.symlink_to(fora)
+        self.recusar_link(fora / 'config.jsonc', fora)
+
+    def recusar_link(self, real, pasta):
+        resultado = self.migrar()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn('nada mudou', resultado.stderr)
+        self.assertEqual(real.read_text(), self.antiga)
+        self.assertEqual([p.name for p in pasta.iterdir()], ['config.jsonc'])
+        self.assertEqual(list(self.tmp.rglob('*.bak')), [])
+
+    def test_pasta_do_jangada_como_link(self):
+        real = self.tmp / 'pessoal'
+        (self.tmp / 'jangada').rename(real)
+        (self.tmp / 'jangada').symlink_to(real)
+        self.conferir(self.antiga)
+
+    def test_link_simbolico_de_dentro_continua_link(self):
+        real = self.tmp / 'jangada/minha-barra.jsonc'
         real.write_text(self.antiga)
         self.alvo.symlink_to(real)
         self.assertEqual(self.migrar().returncode, 0)

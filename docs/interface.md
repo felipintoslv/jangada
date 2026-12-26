@@ -226,7 +226,8 @@ reprodutores pelo D-Bus, sem consulta periódica, e termina junto com ela.
 Em instalações existentes, `jangada-update` põe o módulo na cópia pessoal da
 barra, com cópia de segurança e sem mexer no resto. Um `custom/midia` que só
 chame o `jangada-midia`, comando que não existe, dá lugar a ele; qualquer outro
-fica.
+fica. Se o `config.jsonc` for um link para fora de `~/.config/jangada`, nada muda
+e um aviso diz o que copiar.
 
 ## Central de tarefas v0.1
 
