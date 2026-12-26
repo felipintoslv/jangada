@@ -386,6 +386,23 @@ def testar_linhas():
     escuta._processo = None
 
 
+def testar_vigiado():
+    """O auxiliar que liga a vida do Cava e do pw-dump à do miniplayer."""
+    comando = som.com_morte_do_pai(['a b', '$(x)', ';'], 7)
+    conferir('comando em lista, sem shell', comando[0] == sys.executable
+             and comando[-4:] == ['7', 'a b', '$(x)', ';'] and not {'sh', 'bash', '-c'} & set(comando))
+
+    def rodar(pai, *argumentos):
+        return subprocess.run(som.com_morte_do_pai(list(argumentos), pai), capture_output=True, text=True, timeout=20)
+    literal = rodar(os.getpid(), 'printf', '%s|', 'a b', '$(id)', ';')
+    conferir('argumentos chegam literais', (literal.returncode, literal.stdout) == (0, 'a b|$(id)|;|'))
+    outro = rodar(os.getppid(), 'printf', 'rodou')
+    conferir('com outro pai, o comando nem começa', outro.returncode == 1 and outro.stdout == '')
+    ignorados = rodar(os.getpid(), 'grep', 'SigIgn', '/proc/self/status').stdout.split()
+    conferir('o comando não herda sinal ignorado', ignorados == ['SigIgn:', '0' * 16])
+    conferir('comando ausente termina com erro', rodar(os.getpid(), '/nao/existe').returncode != 0)
+
+
 def testar_pulso():
     def pulsar(graves, quadro=1 / 30):
         """Valores do pulso e os instantes em que um começa."""
@@ -999,15 +1016,16 @@ echo $$ >>"$FALSOS/dumps"
 [ "$(cat "$FALSOS/modo")" = preso ] && exec sleep 60
 cat "$FALSOS/dump.json"
 """
-# Nos modos de corrida, só chama o setpriv de verdade depois que o pai morre.
-SETPRIV_FALSO = """#!/bin/sh
+# No lugar do Python que roda o vigiado.py: nos modos de corrida, só começa
+# depois que o pai morre, antes do pedido do sinal.
+PYTHON_LENTO = """#!/bin/sh
 modo=$(cat "$FALSOS/modo")
 case "$modo:$*" in
   corrida-dump:*pw-dump|corrida-cava:*/dev/stdin)
     echo $$ >>"$FALSOS/corridas"
     while kill -0 "$PPID" 2>/dev/null; do sleep 0.02; done ;;
 esac
-exec "$SETPRIV" "$@"
+exec "$PYTHON" "$@"
 """
 # Como o de verdade, tenta criar a pasta de configuração e escreve sem parar.
 CAVA_FALSO = """#!/usr/bin/python3 -SE
@@ -1045,17 +1063,17 @@ while True:
 
 
 class Falsos:
-    """Cava, pw-dump e setpriv falsos no PATH, com registro fora da pasta vigiada."""
+    """Cava e pw-dump falsos no PATH, com registro fora da pasta vigiada."""
 
     def __init__(self, pasta):
         self.pasta = pasta
-        for nome, conteudo in (('cava', CAVA_FALSO), ('pw-dump', PW_DUMP_FALSO), ('setpriv', SETPRIV_FALSO)):
+        for nome, conteudo in (('cava', CAVA_FALSO), ('pw-dump', PW_DUMP_FALSO), ('python-lento', PYTHON_LENTO)):
             (pasta / nome).write_text(conteudo)
             (pasta / nome).chmod(0o755)
         self.dump([])
         self.modo('toca')
         os.environ['FALSOS'] = str(pasta)
-        self.setpriv = os.environ['SETPRIV'] = shutil.which('setpriv')
+        os.environ['PYTHON'] = sys.executable
         os.environ['PATH'] = f'{pasta}:{os.environ["PATH"]}'
 
     def dump(self, objetos):
@@ -1078,7 +1096,7 @@ class Falsos:
 
     def abrir(self, comando, **opcoes):
         """Popen que morre com este teste: se ele cair, nenhum miniplayer sobra."""
-        return subprocess.Popen([self.setpriv, '--pdeathsig', 'KILL', '--', *comando],
+        return subprocess.Popen(som.com_morte_do_pai(comando, os.getpid()),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **opcoes)
 
     def dumps_vivos(self, nome='dumps'):
@@ -1291,7 +1309,8 @@ def testar_quedas(falsos):
     esperar(lambda: not interface.isServiceRegistered(modulo.SERVICO).value())
     for modo, dumps in (('corrida-dump', 0), ('corrida-cava', 1)):
         falsos.modo(modo)
-        processo = abrir()
+        falsos.limpar()
+        processo = falsos.abrir([sys.executable, '-B', '-c', COM_PYTHON_LENTO, str(pasta)])
         chegou = esperar(lambda: falsos.dumps_vivos('corridas'), 10000)
         processo.kill()
         processo.communicate(timeout=10)
@@ -1387,6 +1406,13 @@ def testar_comando(tmp, falsos):
     falso.sair()
 
 
+COM_PYTHON_LENTO = '''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import janela
+sys.executable = os.environ['FALSOS'] + '/python-lento'
+sys.exit(janela.main())
+'''
 FECHA_SOZINHO = '''
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -1442,6 +1468,7 @@ def principal():
         testar_capa()
         testar_no()
         testar_linhas()
+        testar_vigiado()
         testar_pulso()
         testar_faixa()
         testar_auge()

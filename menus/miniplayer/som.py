@@ -5,8 +5,10 @@ a configuração segue por memfd na entrada padrão.
 """
 import json
 import os
+from pathlib import Path
 import re
 import shutil
+import sys
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
@@ -45,14 +47,12 @@ PROPRIEDADES = ('{ node.passive = true node.dont-fallback = true node.dont-recon
                 'node.dont-move = true node.latency = "2048/48000" }')
 
 
-# O pai pode morrer antes de o setpriv pedir o sinal, que então nunca viria. O
-# sh nasce depois do pedido, e o PPID dele diz se o pai ainda é o miniplayer.
-CONFERE_PAI = '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"'
+VIGIADO = str(Path(__file__).resolve().with_name('vigiado.py'))
 
 
 def com_morte_do_pai(comando, pai):
     """O comando, que morre com o pai ou nem começa se ele já morreu."""
-    return ['setpriv', '--pdeathsig', 'KILL', '--', 'sh', '-c', CONFERE_PAI, 'sh', str(pai), *comando]
+    return [sys.executable, '-I', '-S', '-B', VIGIADO, str(pai), *comando]
 
 
 def achar_cava():
