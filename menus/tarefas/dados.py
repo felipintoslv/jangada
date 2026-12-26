@@ -19,6 +19,38 @@ CORES = {"aguardando": "#f2c66d", "trabalhando": "#85baff",
 ROTULOS = {"aguardando": "Precisa da sua resposta", "trabalhando": "Em execução",
            "concluido": "Pronto para conferir", "interrompido": "Interrompida"}
 ORDEM = {"aguardando": 0, "interrompido": 1, "trabalhando": 2, "concluido": 4}
+# Controle, troca de direção, separadores de linha e metades de par: o aviso cabe numa linha só.
+FORA_DO_AVISO = re.compile('[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]+')
+ATE_MAX = 253402300799
+UNICO_DESCONHECIDO = 'provedor único: situação desconhecida'
+
+
+def do_modo(registro):
+    """O registro do Core é de sessão de provedor único: basta o campo existir, mesmo malformado."""
+    return 'provedor_unico' in registro
+
+
+def aviso_provedor_unico(situacao):
+    """Texto do objeto provedor_unico do Core, numa linha."""
+    if not isinstance(situacao, dict):
+        return UNICO_DESCONHECIDO
+    def campo(nome):
+        valor = situacao.get(nome)
+        return ' '.join(FORA_DO_AVISO.sub(' ', valor).split())[:200] if isinstance(valor, str) else ''
+    ate = situacao.get('ate')
+    if type(ate) is not int or not 0 <= ate <= ATE_MAX:
+        return UNICO_DESCONHECIDO
+    try:
+        prazo = datetime.fromtimestamp(ate).strftime('%d/%m/%Y %H:%M')
+    except (ValueError, OverflowError, OSError):
+        return UNICO_DESCONHECIDO
+    provedor, motivo = campo('provedor'), campo('motivo')
+    if situacao.get('vale') is True and provedor:
+        return f'provedor único ({provedor}) até {prazo}'
+    if situacao.get('vale') is False and motivo:
+        return f'provedor único: não vale mais ({motivo})'
+    return UNICO_DESCONHECIDO
+
 
 def estado_exibido(sessao):
     return 'trabalhando' if sessao.estado in ('ativo', 'iniciado') else sessao.estado
@@ -58,7 +90,7 @@ def resumo_barra(sessoes):
                 rotulo = 'pronta para conferir'
             partes.append(f'{contagem[estado]} {rotulo}')
     classe = next((e for e in ORDEM if contagem[e]), 'vazio' if not sessoes else 'ativo')
-    linhas = [f'{s.projeto} · {(s.tarefa.splitlines()[0] if s.tarefa else s.nome)} [{ROTULOS.get(estado_exibido(s), estado_exibido(s))}]' for s in sorted(sessoes.values(), key=lambda s: (ORDEM.get(estado_exibido(s), 3), s.projeto, s.nome))]
+    linhas = [f'{s.projeto} · {(s.tarefa.splitlines()[0] if s.tarefa else s.nome)} [{ROTULOS.get(estado_exibido(s), estado_exibido(s))}]' + (f' · {s.aviso}' if s.aviso else '') for s in sorted(sessoes.values(), key=lambda s: (ORDEM.get(estado_exibido(s), 3), s.projeto, s.nome))]
     return {'text': ' · '.join(partes), 'class': classe, 'tooltip': html.escape('\n'.join(linhas + ['Clique: central de tarefas · Clique direito: nova tarefa']))}
 
 
@@ -77,6 +109,8 @@ class Sessao:
     raiz: str = ''
     coordenador: str = 'dono'
     revisor: str = 'Não informado'
+    # Texto de aviso_provedor_unico; vazio na sessão comum.
+    aviso: str = ''
 
 
 # Comandos que moram no Shell. Os demais são do Core.
@@ -177,7 +211,8 @@ def ler_lista(saida):
             raise ValueError('A listagem contém estado vazio.')
         sessoes[nome] = Sessao(nome, s['estado'], s['dir'], s['atualizado'], s['ramo'],
                               s['tarefa'], s['agente'], s['projeto'], s['mensagem'],
-                              s['desde'], s['raiz'], s['coordenador'], s['revisor'])
+                              s['desde'], s['raiz'], s['coordenador'], s['revisor'],
+                              aviso_provedor_unico(s['provedor_unico']) if do_modo(s) else '')
     return sessoes
 
 

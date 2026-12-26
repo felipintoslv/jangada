@@ -4275,6 +4275,85 @@ while not (pasta / 'parar-clientes').exists():
         self.esperar_consulta()
         self.assertIn('Coordenador: claude\nAutor: codex\nRevisor: agy\n', self.janela.detalhes.toPlainText())
 
+    ATE_UNICO = 1782500400
+
+    def prazo_unico(self):
+        return datetime.fromtimestamp(self.ATE_UNICO).strftime('%d/%m/%Y %H:%M')
+
+    def unico(self, **campos):
+        return dict(dict(provedor='agy', ate=self.ATE_UNICO, vale=True, motivo=''), **campos)
+
+    def marcar_lista(self, situacao):
+        """Põe provedor_unico só na sessão projeto--um da lista falsa e reconsulta."""
+        lista = json.loads(self.lista.read_text())
+        lista['sessoes'][0]['provedor_unico'] = situacao
+        self.lista.write_text(json.dumps(lista))
+        self.janela.atualizar()
+        self.esperar_consulta()
+
+    def test_aviso_de_provedor_unico_em_cada_situacao(self):
+        desconhecida = 'provedor único: situação desconhecida'
+        aviso = dados.aviso_provedor_unico
+        self.assertEqual(aviso(self.unico()), f'provedor único (agy) até {self.prazo_unico()}')
+        self.assertEqual(aviso(self.unico(vale=False, motivo='o prazo venceu')),
+                         'provedor único: não vale mais (o prazo venceu)')
+        self.assertEqual(aviso(dict(provedor=None, ate=None, vale=None, motivo='cópia ilegível')), desconhecida)
+        for ate in (True, -1, 253402300800, 10 ** 30, 1.5, float(self.ATE_UNICO), str(self.ATE_UNICO), None):
+            with self.subTest(ate=ate):
+                self.assertEqual(aviso(self.unico(ate=ate)), desconhecida)
+        self.assertIn('até ', aviso(self.unico(ate=0)))
+        with patch('dados.datetime') as relogio:
+            for erro in (ValueError, OverflowError, OSError):
+                relogio.fromtimestamp.side_effect = erro
+                self.assertEqual(aviso(self.unico()), desconhecida)
+        for torto in (None, True, 'agy', 3, [], {}, self.unico(vale=1), self.unico(vale='true'),
+                      self.unico(provedor=None), self.unico(provedor='\x1b\u202e'),
+                      self.unico(vale=False, motivo=''), self.unico(vale=False, motivo=['x'])):
+            with self.subTest(torto=torto):
+                self.assertEqual(aviso(torto), desconhecida)
+        longo = aviso(self.unico(vale=False, motivo='a\x1b[31m\nb\u202ec\u2028d\ud800' + 'x' * 500))
+        motivo = longo.removeprefix('provedor único: não vale mais (').removesuffix(')')
+        self.assertEqual(len(motivo), 200)
+        self.assertTrue(motivo.startswith('a [31m b c d x'))
+        self.assertEqual(len(longo.splitlines()), 1)
+
+    def test_provedor_unico_na_lista_no_detalhe_e_na_barra(self):
+        j = self.janela
+        item = j.itens['projeto--um']
+        antes = (item.text(0), item.text(2), item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText())
+        self.assertNotIn('provedor único', ' '.join(antes))
+        args = Namespace(real=True, jangada=self.raiz, estado=self.estado)
+        barra_antes = barra(args)['tooltip']
+        casos = ((self.unico(), f'provedor único (agy) até {self.prazo_unico()}'),
+                 (self.unico(vale=False, motivo='<b>desligado</b>\ne religado'),
+                  'provedor único: não vale mais (<b>desligado</b> e religado)'),
+                 (self.unico(vale=None), 'provedor único: situação desconhecida'),
+                 ('torto', 'provedor único: situação desconhecida'), (None, 'provedor único: situação desconhecida'))
+        for situacao, aviso in casos:
+            with self.subTest(situacao=situacao):
+                self.marcar_lista(situacao)
+                item = j.itens['projeto--um']
+                self.assertEqual(j.sessoes['projeto--um'].aviso, aviso)
+                self.assertEqual(item.text(0), f'{antes[0]} · {aviso}')
+                self.assertEqual(item.text(2), antes[1])
+                self.assertIn(janela.html.escape(aviso), item.toolTip(0))
+                self.assertNotIn('<b>desligado', item.toolTip(0))
+                self.assertEqual(j.situacao.text(), f'{antes[3]}\n{aviso}')
+                self.assertIn(f'\nAviso: {aviso}\nProjeto: ', j.detalhes.toPlainText())
+                self.assertEqual(j.sessoes['projeto--dois'].aviso, '')
+                self.assertNotIn('provedor único', j.itens['projeto--dois'].text(0) + j.itens['projeto--dois'].toolTip(0))
+                dica = barra(args)['tooltip'].splitlines()
+                self.assertEqual(len(dica), len(barra_antes.splitlines()))
+                self.assertEqual(sum(janela.html.escape(aviso) in linha for linha in dica), 1)
+        lista = json.loads(self.lista.read_text())
+        del lista['sessoes'][0]['provedor_unico']
+        self.lista.write_text(json.dumps(lista))
+        j.atualizar()
+        self.esperar_consulta()
+        item = j.itens['projeto--um']
+        self.assertEqual((item.text(0), item.text(2), item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText()), antes)
+        self.assertEqual(barra(args)['tooltip'], barra_antes)
+
     def test_json_invalido_versao_tipos_e_campos_ausentes(self):
         original = json.loads(self.lista.read_text())
         for dados in ('não é JSON', dict(versao=2, sessoes=[]), dict(versao=True, sessoes=[]),

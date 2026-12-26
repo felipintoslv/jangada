@@ -125,5 +125,9 @@ saida = io.StringIO()
 with contextlib.redirect_stdout(saida):
     runpy.run_path(script, run_name='__main__')
 assert json.loads(saida.getvalue())['class'] == 'aguardando'
+import dados
+sessao = dict.fromkeys(dados.CAMPOS, '') | dict(nome='a--b', estado='ativo', provedor_unico=None)
+lida = dados.ler_lista(json.dumps(dict(versao=1, sessoes=[sessao])))
+assert 'provedor único: situação desconhecida' in dados.resumo_barra(lida)['tooltip']
 print('contador funciona sem Qt')
 PY

@@ -1120,11 +1120,11 @@ class Janela(QMainWindow):
             item = itens[s.nome]
             tarefa = s.tarefa.splitlines()[0] if s.tarefa else s.nome
             estado = estado_exibido(s)
-            textos = [tarefa, s.projeto, texto_estado(ROTULOS.get(estado, estado), FICHA_SESSAO.get(estado)), idade(s.atualizado)]
+            textos = [f'{tarefa} · {s.aviso}' if s.aviso else tarefa, s.projeto, texto_estado(ROTULOS.get(estado, estado), FICHA_SESSAO.get(estado)), idade(s.atualizado)]
             for coluna, texto in enumerate(textos):
                 if item.text(coluna) != texto:
                     item.setText(coluna, texto)
-            dica = '<qt>' + html.escape(s.tarefa or s.nome).replace('\n', '<br>') + '</qt>'
+            dica = '<qt>' + html.escape((s.aviso + '\n\n' if s.aviso else '') + (s.tarefa or s.nome)).replace('\n', '<br>') + '</qt>'
             if item.toolTip(0) != dica:
                 item.setToolTip(0, dica)
             item.setForeground(2, QColor(self.cores_estado.get(estado_exibido(s), self.fichas['dark']['texto'])))
@@ -1233,11 +1233,12 @@ class Janela(QMainWindow):
         self.nome.setText(s.tarefa.splitlines()[0] if s.tarefa else s.nome)
         estado = estado_exibido(s)
         pendencia = 'Confira o pedido no terminal.' if estado == 'aguardando' else 'A sessão pode ser retomada pelo terminal.' if estado == 'interrompido' else 'Confira o resultado na conversa; a tarefa pode continuar.' if estado == 'concluido' else 'Acompanhando a atividade do agente.'
-        self.situacao.setText(f'{ROTULOS.get(estado, estado)} · {idade(s.atualizado)}\n{pendencia}')
+        self.situacao.setText(f'{ROTULOS.get(estado, estado)} · {idade(s.atualizado)}\n{pendencia}' + (f'\n{s.aviso}' if s.aviso else ''))
         self.ultima_atividade.setText(s.mensagem or 'Nenhuma mensagem de atividade publicada pelo agente.')
         self.linha_tempo.mostrar(self.eventos.get(s.nome, []), self.fichas['light' if self.modo.currentIndex() else 'dark'])
         self.abrir.setText('Retomar no terminal' if s.estado == 'interrompido' else 'Abrir terminal')
-        self.detalhes.setPlainText(f"Estado: {ROTULOS.get(estado, estado)}\nCoordenador: {s.coordenador}\nAutor: {s.agente}\nRevisor: {s.revisor}\nProjeto: {s.projeto}\n\nSessão\n{s.nome}\n\nTarefa\n{s.tarefa or 'Não informada'}\n\nRamo\n{s.ramo or 'Não informado'}\n\nDiretório\n{s.dir or 'Não informado'}\n\nÚltima atualização\n{s.atualizado or 'Não informada'}\n\nMensagem da sessão\n{s.mensagem or 'Sem mensagem'}")
+        linha_aviso = f'Aviso: {s.aviso}\n' if s.aviso else ''
+        self.detalhes.setPlainText(f"Estado: {ROTULOS.get(estado, estado)}\nCoordenador: {s.coordenador}\nAutor: {s.agente}\nRevisor: {s.revisor}\n{linha_aviso}Projeto: {s.projeto}\n\nSessão\n{s.nome}\n\nTarefa\n{s.tarefa or 'Não informada'}\n\nRamo\n{s.ramo or 'Não informado'}\n\nDiretório\n{s.dir or 'Não informado'}\n\nÚltima atualização\n{s.atualizado or 'Não informada'}\n\nMensagem da sessão\n{s.mensagem or 'Sem mensagem'}")
         if not self.real:
             self.exibir_atividade(s.mensagem or 'Sem atividade registrada.', s.nome)
         else:

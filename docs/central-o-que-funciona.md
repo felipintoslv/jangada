@@ -154,6 +154,25 @@ aprovação, texto livre, parecer e status de turno não determinam nível. Se o
 Core passar a informar um campo explícito, o mapeamento entra em
 `NIVEL_VALIDACAO` com teste; hoje não há contrato no Shell que o sustente.
 
+## Sessão de provedor único
+
+O Core deixa um projeto usar uma IA só, por prazo. A revisão é feita por outro
+modelo do mesmo provedor e não é independente. A Central reconhece a sessão pelo
+campo `provedor_unico` do JSON do Core; basta o campo existir, mesmo malformado
+(`menus/tarefas/dados.py`, `do_modo` e `aviso_provedor_unico`).
+
+| `vale` | Aviso |
+|---|---|
+| verdadeiro | `provedor único (NOME) até DATA`, na hora local |
+| falso | `provedor único: não vale mais (MOTIVO)` |
+| nulo, ou campo malformado | `provedor único: situação desconhecida` |
+
+O aviso aparece na coluna Tarefa e na dica da linha, na situação do detalhe, na
+aba Detalhes e na dica da barra. O texto do Core perde os caracteres de controle
+e de troca de direção e vai até 200 caracteres. `ate` só vale como inteiro de 0
+a 253402300799; perto do limite, a conversão para a hora local ainda pode
+falhar, e o aviso passa a "situação desconhecida".
+
 ## Uso em janela reduzida
 
 A janela tem mínimo de 700×460.
