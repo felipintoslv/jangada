@@ -11,7 +11,7 @@ from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import (QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply,
                           QDBusVariant)
 
-from dados import Estado, aplicar
+from dados import Estado, aplicar, tempo
 
 PRAZO = 500
 INTERVALO = 1.0
@@ -79,11 +79,14 @@ class Reprodutor(QObject):
         self._relogio = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._relogio.timeout.connect(self._consultar)
         barramento.connect(dono, CAMINHO, PROPRIEDADES, 'PropertiesChanged', self._recebeu)
+        # O MPRIS não anuncia a posição por PropertiesChanged, só por Seeked.
+        barramento.connect(dono, CAMINHO, IFACE, 'Seeked', self._buscou)
 
     def encerrar(self):
         self._encerrado = True
         self._relogio.stop()
         self._barramento.disconnect(self.dono, CAMINHO, PROPRIEDADES, 'PropertiesChanged', self._recebeu)
+        self._barramento.disconnect(self.dono, CAMINHO, IFACE, 'Seeked', self._buscou)
         self.deleteLater()
 
     def definir_visivel(self, visivel):
@@ -158,6 +161,13 @@ class Reprodutor(QObject):
             self._tentativas = 0
         self._trocar(aplicar(self.estado, argumentos[1]))
         self._agendar()
+
+    @pyqtSlot(QDBusMessage)
+    def _buscou(self, mensagem):
+        argumentos = mensagem.arguments()
+        if self._encerrado or not self.pronto or len(argumentos) != 1 or tempo(argumentos[0]) is None:
+            return
+        self._trocar(aplicar(self.estado, {'Position': argumentos[0]}))
 
     def _trocar(self, estado):
         self.estado = estado

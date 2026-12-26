@@ -33,7 +33,7 @@ except ImportError:
 from PyQt6.QtCore import (QBuffer, QByteArray, QIODevice, QMetaType, QObject, QPoint, QPointF, Qt,  # noqa: E402
                           pyqtClassInfo, pyqtSignal, pyqtSlot)
 from PyQt6.QtDBus import (QDBusAbstractAdaptor, QDBusArgument, QDBusConnection,  # noqa: E402
-                          QDBusVariant)
+                          QDBusMessage, QDBusObjectPath, QDBusVariant)
 from PyQt6.QtGui import QColor, QImage, QTextDocument, QWheelEvent  # noqa: E402
 from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -421,6 +421,12 @@ class ReprodutorFalso(QObject):
         self.props.update(props)
         self.propriedades.PropertiesChanged.emit(mpris.IFACE, props, [])
 
+    def buscar(self, *argumentos):
+        """Anuncia uma busca de posição, com os argumentos dados."""
+        aviso = QDBusMessage.createSignal(mpris.CAMINHO, mpris.IFACE, 'Seeked')
+        aviso.setArguments(list(argumentos))
+        self.conexao.send(aviso)
+
     def sair(self):
         self.conexao.unregisterService(self.nome)
         QDBusConnection.disconnectFromBus(self.nome[len(P):])
@@ -576,6 +582,27 @@ def testar_janela(tmp):
     tocando.consultas.clear()
     QTest.qWait(1500)
     conferir('pausado, a posição não é consultada', not tocando.consultas)
+
+    def faixa_igual(numero):
+        return {'mpris:trackid': QDBusObjectPath(f'/faixa/{numero}'), 'xesam:title': 'igual',
+                'mpris:length': 100_000_000}
+    tocando.mudar(Metadata=faixa_igual(1))
+    esperar(lambda: titulo() == 'igual')
+    tocando.consultas.clear()
+    parado.consultas.clear()
+    tocando.buscar(50_000_000)
+    conferir('busca com a música pausada aparece', esperar(lambda: janela.decorrido.text() == '0:50')
+             and janela.barra.value() == 500)
+    for ruins in ((-5,), ('x',), (float('nan'),), (), (1, 2)):
+        tocando.buscar(*ruins)
+    parado.buscar(70_000_000)
+    QTest.qWait(200)
+    conferir('busca inválida ou de outro reprodutor não mexe na tela', janela.decorrido.text() == '0:50')
+    conferir('busca não gera consulta', not tocando.consultas and not parado.consultas)
+    tocando.mudar(Metadata=faixa_igual(2))
+    conferir('faixa de mesmo título e outro identificador zera a posição',
+             esperar(lambda: janela.decorrido.text() == '0:00')
+             and janela.monitor.atual.estado.faixa.id == '/faixa/2')
     tocando.mudar(PlaybackStatus='Playing')
     janela.hide()
     QTest.qWait(100)
