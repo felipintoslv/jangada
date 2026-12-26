@@ -135,6 +135,7 @@ repositório, se ele faltar). As sessões `hyprland` e `hyprland-uwsm` não rece
 | `SUPER + N` | próximo agente que espera resposta; repetir percorre a fila |
 | `SUPER + SHIFT + N` | volta ao agente focado antes do atual |
 | `SUPER + Esc` | menu jangada |
+| `SUPER + SHIFT + M` | mostra ou esconde o [miniplayer](#miniplayer) |
 | `SUPER + CTRL + R` | recarregar e mostrar erros de configuração |
 | `SUPER + /` | mostra todos os atalhos ativos, pesquisáveis |
 
@@ -142,6 +143,32 @@ A lista completa aparece no `SUPER + /`, que lê os atalhos do próprio Hyprland
 e por isso inclui também os que você definiu em
 `~/.config/jangada/hypr/usuario.lua`. Os padrões estão em
 `default/hypr/atalhos.lua`.
+
+## Miniplayer
+
+`jangada-miniplayer` (`SUPER + SHIFT + M`) abre uma janela de 380 por 150 no
+canto inferior direito, fixada em todas as áreas de trabalho e sem tomar o
+foco. Ela mostra capa, título, artista, álbum e posição, e comanda anterior,
+tocar ou pausar, próxima e o volume do reprodutor, que não é o do sistema.
+SUPER e o botão esquerdo do mouse arrastam a janela.
+
+O mesmo comando esconde a janela, que continua carregada e sem fazer consultas.
+Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
+
+**Reprodutor.** Serve qualquer programa que publique o estado pelo MPRIS. A
+ordem é o qobine, depois o que está tocando, depois o primeiro disponível. No
+empate fica o que já está na tela, para que pausar não troque de reprodutor.
+O `playerctld` é ignorado porque repete outro da lista. Sem reprodutor,
+aparece "Nada tocando". Um botão fica desligado quando o reprodutor não aceita
+o comando. A barra de posição é só leitura.
+
+**Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de
+até 5 MB e 3000 por 3000 pixels, e fica só em memória. Fora disso aparece uma
+nota musical. A capa só é buscada com a janela à vista.
+
+**Cores.** São lidas de `~/.config/jangada/waybar/cores.css` cada vez que a janela
+aparece; depois de trocar o tema, esconda e mostre a janela. O miniplayer não
+grava nada em disco.
 
 ## Central de tarefas v0.1
 

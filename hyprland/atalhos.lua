@@ -17,6 +17,7 @@ j.atalho(SUPER .. " + ESCAPE", "Menu jangada", j.cmd("jangada-menu"))
 j.atalho(SUPER .. " + V", "Histórico da área de transferência", j.cmd("jangada-menu", "area-transferencia"))
 j.atalho(SUPER .. " + SLASH", "Mostrar todos os atalhos", j.cmd("jangada-atalhos"))
 j.atalho(SUPER .. " + CTRL + L", "Bloquear a tela", j.cmd("jangada-bloquear"))
+j.atalho(SUPER .. " + SHIFT + M", "Mostrar ou esconder o miniplayer", j.cmd("jangada-miniplayer"))
 
 -- Agentes
 j.atalho(SUPER .. " + A", "Nova tarefa", j.cmd("jangada-tarefas", "--nova"))

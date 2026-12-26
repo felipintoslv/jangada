@@ -1,0 +1,206 @@
+"""Peças da janela: rótulo cortado, botões desenhados, capa e ícone de volume."""
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt6.QtWidgets import QAbstractButton, QLabel, QSizePolicy, QWidget
+
+
+def mistura(cor, fundo, parte):
+    """Cor sobre o fundo, com a parte dada (de 0 a 1)."""
+    a, b = QColor(cor), QColor(fundo)
+    return QColor(*(round(x * parte + y * (1 - parte))
+                    for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+
+
+class Rotulo(QLabel):
+    """Texto puro numa linha, com reticências quando não cabe."""
+
+    def __init__(self, nome, pai=None):
+        super().__init__(pai)
+        self.setObjectName(nome)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._inteiro = ''
+
+    def definir(self, texto):
+        self._inteiro = texto
+        self.setAccessibleName(texto)
+        self._cortar()
+
+    def _cortar(self):
+        largura = self.contentsRect().width()
+        self.setText(self.fontMetrics().elidedText(self._inteiro, Qt.TextElideMode.ElideRight, largura))
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self._cortar()
+
+
+def triangulo(x, y, largura, altura):
+    """Triângulo deitado; largura negativa aponta para a esquerda."""
+    caminho = QPainterPath()
+    caminho.addPolygon(QPolygonF([QPointF(x, y), QPointF(x + largura, y + altura / 2), QPointF(x, y + altura)]))
+    caminho.closeSubpath()
+    return caminho
+
+
+def desenho(nome):
+    """Contorno do símbolo num quadro de 16 por 16."""
+    caminho = QPainterPath()
+    if nome == 'tocar':
+        caminho = triangulo(4.5, 2, 10, 12)
+    elif nome == 'pausar':
+        caminho.addRect(QRectF(3.5, 2.5, 3, 11))
+        caminho.addRect(QRectF(9.5, 2.5, 3, 11))
+    elif nome == 'proxima':
+        caminho = triangulo(3, 3, 8, 10)
+        caminho.addRect(QRectF(11, 3, 2, 10))
+    elif nome == 'anterior':
+        caminho = triangulo(13, 3, -8, 10)
+        caminho.addRect(QRectF(3, 3, 2, 10))
+    elif nome == 'nota':
+        caminho.setFillRule(Qt.FillRule.WindingFill)
+        caminho.addEllipse(QRectF(2, 10.5, 5, 4))
+        caminho.addEllipse(QRectF(9, 9, 5, 4))
+        caminho.addRect(QRectF(5.8, 3, 1.2, 9.5))
+        caminho.addRect(QRectF(12.8, 1.5, 1.2, 9.5))
+        caminho.addPolygon(QPolygonF([QPointF(5.8, 3), QPointF(14, 1.5), QPointF(14, 4), QPointF(5.8, 5.5),
+                                      QPointF(5.8, 3)]))
+    elif nome == 'volume':
+        caminho.addPolygon(QPolygonF([QPointF(1.5, 6), QPointF(4.5, 6), QPointF(8.5, 2.5), QPointF(8.5, 13.5),
+                                      QPointF(4.5, 10), QPointF(1.5, 10), QPointF(1.5, 6)]))
+        caminho.addRect(QRectF(10.5, 6, 1.3, 4))
+        caminho.addRect(QRectF(13, 4, 1.3, 8))
+    return caminho
+
+
+def pintar(pintor, nome, centro, lado, cor):
+    pintor.save()
+    pintor.translate(centro.x() - lado / 2, centro.y() - lado / 2)
+    pintor.scale(lado / 16, lado / 16)
+    pintor.fillPath(desenho(nome), QColor(cor))
+    pintor.restore()
+
+
+class BotaoMidia(QAbstractButton):
+    LADO = 32
+
+    def __init__(self, simbolo, nome, principal=False, pai=None):
+        super().__init__(pai)
+        self.principal = principal
+        self.cores = {}
+        self._anel = False
+        self.definir(simbolo, nome)
+        self.setFixedSize(self.LADO, self.LADO)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def definir(self, simbolo, nome):
+        self.simbolo = simbolo
+        self.setAccessibleName(nome)
+        self.setToolTip(nome)
+        self.update()
+
+    def aplicar_cores(self, cores):
+        self.cores = cores
+        self.update()
+
+    def focusInEvent(self, evento):
+        # O anel aparece só para quem navega pelo teclado.
+        self._anel = evento.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
+        super().focusInEvent(evento)
+
+    def enterEvent(self, evento):
+        super().enterEvent(evento)
+        self.update()
+
+    def leaveEvent(self, evento):
+        super().leaveEvent(evento)
+        self.update()
+
+    def paintEvent(self, _evento):
+        cores = self.cores
+        if not cores:
+            return
+        fundo = QColor(cores['superficie'])
+        cor = QColor(cores['texto'])
+        circulo = None
+        if not self.isEnabled():
+            cor = mistura(cores['texto_suave'], fundo, 0.45)
+        elif self.principal:
+            circulo, cor = QColor(cores['primaria']), QColor(cores['texto_primario'])
+            if self.isDown() or self.underMouse():
+                circulo = mistura(circulo, cores['texto'], 0.8)
+        elif self.isDown() or self.underMouse():
+            circulo = mistura(cores['texto'], fundo, 0.2 if self.isDown() else 0.12)
+        pintor = QPainter(self)
+        pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        pintor.setPen(Qt.PenStyle.NoPen)
+        if circulo is not None:
+            pintor.setBrush(circulo)
+            pintor.drawEllipse(area)
+        pintar(pintor, self.simbolo, area.center(), 16, cor)
+        if self.hasFocus() and self._anel:
+            pintor.setBrush(Qt.BrushStyle.NoBrush)
+            pintor.setPen(QPen(QColor(cores['texto']), 2))
+            pintor.drawEllipse(area)
+        pintor.end()
+
+
+class Icone(QWidget):
+    def __init__(self, simbolo, pai=None):
+        super().__init__(pai)
+        self.simbolo = simbolo
+        self.cor = QColor()
+        self.setFixedSize(QSize(16, 16))
+
+    def definir_cor(self, cor):
+        self.cor = QColor(cor)
+        self.update()
+
+    def paintEvent(self, _evento):
+        pintor = QPainter(self)
+        pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pintar(pintor, self.simbolo, QRectF(self.rect()).center(), 16, self.cor)
+        pintor.end()
+
+
+class Capa(QWidget):
+    """Capa do álbum, ou uma nota musical quando não há imagem aceita."""
+
+    RAIO = 8
+
+    def __init__(self, lado, pai=None):
+        super().__init__(pai)
+        self.setFixedSize(lado, lado)
+        self.setAccessibleName('Capa do álbum')
+        self.imagem = None
+        self.cores = {}
+
+    def definir(self, imagem):
+        self.imagem = imagem
+        self.update()
+
+    def aplicar_cores(self, cores):
+        self.cores = cores
+        self.update()
+
+    def paintEvent(self, _evento):
+        if not self.cores:
+            return
+        area = QRectF(self.rect())
+        recorte = QPainterPath()
+        recorte.addRoundedRect(area, self.RAIO, self.RAIO)
+        pintor = QPainter(self)
+        pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pintor.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        pintor.fillPath(recorte, mistura(self.cores['texto'], self.cores['superficie'], 0.1))
+        if self.imagem is None:
+            pintar(pintor, 'nota', area.center(), 48, self.cores['texto_suave'])
+        else:
+            tamanho = self.imagem.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            alvo = QRectF(0, 0, max(1, tamanho.width()), max(1, tamanho.height()))
+            alvo.moveCenter(area.center())
+            pintor.setClipPath(recorte)
+            pintor.drawImage(alvo, self.imagem)
+        pintor.end()

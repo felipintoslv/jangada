@@ -31,6 +31,18 @@ hl.window_rule({
   center = true,
 })
 
+-- Miniplayer: flutua fixado em todas as áreas de trabalho, no canto inferior
+-- direito. A janela tem 380 por 150; a posição desconta isso e a margem de 20.
+hl.window_rule({
+  name = "miniplayer",
+  match = { class = "^org\\.jangada\\.miniplayer$" },
+  float = true,
+  pin = true,
+  size = "380 150",
+  move = "monitor_w-400 monitor_h-170",
+  no_initial_focus = true,
+})
+
 -- Janelas de agentes e do Jangada Core: borda de outra cor para distinguir
 -- dos terminais comuns.
 hl.window_rule({

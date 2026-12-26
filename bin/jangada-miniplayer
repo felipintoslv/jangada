@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Mostra ou esconde o miniplayer flutuante, que exibe e comanda a música do
+# reprodutor em uso (MPRIS). Esconder ou fechar a janela não para a música.
+#
+# Uso: jangada-miniplayer [alternar]
+set -euo pipefail
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+if [[ $# -gt 1 || "${1:-alternar}" != alternar ]]; then
+  echo "uso: jangada-miniplayer [alternar]" >&2
+  exit 1
+fi
+exec python3 -I -B "$JANGADA_PATH/menus/miniplayer/janela.py"
