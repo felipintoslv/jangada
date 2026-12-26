@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Abre o qobine ou traz de volta a janela dele, para o lançador e para o
+# miniplayer (menus/miniplayer/abrir.py): janela aberta recebe o foco; com o
+# programa rodando sem janela, o pedido é o Activate do D-Bus; o qobine-gtk só é
+# iniciado se o nome D-Bus dele estiver livre. Um segundo qobine-gtk tomaria o
+# nome MPRIS do primeiro.
+#
+# Uso: jangada-qobine
+set -euo pipefail
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+if (($#)); then
+  echo "uso: jangada-qobine" >&2
+  exit 1
+fi
+
+nome=io.github.sofusa.qobine
+caminho="/${nome//.//}"
+
+falhar() {
+  # O aviso também usa o D-Bus: se ele travar, a trava não fica presa.
+  exec 9<&-
+  echo "jangada-qobine: $1" >&2
+  jangada_notificar -u critical "qobine" "$1"
+  exit 1
+}
+
+# Só para a busca da janela em jangada_focar_classe ter prazo.
+hyprctl() { timeout -k 1 1 "$(type -P hyprctl)" "$@"; }
+
+chamar() { busctl --user --auto-start=no --timeout=1 call "$@" 2>/dev/null; }
+tem_dono() { chamar org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s "$nome"; }
+
+# Trava de leitura no próprio arquivo, sem gravar nada: até o qobine ter o
+# nome, outra chamada abriria um segundo.
+exec 9<"${BASH_SOURCE[0]}"
+flock -n 9 || exit 0
+
+jangada_focar_classe "$nome" 9<&- && exit 0
+
+dono="$(tem_dono)" || dono=""
+case "$dono" in
+  "b true")
+    chamar "$nome" "$caminho" org.freedesktop.Application Activate 'a{sv}' 0 >/dev/null \
+      || falhar "o qobine está rodando, mas não respondeu ao pedido para mostrar a janela"
+    exit 0
+    ;;
+  "b false") ;;
+  *) falhar "o D-Bus da sessão não respondeu; nada foi aberto" ;;
+esac
+
+programa="$(command -v qobine-gtk)" || falhar "o qobine-gtk não está instalado"
+cd "$HOME"
+setsid -f "$programa" 9<&- </dev/null >/dev/null 2>&1
+SECONDS=0
+while ((SECONDS < 10)); do
+  [[ "$(tem_dono)" != "b true" ]] || break
+  sleep 0.25
+done

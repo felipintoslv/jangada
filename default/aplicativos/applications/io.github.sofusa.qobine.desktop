@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=qobine
+GenericName=Reprodutor de música
+Comment=Abre o qobine ou traz de volta a janela dele
+Exec=jangada-qobine
+TryExec=qobine-gtk
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=qobuz;música;
+StartupWMClass=io.github.sofusa.qobine

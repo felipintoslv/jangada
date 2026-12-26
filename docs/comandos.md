@@ -44,6 +44,7 @@
 | `jangada-calendario`, `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | calendário com eventos, captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
 | `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
 | `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](interface.md#indicador-na-barra); com argumento, comanda a música que ele mostra |
+| `jangada-qobine` | abre o qobine ou traz de volta a janela dele, sem iniciar um segundo; é o que a [entrada do lançador](interface.md#miniplayer) chama |
 | `jangada-menu` | menu central com as ações acima, mais bloquear, suspender, reiniciar, desligar e sair |
 | `jangada-logo` | mostra o símbolo do jangada com as informações do sistema (fastfetch; neofetch como alternativa) |
 | `jangada-mapear` | inventário da configuração atual da máquina (Hyprland, Noctalia, terminal, agentes), sem alterar nada |

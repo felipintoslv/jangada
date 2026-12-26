@@ -204,7 +204,21 @@ nem quando o pedido falha.
 O programa só é aberto pelo arquivo `.desktop` de mesmo nome que o
 `DesktopEntry` do reprodutor, em `~/.local/share/applications` ou nas pastas do
 sistema. A exceção é o qobine, cujo pacote não instala esse arquivo: sem o
-`io.github.sofusa.qobine.desktop`, o clique abre o executável `qobine-gtk`.
+`io.github.sofusa.qobine.desktop`, o clique chama o `jangada-qobine`, que inicia o
+`qobine-gtk`.
+
+**qobine no lançador.** O jangada traz a entrada que falta em
+`default/aplicativos`, e a sessão põe essa pasta no fim de `XDG_DATA_DIRS`, sem
+copiar nada. Uma entrada de mesmo nome em `~/.local/share/applications` ou no
+sistema vale antes, e sem o `qobine-gtk` instalado a do jangada some. Ela chama o
+`jangada-qobine`, que segue a regra acima: foco, `Activate` ou, com o nome livre,
+o programa.
+
+O lançador e o miniplayer passam pela mesma trava do `jangada-qobine`, que dura
+até o qobine ter o nome D-Bus, no máximo 10 s: acionados juntos, abrem um só. Uma
+entrada sua ou do sistema fica fora dela, a não ser que o `Exec` chame o
+`jangada-qobine`; com `Exec=qobine-gtk`, abrir pelos dois caminhos nesses
+segundos ainda inicia dois.
 
 **Reprodutor.** Serve qualquer programa que publique o estado pelo MPRIS. A
 ordem é o qobine com faixa escolhida, o que está tocando, um que tenha faixa e,

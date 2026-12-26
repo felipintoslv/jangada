@@ -20,7 +20,14 @@ from mpris import DBUS, chamar
 
 QOBINE = Programa('qobine', 'io.github.sofusa.qobine')
 # O pacote qobine não instala .desktop: só para ele, vale também o executável.
+# Quem o inicia é o jangada-qobine, o mesmo comando do lançador: a trava dele
+# impede que os dois caminhos abram um qobine cada um.
 EXECUTAVEL_QOBINE = 'qobine-gtk'
+JANGADA = Path(__file__).resolve().parents[2]
+COMANDO_QOBINE = str(JANGADA / 'bin/jangada-qobine')
+# A entrada do jangada existe mesmo sem o qobine instalado: na busca do .desktop
+# ela não conta.
+APLICATIVOS_JANGADA = str(JANGADA / 'default/aplicativos')
 PRAZO_HYPRCTL = 1000
 LIMITE_CLIENTES = 4 * 1024 * 1024
 # Até a janela aparecer, outro clique não acharia nada e abriria o programa de novo.
@@ -60,7 +67,7 @@ def achar_desktop(entrada):
     sistema = os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'
     for pasta in (pessoal, *sistema.split(':')):
         arquivo = Path(pasta) / 'applications' / f'{entrada}.desktop'
-        if pasta.startswith('/') and arquivo.is_file():
+        if pasta.startswith('/') and os.path.realpath(pasta) != APLICATIVOS_JANGADA and arquivo.is_file():
             return str(arquivo)
     return ''
 
@@ -81,8 +88,7 @@ def como_abrir(entrada):
     arquivo = achar_desktop(entrada)
     if arquivo:
         return ['gio', 'launch', arquivo]
-    executavel = shutil.which(EXECUTAVEL_QOBINE) if entrada == QOBINE.entrada else None
-    return [executavel] if executavel else []
+    return [COMANDO_QOBINE] if entrada == QOBINE.entrada and shutil.which(EXECUTAVEL_QOBINE) else []
 
 
 def rodar(pai, comando, retorno):

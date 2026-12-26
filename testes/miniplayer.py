@@ -6,6 +6,7 @@ da capa, além das barras, da escolha do nó de som e da janela do reprodutor. A
 dentro de `dbus-run-session`, com reprodutores MPRIS, Cava e `pw-dump` falsos. Sem esse programa ela sai como "pulado"; com `dbus-run-session` em
 JANGADA_TESTES_EXIGIR, a falta reprova.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -549,6 +550,14 @@ def testar_programa(tmp):
     conferir('.desktop ausente ou que é pasta', not abrir.achar_desktop('nao.existe') and not abrir.achar_desktop('pasta')
              and not abrir.achar_desktop(''))
     shutil.rmtree(aplicativos)
+    antes = os.environ.get('XDG_DATA_DIRS')
+    os.environ['XDG_DATA_DIRS'] = f"{repo / 'default/aplicativos'}:{tmp / 'dados'}"
+    conferir('a entrada do jangada para o qobine não conta como .desktop dele',
+             abrir.achar_desktop(abrir.QOBINE.entrada) == ''
+             and (repo / f'default/aplicativos/applications/{abrir.QOBINE.entrada}.desktop').is_file())
+    os.environ.pop('XDG_DATA_DIRS')
+    if antes is not None:
+        os.environ['XDG_DATA_DIRS'] = antes
 
     for nome, caminho in (('io.github.sofusa.qobine', '/io/github/sofusa/qobine'), ('org.x_y.Z1', '/org/x_y/Z1'),
                           ('org.toca-dor', '')):
@@ -1094,13 +1103,23 @@ def testar_clique(tmp):
             (falsos / programa).write_text(conteudo)
             (falsos / programa).chmod(0o755)
         # Só os falsos no PATH: um qobine-gtk instalado na máquina seria aberto.
-        for programa in ('cat', 'sleep'):
+        # O resto é do jangada-qobine, que fala só com o barramento deste teste.
+        for programa in ('cat', 'sleep', 'bash', 'env', 'dirname', 'sed', 'jq', 'timeout', 'flock', 'setsid', 'busctl'):
             (falsos / programa).symlink_to(shutil.which(programa))
+        # A trava é o arquivo do comando: com o do repositório, outro teste ao
+        # mesmo tempo, ou um clique de verdade, mudaria o resultado.
+        original = Path(abrir.COMANDO_QOBINE)
+        conferir('o comando do qobine existe na cópia do jangada', os.access(original, os.X_OK)
+                 and original == Path(__file__).resolve().parents[1] / 'bin/jangada-qobine')
+        for arquivo in (original, original.with_name('jangada-shell-config')):
+            shutil.copy(arquivo, falsos)
+        abrir.COMANDO_QOBINE = str(falsos / original.name)
         caminho = os.environ['PATH']
         os.environ.update(CLIQUES=nome, PATH=nome)
         try:
             cliques(tmp, falsos)
         finally:
+            abrir.COMANDO_QOBINE = str(original)
             for linha in linhas(falsos / 'gio.log'):
                 try:
                     os.kill(int(linha.split('|')[0]), signal.SIGKILL)
@@ -1330,21 +1349,55 @@ def cliques(tmp, falsos):
     conferir('com o executável: dica, cursor e nome acessível', janela.titulo.toolTip() == '<qt>Abrir qobine</qt>'
              and janela.titulo.cursor().shape() == mao and janela.capa.accessibleName() == 'Abrir qobine'
              and janela.capa.isEnabled())
-    janela.abridor._abertos.clear()
     direto = ([], ['qobine-gtk '], [])
-    conferir('dois cliques seguidos abrem um qobine-gtk só', feitos(lambda: [
-        QTest.mouseClick(janela.titulo, esquerdo), QTest.mouseDClick(janela.titulo, esquerdo)]) == direto)
+    caminho_qobine = '/io/github/sofusa/qobine'
+
+    def trava_livre():
+        with open(abrir.COMANDO_QOBINE) as arquivo:
+            try:
+                fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+        return True
+
+    def abrindo(acao, atraso=800):
+        """A ação e o que ela abriu; o qobine-gtk falso só tem o nome D-Bus um tempo depois de iniciado."""
+        janela.abridor._abertos.clear()
+        donos, soltos = [], []
+
+        def acao_ate_o_nome():
+            acao()
+            esperar(lambda: linhas(falsos / 'gio.log'))
+            QTest.qWait(atraso)
+            soltos.append(not janela.abridor._em_curso and not trava_livre())
+            donos.append(ProgramaFalso(qobine, caminho_qobine))
+            esperar(trava_livre)
+        feito = feitos(acao_ate_o_nome)
+        donos[0].sair()
+        return feito, donos[0].ativacoes, soltos[0]
+
+    def lancador():
+        subprocess.Popen([abrir.COMANDO_QOBINE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def clique():
+        QTest.mouseClick(janela.titulo, esquerdo)
+    conferir('o miniplayer não fica preso enquanto o comando espera o nome', abrindo(clique) == (direto, [], True))
     conferir('outro clique logo depois não abre de novo', clicar() == nada)
+    conferir('dois cliques seguidos abrem um qobine-gtk só', abrindo(lambda: [
+        clique(), QTest.mouseDClick(janela.titulo, esquerdo)]) == (direto, [], True))
+    for pausa in (0, 200):
+        for ordem, primeiro, segundo in (('lançador e miniplayer', lancador, clique), ('miniplayer e lançador', clique, lancador)):
+            conferir(f'{ordem}, com {pausa} ms entre eles, abrem um qobine-gtk só', abrindo(lambda: [
+                primeiro(), QTest.qWait(pausa), segundo()]) == (direto, [], True))
     janela.abridor._abertos.clear()
     (aplicativos / f'{qobine}.desktop').write_text('')
     conferir('com .desktop, ele vale primeiro', clicar() == ([], [f'gio launch {aplicativos}/{qobine}.desktop'], []))
     (aplicativos / f'{qobine}.desktop').unlink()
     falso = ReprodutorFalso('io.github.sofusa.qobine', DesktopEntry=qobine)
     esperar(lambda: monitor.atual is not None and monitor.atual.programa is not None)
-    janela.abridor._abertos.clear()
-    conferir('qobine tocando sem janela e sem o nome dele: abre pelo executável', clicar() == direto)
+    conferir('qobine tocando sem janela e sem o nome dele: abre pelo comando', abrindo(clique) == (direto, [], True))
     conferir('qobine com a janela escondida: Activate, e o qobine-gtk não abre',
-             com_programa('/io/github/sofusa/qobine', nome=qobine) == (nada, ativou))
+             com_programa(caminho_qobine, nome=qobine) == (nada, ativou))
     falso.sair()
     falso = ReprodutorFalso('outro', DesktopEntry='org.outro')
     esperar(lambda: monitor.atual is not None and monitor.atual.nome == falso.nome and monitor.atual.programa is not None)
@@ -1358,10 +1411,15 @@ def cliques(tmp, falsos):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     esperar(lambda: processo.poll() is not None, 15000)
     saida = processo.communicate(timeout=10)[0]
+    esperar(lambda: linhas(falsos / 'gio.log'))
     QTest.qWait(200)
     abertos = [linha.split('|')[0] for linha in linhas(falsos / 'gio.log')]
     conferir('o qobine aberto continua depois de o miniplayer fechar', (processo.poll(), saida, len(abertos)) == (0, '', 1)
              and Path(f'/proc/{abertos[0]}/cmdline').read_bytes().startswith(b'sleep'))
+    # O comando ainda espera o nome: com ele, termina antes de a pasta dos falsos sumir.
+    dono = ProgramaFalso(qobine)
+    conferir('e o comando termina quando o qobine tem o nome', esperar(trava_livre))
+    dono.sair()
 
 
 PW_DUMP_FALSO = """#!/bin/sh
@@ -1780,15 +1838,17 @@ sys.exit(janela.main())
 CLICA_E_FECHA = '''
 import os, sys
 sys.path.insert(0, sys.argv[1])
-import janela
+import abrir, janela
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtTest import QTest
+abrir.COMANDO_QOBINE = os.environ['CLIQUES'] + '/jangada-qobine'
 def montar(monitor, cava):
     peca = janela_original(monitor, cava='')
     def fechar():
-        if os.path.exists(os.environ['CLIQUES'] + '/gio.log'):
+        # Assim que o comando sai, antes de ele iniciar o qobine-gtk.
+        if peca.abridor._abertos:
             peca.close()
-    peca.relogio = QTimer(peca, interval=50)
+    peca.relogio = QTimer(peca, interval=5)
     peca.relogio.timeout.connect(fechar)
     peca.relogio.start()
     QTimer.singleShot(200, lambda: QTest.mouseClick(peca.titulo, Qt.MouseButton.LeftButton))
