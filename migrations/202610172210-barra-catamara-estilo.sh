@@ -66,6 +66,9 @@ PY
 )"
 [[ -z "$avisos" ]] || aviso "$avisos: $alvo"
 [[ -e "$novo" ]] || { ok "estilo da barra sem o bloco antigo do Catamarã; nada a migrar"; exit 0; }
-copia_seguranca "$alvo"
-executar gravar_atomico "$novo" "$alvo"
+gravar_configuracao "$novo" "$alvo" || {
+  codigo=$?
+  ((codigo == 2)) && exit 0
+  exit "$codigo"
+}
 ok "bloco antigo do Catamarã retirado do estilo da barra: $alvo"

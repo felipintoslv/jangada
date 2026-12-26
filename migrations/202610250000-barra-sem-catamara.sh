@@ -225,6 +225,9 @@ PY
 )"
 [[ -z "$avisos" ]] || while IFS= read -r linha; do aviso "$linha: $alvo"; done <<<"$avisos"
 [[ -s "$novo" && "$(<"$novo")" != "$(<"$alvo")" ]] || { ok "Catamarã fora da barra; nada a migrar"; exit 0; }
-copia_seguranca "$alvo"
-executar gravar_atomico "$novo" "$alvo"
+gravar_configuracao "$novo" "$alvo" || {
+  codigo=$?
+  ((codigo == 2)) && exit 0
+  exit "$codigo"
+}
 ok "botão do Catamarã retirado da barra: $alvo"

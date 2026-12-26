@@ -223,13 +223,10 @@ PY
   exit 0
 fi
 [[ -s "$novo" ]] || { ok "a barra já tem o miniplayer; nada a migrar"; exit 0; }
-# Pelo caminho real: a cópia de um link apontaria para o arquivo já mudado.
-real="$(realpath "$alvo")"
-if [[ "$real" != "$(realpath "$JANGADA_CONFIG")"/* ]]; then
-  aviso "$alvo leva a $real, fora de $JANGADA_CONFIG, e nada mudou"
+gravar_configuracao "$novo" "$alvo" || {
+  codigo=$?
+  ((codigo == 2)) || exit "$codigo"
   aviso "para ter a música na barra, copie o custom/miniplayer de $JANGADA_PATH/waybar/config.jsonc"
   exit 0
-fi
-copia_seguranca "$real"
-executar gravar_atomico "$novo" "$real"
+}
 ok "miniplayer posto na barra: $alvo"

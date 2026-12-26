@@ -65,9 +65,9 @@ copia_seguranca() {
   [[ -e "$arquivo" ]] || return 0
   destino="$arquivo.jangada-$(date +%Y%m%d-%H%M%S).bak"
   if [[ -w "$(dirname "$arquivo")" ]]; then
-    executar cp -a "$arquivo" "$destino"
+    executar cp -a "$arquivo" "$destino" || return 1
   else
-    como_root cp -a "$arquivo" "$destino"
+    como_root cp -a "$arquivo" "$destino" || return 1
   fi
   info "cópia de segurança: $destino"
 }
@@ -87,6 +87,32 @@ gravar_atomico() {
     rm -f "$novo"
   fi
   cat "$origem" >"$destino"
+}
+
+# Retorna 2 para destino externo e 1 para falha; a cópia guarda conteúdo, não o link.
+gravar_configuracao() {
+  local origem="$1" alvo="$2" real raiz reserva extra
+  if ! real="$(realpath -m -- "$alvo")" || ! raiz="$(realpath -m -- "$JANGADA_CONFIG")"; then
+    aviso "não consegui resolver $alvo; nada mudou"
+    return 1
+  fi
+  if [[ "$real" != "$raiz"/* ]]; then
+    aviso "$alvo leva a $real, fora de $JANGADA_CONFIG, e nada mudou"
+    return 2
+  fi
+  # A geração do tema pode ter criado a cópia no mesmo segundo.
+  reserva="$real.jangada-$(date +%Y%m%d-%H%M%S).bak"
+  if [[ -L "$reserva" ]]; then
+    aviso "$reserva é link simbólico; nada mudou"
+    return 1
+  fi
+  executar mkdir -p "$(dirname "$real")" || return 1
+  if ! simulando && [[ -e "$reserva" ]]; then
+    extra="$(executar mktemp "${reserva%.bak}-XXXXXX.bak")" || return 1
+    executar cp -a "$reserva" "$extra" || return 1
+  fi
+  copia_seguranca "$real" || return 1
+  executar gravar_atomico "$origem" "$real" || return 1
 }
 
 # Copia um arquivo modelo para o destino apenas se o destino ainda não existe.

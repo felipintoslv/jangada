@@ -28,6 +28,13 @@ apaga arquivo do usuário (move para `.bak` com data); explica no topo o que
 mudou e por quê; e o padrão do repositório é corrigido também, para a
 instalação nova.
 
+Para regravar arquivos pessoais da configuração, use `gravar_configuracao
+ORIGEM DESTINO`. Ela recusa destinos resolvidos fora de `JANGADA_CONFIG`,
+faz cópia do conteúdo e grava atomicamente. Links internos continuam válidos.
+Retorna 2 para destino externo e 1 para falhas de gravação. As migrações
+ignoram apenas o retorno 2, para não impedir as seguintes. O `jangada-vidro`
+continua nos demais arquivos e termina com erro se algum destino for externo.
+
 ## jangada-sistema-update
 
 1. Confere que a cópia instalada está limpa e busca a origem (`git fetch`).

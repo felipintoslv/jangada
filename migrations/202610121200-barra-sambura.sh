@@ -82,6 +82,9 @@ ler(texto)
 Path(sys.argv[2]).write_text(texto)
 PY
 [[ "$(<"$novo")" != "$(<"$alvo")" ]] || { ok "Samburá já configurado ou sem menu; nada a migrar"; exit 0; }
-copia_seguranca "$alvo"
-executar gravar_atomico "$novo" "$alvo"
+gravar_configuracao "$novo" "$alvo" || {
+  codigo=$?
+  ((codigo == 2)) && exit 0
+  exit "$codigo"
+}
 ok "atalho Samburá acrescentado: $alvo"

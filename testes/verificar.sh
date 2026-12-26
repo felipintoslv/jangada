@@ -65,6 +65,7 @@ if [[ -n "$lua_bin" ]]; then
   "$lua_bin" testes/vidro-fosco.lua "$PWD" || falha "vidro fosco: eventos Lua"
 fi
 python3 testes/vidro-fosco.py || falha "vidro fosco: fundos e migração"
+python3 testes/configuracao-links.py || falha "links na configuração"
 
 passo "configurações JSONC e TOML do Shell"
 arq_waybar="waybar/config.jsonc"

@@ -126,6 +126,9 @@ for barra in dados if isinstance(dados, list) else [dados]:
 Path(sys.argv[2]).write_text(texto)
 PY
 [[ -s "$novo" && "$(<"$novo")" != "$(<"$alvo")" ]] || { ok "Samburá fora da barra; nada a migrar"; exit 0; }
-copia_seguranca "$alvo"
-executar gravar_atomico "$novo" "$alvo"
+gravar_configuracao "$novo" "$alvo" || {
+  codigo=$?
+  ((codigo == 2)) && exit 0
+  exit "$codigo"
+}
 ok "atalho Samburá retirado da barra: $alvo"
