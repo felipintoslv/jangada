@@ -68,6 +68,33 @@ disponível. Sem imagem utilizável, uma imagem sintética fica somente na
 preparação e a saída usa a cor de fundo, sem `path = Null`. O estado do papel
 e os blocos de imagens por tela são preservados.
 
+### Tema turquesa e papel Vento
+
+`jangada-tema paleta turquesa` aplica a paleta menta. O papel de parede não
+muda com ela. Para usar o Vento sem recalcular as cores, escreva em
+`~/.config/jangada/jangada.conf`:
+
+```sh
+JANGADA_PAPEL=$HOME/.local/share/jangada/temas/papeis-de-parede/turquesa/vento.jpg
+```
+
+e aplique com `jangada-tema --aplicar-papel`. Já `jangada-tema imagem.jpg`
+troca o papel e também gera as cores a partir da imagem.
+
+Num monitor 21:9, use a versão larga e o ajuste `cobrir`:
+
+```sh
+JANGADA_PAPEL=$HOME/.local/share/jangada/temas/papeis-de-parede/turquesa/vento-21x9.jpg
+JANGADA_PAPEL_AJUSTE=cobrir
+```
+
+`JANGADA_PAPEL` vale para todas as telas: com `cobrir`, uma tela 16:9 mostra
+o centro da versão larga, com as laterais cortadas. O ajuste vale também para o
+bloqueio e a tela de login; esta só muda com `jangada-sddm aplicar`. A função
+de cada cor está em [identidade visual](identidade-visual.md#função-das-cores-na-barra-nas-bordas-e-nas-notificações).
+
+### Simulação e ajuste do papel
+
 `JANGADA_SIMULAR=1 jangada-tema paleta crepusculo` descreve preparação,
 verificações, cópias, destinos e recargas. Não gera arquivos, cria pasta
 temporária ou recarrega processos.

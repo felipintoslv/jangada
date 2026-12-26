@@ -135,9 +135,9 @@ flowchart LR
 
 | Modelo | Saída | Papéis usados |
 | --- | --- | --- |
-| `hypr.lua` | `hypr/cores.lua` | `primary` (borda ativa), `outline_variant` (borda inativa), `tertiary` (borda de janela de agente), `shadow` |
-| `waybar.css` | `waybar/cores.css` | `surface`, `on_surface`, `on_surface_variant`, `primary`, `on_primary`, `tertiary` (como `atencao`) |
-| `mako` | `mako/config` | `surface_container`, `on_surface`, `primary`, `error`, `tertiary` |
+| `hypr.lua` | `hypr/cores.lua` | `primary` (borda ativa), `outline_variant` (borda inativa), `shadow`; a borda de janela de agente é fixa, `#B9A8FF` |
+| `waybar.css` | `waybar/cores.css` | `surface`, `on_surface`, `on_surface_variant`, `primary`, `on_primary`, `tertiary` (como `atencao`); as cores de estado são fixas em `waybar/base.css` |
+| `mako` | `mako/config` | `surface_container`, `on_surface`, `primary`, `error`, `tertiary` (agente aguardando); o aviso de agente é fixo, `#B9A8FF` |
 | `fuzzel.ini` | `fuzzel/fuzzel.ini` | `surface_container`, `on_surface`, `primary`, `primary_container`, `on_primary_container` |
 | `hyprlock.conf` | `hyprlock/hyprlock.conf` | `surface`, `surface_container`, `on_surface`, `primary`, `error` |
 | `ghostty` | `ghostty/cores` | fundo, texto, cursor e seleção do tema |
@@ -305,6 +305,13 @@ o dono quiser o turquesa, estudar a opção B, introduzindo `secondary` apenas
 em `hypr.lua`, `waybar.css` e `alacritty.toml`, com comparação de antes e
 depois em três papéis de parede (um escuro, um claro e um saturado). Turquesa
 sobre berinjela tem 11,09:1, e a noite sobre turquesa tem 11,80:1.
+
+Decisão de 26/12/2026: o turquesa virou uma paleta própria,
+`default/paletas/turquesa.json`, com a menta como `primary`, e a opção B foi
+descartada. As janelas de agente e o estado trabalhando usam a lavanda
+`#B9A8FF`, fixa em todos os temas, sem papel novo do Matugen; a `crepusculo`
+não mudou. As funções estão em
+[identidade visual](../identidade-visual.md#função-das-cores-na-barra-nas-bordas-e-nas-notificações).
 
 ## 8. Mecanismo de aplicação (questão aberta)
 

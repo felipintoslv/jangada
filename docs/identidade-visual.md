@@ -92,6 +92,43 @@ juntos.
 | Falhou | × | Interrompida |
 | Cancelada | − | texto suave |
 
+## Função das cores na barra, nas bordas e nas notificações
+
+Fora das janelas Qt, cada cor tem uma função. As três cores de estado são
+fixas em todos os temas; as outras seguem o tema.
+
+| Cor | Origem | Função |
+| --- | --- | --- |
+| Primária | tema | Marca, área de trabalho ativa, passagem do mouse nas áreas, borda da janela ativa e das notificações comuns. |
+| `atividade` `#B9A8FF` | fixa | Agente trabalhando, borda das janelas de agente e aviso de agente. |
+| `atencao` | tema (`tertiary`) | Agente aguardando resposta, área urgente, avisos de bateria e disco, microfone mudo, privacidade, atualização pendente e inibidor. |
+| `falha` `#FF7168` | fixa | Agente com erro ou interrompido, temperatura, bateria e disco críticos e serviço com falha. |
+| `sucesso` `#96D6A8` | fixa | Agente que concluiu e espera conferência. |
+
+- As três fixas são definidas em `waybar/base.css`, lido da pasta do Shell, e
+  valem também com um `cores.css` gerado antes delas.
+- A lavanda está escrita também nos modelos `hypr.lua` e `mako` e na reserva de
+  `hyprland/regras.lua`. Um `cores.lua` ou `mako/config` já gerado continua
+  válido, com a cor antiga, até o próximo `jangada-tema`.
+- No mako, a última seção que casa vence: o aviso de agente é lavanda e, com
+  urgência `critical` (agente aguarda), usa a terciária.
+- A cor não é o único sinal: a pílula de agentes escreve quantas tarefas há em
+  cada estado, e bateria e disco críticos ficam em negrito.
+- Num tema gerado de imagem violeta, a lavanda pode ficar perto da primária.
+- A barra e as notificações são sempre geradas no modo escuro. O
+  `testes/barra-cores.py` confere 4,5:1 nas paletas `turquesa` e `crepusculo`,
+  com a barra opaca e com o vidro a 0,88 sobre branco e preto.
+
+## Papel de parede Vento
+
+Acompanha a paleta `turquesa` e fica em `temas/papeis-de-parede/turquesa/`. Não
+é aplicado sozinho; veja [como usar](interface.md#tema-turquesa-e-papel-vento).
+
+| Imagem | Arquivo | Dimensões | SHA-256 |
+| --- | --- | --- | --- |
+| Vento | [vento.jpg](../temas/papeis-de-parede/turquesa/vento.jpg) | 3840 x 2160 | `9fe1994a6fa139a554cfec40c14bf083045b7d21fd755cf7d7d178e1dd98fe2a` |
+| Vento 21:9 | [vento-21x9.jpg](../temas/papeis-de-parede/turquesa/vento-21x9.jpg) | 5120 x 2160 | `e239cb46f7935eee0355977bc72674ebf8345b0ac27102596f290fed346e1047` |
+
 ## Tipografia e medidas
 
 Fixos, iguais nos dois modos:
@@ -155,5 +192,6 @@ em [interface](interface.md#terminal).
 
 ## O que não muda
 
-Barra (waybar), tela de login e terminal seguem as cores do matugen e têm
-regras próprias. Este guia vale para as janelas Qt.
+Tela de login e terminal seguem as cores do matugen e têm regras próprias. Na
+barra, nas bordas e nas notificações, este guia define só a função das cores;
+o resto vale para as janelas Qt.

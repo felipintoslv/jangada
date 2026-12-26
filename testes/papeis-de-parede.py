@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confere os papéis de parede Crepúsculo: PNG contra o README e fontes SVG em lista fechada."""
+"""Confere os papéis de parede: Crepúsculo (PNG contra o README, fontes SVG em lista fechada) e Vento (JPEG)."""
 import hashlib
 from pathlib import Path
 import re
@@ -15,6 +15,9 @@ DESENHOS = ('estratos', 'horizonte-mineral', 'prisma-noturno')
 PNGS = {f'{nome}{sufixo}.png': dimensoes
         for nome in (*DESENHOS, 'mare-lunar')
         for sufixo, dimensoes in (('', (3840, 2160)), ('-21x9', (5120, 2160)))}
+TURQUESA = REPO / 'temas/papeis-de-parede/turquesa'
+IDENTIDADE = REPO / 'docs/identidade-visual.md'
+JPEGS = {'vento.jpg': (3840, 2160), 'vento-21x9.jpg': (5120, 2160)}
 SVGS = {f'{nome}.svg' for nome in DESENHOS}
 
 ESPACO = '{http://www.w3.org/2000/svg}'
@@ -93,6 +96,27 @@ def erros_png(caminho, dimensoes, somas):
     return erros
 
 
+def dimensoes_jpeg(dados):
+    """Largura e altura do primeiro segmento SOF, ou None."""
+    if dados[:2] != b'\xff\xd8':
+        return None
+    i = 2
+    while i + 9 <= len(dados) and dados[i] == 0xFF:
+        marca, tamanho = dados[i + 1], int.from_bytes(dados[i + 2:i + 4], 'big')
+        if 0xC0 <= marca <= 0xCF and marca not in (0xC4, 0xC8, 0xCC):
+            altura, largura = struct.unpack('>HH', dados[i + 5:i + 9])
+            return largura, altura
+        i += 2 + tamanho
+    return None
+
+
+def tabela_do_vento(texto):
+    """Devolve [(arquivo, (largura, altura), SHA-256), ...] da tabela de imagens."""
+    linha = (r'^\| [^|]+ \| \[([^\]]+\.jpg)\]\(\.\./temas/papeis-de-parede/turquesa/\1\)'
+             r' \| (\d+) x (\d+) \| `([0-9a-f]{64})` \|$')
+    return [(nome, (int(l), int(a)), soma) for nome, l, a, soma in re.findall(linha, texto, re.MULTILINE)]
+
+
 def arquivos_comuns(pasta):
     """Nomes dos arquivos da pasta; link simbólico e subpasta aparecem marcados."""
     return {p.name if p.is_file() and not p.is_symlink() else f'{p.name} (não é arquivo comum)'
@@ -114,6 +138,16 @@ class Entregues(unittest.TestCase):
         for nome in sorted(SVGS):
             with self.subTest(nome):
                 self.assertEqual(erros_svg(PASTA / 'fontes' / nome), [])
+
+
+    def test_vento(self):
+        self.assertEqual(arquivos_comuns(TURQUESA), set(JPEGS))
+        esperado = []
+        for nome, dimensoes in JPEGS.items():
+            dados = (TURQUESA / nome).read_bytes()
+            self.assertEqual(dimensoes_jpeg(dados), dimensoes)
+            esperado.append((nome, dimensoes, hashlib.sha256(dados).hexdigest()))
+        self.assertEqual(tabela_do_vento(IDENTIDADE.read_text(encoding='utf-8')), esperado)
 
 
 class Recusas(unittest.TestCase):
