@@ -74,7 +74,6 @@ class BuscaCapa(QObject):
         # Sem compressão, o corte por tamanho vale para o que chega de fato.
         pedido.setRawHeader(b'Accept-Encoding', b'identity')
         self._endereco = endereco
-        self._conteudo = bytearray()
         resposta = self._resposta = self._gerente.get(pedido)
         resposta.setReadBufferSize(256 * 1024)
         resposta.readyRead.connect(lambda: self._ler(resposta))
@@ -85,6 +84,7 @@ class BuscaCapa(QObject):
     def cancelar(self):
         """Abandona o pedido em curso, sem avisar ninguém."""
         self._prazo.stop()
+        self._conteudo = bytearray()
         resposta, self._resposta = self._resposta, None
         if resposta is not None:
             resposta.abort()

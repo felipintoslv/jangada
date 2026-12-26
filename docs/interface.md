@@ -159,7 +159,7 @@ Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
 ordem é o qobine, depois o que está tocando, depois o primeiro disponível. No
 empate fica o que já está na tela, para que pausar não troque de reprodutor.
 O `playerctld` é ignorado porque repete outro da lista. Sem reprodutor,
-aparece "Nada tocando". Um botão fica desligado quando o reprodutor não aceita
+ou com ele parado e sem faixa, aparece "Nada tocando". Um botão fica desligado quando o reprodutor não aceita
 o comando. A barra de posição é só leitura.
 
 **Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de

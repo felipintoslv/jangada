@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 
 LIMITE_TEXTO = 300
 LIMITE_ARTISTAS = 20
@@ -170,7 +171,11 @@ def arquivo_cores():
 def carregar_cores():
     cores = dict(CORES_PADRAO)
     try:
-        with open(arquivo_cores(), encoding='utf-8', errors='replace') as f:
+        # Sem O_NONBLOCK, um FIFO nesse caminho travaria a janela.
+        with open(os.open(arquivo_cores(), os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC),
+                  encoding='utf-8', errors='replace') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return cores
             conteudo = f.read(LIMITE_CORES)
     except OSError:
         return cores

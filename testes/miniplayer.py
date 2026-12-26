@@ -10,6 +10,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -188,6 +189,12 @@ def testar_cores(tmp):
     conferir('nome desconhecido não entra', set(cores) == set(dados.CORES_PADRAO))
     arquivo.write_bytes(b'\xff\xfe\x00lixo')
     conferir('arquivo ilegível como texto usa o padrão', dados.carregar_cores() == dados.CORES_PADRAO)
+    arquivo.unlink()
+    os.mkfifo(arquivo)
+    signal.alarm(5)
+    conferir('FIFO no lugar do arquivo não trava', dados.carregar_cores() == dados.CORES_PADRAO)
+    signal.alarm(0)
+    arquivo.unlink()
 
 
 def testar_capa():
@@ -223,7 +230,7 @@ def testar_capa():
         antes = len(recebidas)
         busca.pedir(CAPA_A)
         preparar(gerente.pedidos[-1])
-        conferir(descricao, len(recebidas) == antes and busca._resposta is None)
+        conferir(descricao, len(recebidas) == antes and busca._resposta is None and not busca._conteudo)
 
     def com_status(status):
         def preparar(resposta):
@@ -414,6 +421,9 @@ def testar_janela(tmp):
              (janela.decorrido.text(), janela.duracao.text(), janela.barra.value()) == ('-:--', '-:--', 0))
     tocando.mudar(Metadata={}, Volume=0.5)
     conferir('metadados ausentes', esperar(janela.volume.isEnabled) and titulo() == 'Faixa sem título')
+
+    tocando.mudar(PlaybackStatus='Stopped')
+    conferir('parado e sem faixa: "Nada tocando"', esperar(lambda: titulo() == 'Nada tocando'))
 
     # Posição.
     tocando.mudar(PlaybackStatus='Playing', Metadata={'xesam:title': 't', 'mpris:length': 100_000_000})

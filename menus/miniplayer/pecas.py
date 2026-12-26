@@ -136,11 +136,14 @@ class BotaoMidia(QAbstractButton):
         pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
         area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         pintor.setPen(Qt.PenStyle.NoPen)
+        anel = self.hasFocus() and self._anel
         if circulo is not None:
+            # Com foco, um vão separa o anel do círculo: as duas cores podem ser parecidas.
+            folga = 4 if anel else 0
             pintor.setBrush(circulo)
-            pintor.drawEllipse(area)
+            pintor.drawEllipse(area.adjusted(folga, folga, -folga, -folga))
         pintar(pintor, self.simbolo, area.center(), 16, cor)
-        if self.hasFocus() and self._anel:
+        if anel:
             pintor.setBrush(Qt.BrushStyle.NoBrush)
             pintor.setPen(QPen(QColor(cores['texto']), 2))
             pintor.drawEllipse(area)
@@ -173,12 +176,12 @@ class Capa(QWidget):
     def __init__(self, lado, pai=None):
         super().__init__(pai)
         self.setFixedSize(lado, lado)
-        self.setAccessibleName('Capa do álbum')
-        self.imagem = None
+        self.definir(None)
         self.cores = {}
 
     def definir(self, imagem):
         self.imagem = imagem
+        self.setAccessibleName('Sem capa' if imagem is None else 'Capa do álbum')
         self.update()
 
     def aplicar_cores(self, cores):

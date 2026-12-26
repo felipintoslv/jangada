@@ -110,7 +110,8 @@ class Miniplayer(QWidget):
 
     def aplicar_cores(self):
         cores = self.cores = carregar_cores()
-        trilho = mistura(cores['texto'], cores['superficie'], 0.22).name()
+        linha = mistura(cores['texto'], cores['superficie'], 0.22).name()
+        trilho = mistura(cores['texto'], cores['superficie'], 0.4).name()
         apagado = mistura(cores['texto_suave'], cores['superficie'], 0.45).name()
         self.setStyleSheet(f"""
             #Miniplayer {{ background: {cores['superficie']}; }}
@@ -118,16 +119,17 @@ class Miniplayer(QWidget):
             #Titulo {{ color: {cores['texto']}; font-size: 14px; font-weight: 600; }}
             #Tempo {{ font-family: 'JetBrains Mono', 'JetBrainsMono Nerd Font', monospace; }}
             QToolTip {{ color: {cores['texto']}; background: {cores['superficie']};
-                        border: 1px solid {trilho}; }}
+                        border: 1px solid {linha}; }}
             QProgressBar {{ background: {trilho}; border: none; border-radius: 2px; }}
             QProgressBar::chunk {{ background: {cores['primaria']}; border-radius: 2px; }}
             QSlider {{ min-height: 20px; }}
             QSlider::groove:horizontal {{ background: {trilho}; height: 4px; border-radius: 2px; }}
             QSlider::sub-page:horizontal {{ background: {cores['primaria']}; border-radius: 2px; }}
-            QSlider::sub-page:horizontal:disabled {{ background: {trilho}; }}
+            QSlider::groove:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{ background: {linha}; }}
             QSlider::handle:horizontal {{ background: {cores['texto']}; width: 12px; margin: -4px 0;
                                           border-radius: 6px; }}
-            QSlider::handle:horizontal:focus {{ background: {cores['primaria']}; }}
+            QSlider::handle:horizontal:focus {{ background: {cores['superficie']}; width: 8px;
+                                                border: 2px solid {cores['texto']}; }}
             QSlider::handle:horizontal:disabled {{ background: {apagado}; }}
         """)
         for peca in (self.capa, self.anterior, self.alternar_musica, self.proxima):
@@ -143,7 +145,8 @@ class Miniplayer(QWidget):
         atual = self.monitor.atual
         estado = atual.estado if atual else Estado()
         faixa = estado.faixa
-        self.titulo.definir((faixa.titulo or 'Faixa sem título') if atual else 'Nada tocando')
+        sem_faixa = not faixa.titulo and estado.status == 'Stopped'
+        self.titulo.definir('Nada tocando' if sem_faixa else faixa.titulo or 'Faixa sem título')
         self.artista.definir(faixa.artista)
         self.album.definir(faixa.album)
         self._mostrar_tempo(estado)
@@ -167,6 +170,8 @@ class Miniplayer(QWidget):
             posicao = min(posicao, duracao)
         self.decorrido.setText(relogio(posicao))
         self.duracao.setText(relogio(duracao))
+        self.decorrido.setAccessibleName(f'Tempo decorrido: {relogio(posicao)}')
+        self.duracao.setAccessibleName(f'Duração: {relogio(duracao)}')
         self.barra.setValue(round(1000 * posicao / duracao) if posicao is not None and duracao else 0)
 
     def _atualizar_capa(self, endereco):
