@@ -70,7 +70,7 @@
   <text x="824" y="162" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14.5" font-weight="700" fill="#EADBC9">Central de tarefas (PyQt6)</text>
   <text x="824" y="184" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Acompanha sessões por estado e prioridade</text>
   <text x="824" y="204" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Aba Coordenadores com resumo Onde parou</text>
-  <text x="824" y="224" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Aba Indicadores: custo, revisores e cotas</text>
+  <text x="824" y="224" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Rodadas da tarefa e faixa de cotas</text>
   <text x="824" y="244" font-family="Inter, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12.4" fill="#A3A8BD">Ações de entrega com confirmação explícita</text>
   <rect x="806" y="286" width="340" height="136" rx="12" fill="#442035" stroke="#C9B6F2" stroke-opacity="0.7" stroke-width="1.5"/>
   <rect x="806" y="298" width="4" height="112" rx="2" fill="#C9B6F2"/>

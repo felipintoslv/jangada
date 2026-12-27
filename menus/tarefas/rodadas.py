@@ -368,7 +368,7 @@ class Rodadas(QWidget):
             self.avisar(self.status_rodadas, 'Os indicadores ainda não têm registro desta sessão.')
             return
         r = registros[-1]
-        _, entrada, saida = tokens_da_tarefa(r)
+        entrada, saida = tokens_da_tarefa(r)
         textos = {'rodadas': inteiro(r.get('rodadas')), 'rodadas_sessao': inteiro(r.get('rodadas_sessao')),
                   'ultimo_resultado': ultimo_resultado(r),
                   'segundos_revisao': tempo(r.get('segundos_revisao')),

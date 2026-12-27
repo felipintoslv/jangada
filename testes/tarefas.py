@@ -15,7 +15,6 @@ import contextlib
 from datetime import datetime, timezone
 import json
 import fcntl
-import re
 import shlex
 import shutil
 import signal
@@ -41,7 +40,7 @@ from janela import Janela
 import central
 from cotas import cota_coordenador_agy, ler_cota_coordenador_agy, ler_cotas, numero_de_fora, plano_de, variantes
 from central import encaminhar, receber
-from dados import LIMITE, barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo_barra
+from dados import barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo_barra
 from argparse import Namespace
 
 # O estilo da central pede a Inter, e as medidas esperadas foram tiradas sem ela.

@@ -90,4 +90,4 @@ def ler(bruto):
 
 def tokens_da_tarefa(tarefa):
     t = tarefa.get('tokens') if isinstance(tarefa.get('tokens'), dict) else {}
-    return t, numero(t.get('entrada')), numero(t.get('saida'))
+    return numero(t.get('entrada')), numero(t.get('saida'))

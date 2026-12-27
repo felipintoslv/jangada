@@ -1454,7 +1454,6 @@ class Coordenadores(QWidget):
             self.avisar(self.status, f'A tarefa {nome} não está na lista de sessões.')
             return
         self.janela.centrais.setCurrentIndex(0)
-        self.janela.encerrada = None
         self.janela.selecionar_nome(nome)
         self.janela.lista.scrollToItem(alvo)
         if self.janela.width() >= 940:
