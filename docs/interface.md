@@ -531,7 +531,8 @@ percentual de cada provedor, e "lido às HH:MM" vem do campo `gerado`. Só apare
 percentual que veio no JSON e passou por `numero_de_fora`; nada é estimado.
 
 Grupo abaixo de 20% mostra o texto "abaixo de 20%", o glifo Ⅱ e a cor de alerta das
-fichas. A cor nunca vai sozinha e não há cor por provedor. Grupo com `percentual`
+fichas. É só um alerta visual e não impede abrir o coordenador. A cor nunca vai
+sozinha e não há cor por provedor. Grupo com `percentual`
 nulo mostra "sem dado" e o motivo: cache ausente (`sem_cache`), cache vencido
 (`cache_vencido`), consulta falhou (`consulta_falhou`) ou conta sem confiança
 (`conta_sem_confianca`). Motivo desconhecido mostra só "sem dado".
@@ -563,9 +564,11 @@ só ela vale, e sem o grupo nela o resultado é sem dado. Sem `principal`, valem
 todas as contas do agy: com uma só, o texto traz o percentual
 ("Cota Gemini: 94%."); com mais de uma, traz cada conta na ordem do `cotas.json`
 ("Cota Gemini: conta1 94%, conta2 99%."), e conta sem o grupo ou com `percentual`
-nulo aparece como "sem dado" sem desligar nada. Com alguma conta de 20 ou mais,
-a opção fica ativa. Com todas as contas medidas abaixo de 20, a opção fica
-desligada com "Cota Gemini abaixo de 20%" e a data de `renova_em` mais cedo
+nulo aparece como "sem dado" sem desligar nada. Com alguma conta acima de zero,
+inclusive 0,4%, a opção fica ativa. Um percentual positivo arredondado para 0%
+no texto continua permitindo a abertura e não é anunciado como cota esgotada.
+Com todas as contas medidas em zero, a opção fica desligada com
+"Cota Gemini acabou" e a data de `renova_em` mais cedo
 entre elas, quando o Core a informa. Sem conta medida, com o comando ausente
 (Core anterior), com erro, prazo esgotado ou JSON inválido, a opção continua
 disponível e o diálogo avisa "Cota Gemini sem dado: o Core confere antes de

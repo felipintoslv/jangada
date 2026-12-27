@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QApplication, QBoxLayout, QComboBox, QDialog, QForm
                              QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from aparencia import definir_tipo
-from cotas import ATUALIZAR_COTA, COTA_MINIMA, cota_coordenador_agy, renova_mais_cedo, texto_percentual
+from cotas import ATUALIZAR_COTA, cota_coordenador_agy, renova_mais_cedo, texto_percentual
 from dados import LIMITE, NOME, ROTULOS, comando_disponivel, estado_exibido, idade
 from indicadores import SEM_DADO
 from rodadas import CONTROLE, Consulta, data
@@ -573,8 +573,8 @@ def aviso_sem_abertura(provedor, caminho, conferida=True):
 class CotaCoordenadorAgy:
     """Cota Gemini do coordenador agy, da consulta única de cotas.py, para o diálogo Novo coordenador.
 
-    O estado é 'consultando', 'ok' (alguma conta com 20% ou mais), 'baixa' (todas
-    as contas com dado abaixo de 20%) ou 'sem_dado' (nenhuma conta com dado).
+    O estado é 'consultando', 'ok' (alguma conta acima de zero), 'esgotada' (todas
+    as contas com dado em zero) ou 'sem_dado' (nenhuma conta com dado).
     Conta sem dado não desliga nada. Qualquer falha vira 'sem_dado': o Core
     confere de novo antes de abrir.
     """
@@ -604,7 +604,7 @@ class CotaCoordenadorAgy:
         medidas = [p for _, p, _ in self.contas if p is not None]
         if not medidas:
             return 'sem_dado'
-        return 'ok' if max(medidas) >= COTA_MINIMA else 'baixa'
+        return 'ok' if max(medidas) > 0 else 'esgotada'
 
     def ocupada(self):
         return self.consulta.ocupada()
@@ -628,7 +628,7 @@ class CotaCoordenadorAgy:
             return f'Cota Gemini: {valores}.'
         quando = renova_mais_cedo(contas)
         renova = f' Renova em {data(quando)}.' if quando and data(quando) != SEM_DADO else ''
-        return f'Cota Gemini abaixo de {COTA_MINIMA}%: {valores}.' + renova
+        return f'Cota Gemini acabou: {valores}.' + renova
 
     def fechar(self):
         self.consulta.fechar()
@@ -685,7 +685,7 @@ class NovoCoordenador(QDialog):
         cota = self.coluna.cota
         indice = self.provedor.findData('agy')
         self.cota.setText(cota.texto())
-        self.provedor.model().item(indice).setEnabled(cota.estado != 'baixa')
+        self.provedor.model().item(indice).setEnabled(cota.estado != 'esgotada')
         self.provedor.setItemData(indice, cota.texto(), Qt.ItemDataRole.ToolTipRole)
         caminho = self.projeto.currentData()
         if caminho is None:
@@ -722,7 +722,7 @@ class NovoCoordenador(QDialog):
         else:
             self.aviso.setText('Abre o coordenador numa janela de terminal, na pasta do projeto, '
                                'sem isolamento.')
-        if not viva and self.provedor.currentData() == 'agy' and cota.estado == 'baixa':
+        if not viva and self.provedor.currentData() == 'agy' and cota.estado == 'esgotada':
             self.abrir.setEnabled(False)
             self.aviso.setText('Abrir fica desligado com agy. ' + cota.texto())
 

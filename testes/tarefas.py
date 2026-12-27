@@ -1491,7 +1491,7 @@ class Interface(unittest.TestCase):
                            "with open(pasta / 'coordenador.log', 'a') as log:\n"
                            "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                            "if (pasta / 'sem-sessao').exists():\n"
-                           "    print('cota de gemini-4-hydrogen-high (grupo gemini) desconhecida ou abaixo de 20%', file=sys.stderr)\n"
+                           "    print('cota de gemini-4-hydrogen-high (grupo gemini) desconhecida ou esgotada', file=sys.stderr)\n"
                            "    sys.exit(1)\n"
                            "if (pasta / 'acao-espera').exists():\n"
                            "    import time\n    time.sleep(5)\n"
@@ -2620,16 +2620,24 @@ while not (pasta / 'parar-clientes').exists():
             ('ok', self.cotas_agy(20.0), True, 'Cota Gemini: 20%.', 'ok'),
             ('ok', self.cotas_agy(12.5, [dict(id='gemini-5h', percentual=12.5,
                                                     renova_em='2026-10-25T03:00:00+00:00')]),
-             False, 'Cota Gemini abaixo de 20%: 12,5%. Renova em ', 'baixa'),
-            ('ok', self.cotas_agy(10.0), False, 'Cota Gemini abaixo de 20%: 10%.', 'baixa'),
+             True, 'Cota Gemini: 12,5%.', 'ok'),
+            ('ok', self.cotas_agy(10.0), True, 'Cota Gemini: 10%.', 'ok'),
+            ('ok', self.cotas_agy(0.4), True, 'Cota Gemini: 0,4%.', 'ok'),
+            ('ok', self.cotas_agy(0.001), True, 'Cota Gemini: 0%.', 'ok'),
+            ('ok', self.cotas_agy(0.0), False, 'Cota Gemini acabou: 0%.', 'esgotada'),
+            ('ok', self.cotas_agy(0.0, [dict(id='gemini-5h', percentual=0.0,
+                                                 renova_em='2026-10-25T03:00:00+00:00')]),
+             False, f'Cota Gemini acabou: 0%. Renova em {rodadas.data("2026-10-25T03:00:00+00:00")}.', 'esgotada'),
             ('ok', self.cotas_agy(None, grupo=None), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', self.cotas_agy(None), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', self.cotas_agy(62.0, grupo='gemini-argon-wtu'), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', self.cotas_agy(50.0, grupo='3p'), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', self.cotas_agy(50.0, outros=[('3p', 5.0), ('gemini-argon-wtu', 5.0)]), True,
              'Cota Gemini: 50%.', 'ok'),
-            ('ok', self.cotas_agy(10.0, outros=[('3p', 90.0), ('gemini-argon-wtu', 90.0)]), False,
-             'Cota Gemini abaixo de 20%: 10%.', 'baixa'),
+            ('ok', self.cotas_agy(10.0, outros=[('3p', 90.0), ('gemini-argon-wtu', 90.0)]), True,
+             'Cota Gemini: 10%.', 'ok'),
+            ('ok', self.cotas_agy(0.0, outros=[('3p', 90.0), ('gemini-argon-wtu', 90.0)]), False,
+             'Cota Gemini acabou: 0%.', 'esgotada'),
             ('ok', self.cotas_agy(150.0), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', self.cotas_agy(True), True, 'Cota Gemini sem dado', 'sem_dado'),
             ('ok', dict(self.cotas_agy(50.0), versao=2), True, 'Cota Gemini sem dado', 'sem_dado'),
@@ -2658,8 +2666,10 @@ while not (pasta / 'parar-clientes').exists():
                     self.assertIn('o Core confere antes de abrir', dialogo.cota.text())
                     self.assertTrue(dialogo.cota.text().endswith(
                         'jangada-router cotas --atualizar --permitir-remoto'))
-                if estado == 'baixa':
-                    self.assertIn('abaixo de 20%', dialogo.aviso.text())
+                if estado == 'ok':
+                    self.assertNotIn('acabou', dialogo.cota.text())
+                if estado == 'esgotada':
+                    self.assertIn('Cota Gemini acabou', dialogo.aviso.text())
                     self.assertEqual(dialogo.provedor.itemData(2, Qt.ItemDataRole.ToolTipRole), dialogo.cota.text())
                     dialogo.provedor.setCurrentIndex(0)
                     self.assertTrue(dialogo.abrir.isEnabled())
@@ -2676,27 +2686,32 @@ while not (pasta / 'parar-clientes').exists():
         cedo, tarde = '2026-10-25T03:00:00+00:00', '2026-10-27T03:00:00+00:00'
         casos = [
             ('principal 50', [conta('principal', 50.0)], 'ok', 'Cota Gemini: 50%.'),
-            ('principal 10', [conta('principal', 10.0, cedo)], 'baixa',
-             f'Cota Gemini abaixo de 20%: 10%. Renova em {rodadas.data(cedo)}.'),
-            ('principal vale sobre a outra', [conta('reserva', 50.0), conta('principal', 10.0)], 'baixa',
-             'Cota Gemini abaixo de 20%: 10%.'),
-            ('principal baixa primeiro', [conta('principal', 10.0), conta('reserva', 50.0)], 'baixa',
-             'Cota Gemini abaixo de 20%: 10%.'),
+            ('principal 10', [conta('principal', 10.0, cedo)], 'ok', 'Cota Gemini: 10%.'),
+            ('principal vale sobre a outra', [conta('reserva', 50.0), conta('principal', 0.0)], 'esgotada',
+             'Cota Gemini acabou: 0%.'),
+            ('principal zerada primeiro', [conta('principal', 0.0), conta('reserva', 50.0)], 'esgotada',
+             'Cota Gemini acabou: 0%.'),
             ('principal ok', [conta('principal', 50.0), conta('reserva', 10.0)], 'ok', 'Cota Gemini: 50%.'),
             ('principal sem gemini', [conta('principal', None, grupo=None), conta('reserva', 50.0)], 'sem_dado',
              'Cota Gemini sem dado'),
             ('conta única', [conta('conta1', 94.0)], 'ok', 'Cota Gemini: 94%.'),
-            ('conta única baixa', [conta('conta1', 5.0)], 'baixa', 'Cota Gemini abaixo de 20%: 5%.'),
+            ('conta única baixa', [conta('conta1', 5.0)], 'ok', 'Cota Gemini: 5%.'),
             ('duas, uma acima', [conta('conta1', 94.0), conta('conta2', 10.0)], 'ok',
              'Cota Gemini: conta1 94%, conta2 10%.'),
-            ('duas abaixo, renova mais cedo', [conta('conta1', 10.0, tarde), conta('conta2', 5.0, cedo)], 'baixa',
-             f'Cota Gemini abaixo de 20%: conta1 10%, conta2 5%. Renova em {rodadas.data(cedo)}.'),
-            ('duas abaixo, uma sem renova', [conta('conta1', 10.0), conta('conta2', 5.0, tarde)], 'baixa',
-             f'Cota Gemini abaixo de 20%: conta1 10%, conta2 5%. Renova em {rodadas.data(tarde)}.'),
+            ('duas abaixo de 20', [conta('conta1', 10.0, tarde), conta('conta2', 5.0, cedo)], 'ok',
+             'Cota Gemini: conta1 10%, conta2 5%.'),
+            ('uma zerada, outra positiva', [conta('conta1', 0.0), conta('conta2', 0.4)], 'ok',
+             'Cota Gemini: conta1 0%, conta2 0,4%.'),
+            ('duas zeradas, renova mais cedo', [conta('conta1', 0.0, tarde), conta('conta2', 0.0, cedo)], 'esgotada',
+             f'Cota Gemini acabou: conta1 0%, conta2 0%. Renova em {rodadas.data(cedo)}.'),
+            ('duas zeradas, uma sem renova', [conta('conta1', 0.0), conta('conta2', 0.0, tarde)], 'esgotada',
+             f'Cota Gemini acabou: conta1 0%, conta2 0%. Renova em {rodadas.data(tarde)}.'),
             ('uma sem dado, outra acima', [conta('conta1', None), conta('conta2', 99.0)], 'ok',
              'Cota Gemini: conta1 sem dado, conta2 99%.'),
-            ('uma sem dado, outra abaixo', [conta('conta1', None, grupo=None), conta('conta2', 5.0)], 'baixa',
-             'Cota Gemini abaixo de 20%: conta1 sem dado, conta2 5%.'),
+            ('uma sem dado, outra abaixo', [conta('conta1', None, grupo=None), conta('conta2', 5.0)], 'ok',
+             'Cota Gemini: conta1 sem dado, conta2 5%.'),
+            ('uma sem dado, outra zerada', [conta('conta1', None), conta('conta2', 0.0)], 'esgotada',
+             'Cota Gemini acabou: conta1 sem dado, conta2 0%.'),
             ('duas sem dado', [conta('conta1', None), conta('conta2', None, grupo=None)], 'sem_dado',
              'Cota Gemini sem dado'),
             ('duas só com o Argon', [conta('conta1', 90.0, grupo='gemini-argon-wtu'),
@@ -2709,7 +2724,9 @@ while not (pasta / 'parar-clientes').exists():
                 self.coordenadores_falsos()
                 coluna, dialogo = self.dialogo_com_cota('/tmp/mapa')
                 self.assertEqual(coluna.cota.estado, esperado)
-                self.assertEqual(self.agy_ativo(dialogo), esperado != 'baixa')
+                self.assertEqual(self.agy_ativo(dialogo), esperado != 'esgotada')
+                dialogo.provedor.setCurrentIndex(dialogo.provedor.findData('agy'))
+                self.assertEqual(dialogo.abrir.isEnabled(), esperado != 'esgotada')
                 if esperado == 'sem_dado':
                     self.assertTrue(dialogo.cota.text().startswith(texto), dialogo.cota.text())
                 else:
