@@ -1868,7 +1868,8 @@ print(QDBusConnection.sessionBus().call(m, timeout=5000).arguments()[0])
 
 def ambiente_temporario(tmp):
     for nome, destino in (('HOME', 'casa'), ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
-                          ('XDG_DATA_HOME', 'dados'), ('XDG_STATE_HOME', 'estado'), ('XDG_RUNTIME_DIR', 'execucao')):
+                          ('XDG_DATA_HOME', 'dados'), ('XDG_DATA_DIRS', 'dados-sistema'),
+                          ('XDG_STATE_HOME', 'estado'), ('XDG_RUNTIME_DIR', 'execucao')):
         (tmp / destino).mkdir(mode=0o700, exist_ok=True)
         os.environ[nome] = str(tmp / destino)
 
