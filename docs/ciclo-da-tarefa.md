@@ -170,22 +170,8 @@ que mantém a sessão; `Ctrl+X` abre o encerramento sem integração. Ambos usam
 `jangada-agente-fim`, preservando suas conferências e confirmações.
 Veja [instalação e reversão](interface.md#central-de-tarefas-v01).
 
-A aba **Indicadores** da Central, aberta também pelo botão Painel de
-indicadores, roda `jangada-indicadores --json` do Core ao abrir e no botão
-Atualizar, sem temporizador, e não lê os registros direto. Três cartões
-respondem quanto custa cada tarefa (mediana de tokens de entrada e saída das
-tarefas medidas), qual revisor acerta mais (maior taxa de apontamentos
-procedentes, com os casos e sem as sessões de provedor único) e como o destino local se compara ao agy (sucesso
-por chamada e recusas). A tabela abaixo mostra o detalhe do cartão escolhido;
-Tab entra nos cartões e as setas trocam o cartão. Valor nulo aparece como
-"sem dado", e a origem `sessao` aparece como registro do agente, `protegida`
-como registro protegido. Sem o comando, com saída inválida, versão diferente
-de 1 ou tempo esgotado, a aba mostra um aviso e mantém a leitura anterior.
-
-Em Custo por tarefa, Enter ou clique duplo numa linha leva à aba Sessões com
-a sessão selecionada e o foco na lista. Se a sessão já foi encerrada, o
-detalhe mostra o registro dos indicadores, com aviso de sessão encerrada e as
-ações desligadas.
+Os números de consumo, revisão e delegações saem no comando
+`jangada-indicadores` do Core.
 
 A aba **Rodadas** do detalhe mostra a contagem de rodadas, o último resultado
 e o tempo de revisão (de `jangada-indicadores --json`) e o texto do último

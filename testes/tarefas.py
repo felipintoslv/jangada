@@ -37,7 +37,6 @@ import janela
 import aparencia
 import projeto
 import rodadas
-from aparencia import misturar
 from janela import Janela
 import central
 from cotas import cota_coordenador_agy, ler_cota_coordenador_agy, ler_cotas, numero_de_fora, plano_de, variantes
@@ -1195,13 +1194,9 @@ class Interface(unittest.TestCase):
         self.assertIn('saiu do filtro', j.status.text())
         self.assertFalse(j.abrir.isEnabled())
 
-    def test_central_sem_conversa_e_painel_sem_aplicativo(self):
+    def test_central_sem_conversa(self):
         self.assertFalse([b for b in self.janela.findChildren(QPushButton) if 'Conversa' in b.text()])
         self.assertFalse(hasattr(self.janela, 'abrir_ferramenta'))
-        with patch.object(QProcess, 'startDetached', return_value=(True, 123)) as iniciar:
-            self.janela.centrais.setCurrentWidget(self.janela.indicadores)
-            self.assertIs(self.janela.centrais.currentWidget(), self.janela.indicadores)
-            self.assertEqual(iniciar.call_count, 0)
 
     def test_botao_vigia_lanca_o_comando_em_processo_proprio(self):
         self.assertIn(self.janela.vigia, self.janela.comandos.findChildren(QPushButton))
@@ -1238,217 +1233,6 @@ class Interface(unittest.TestCase):
                            "sys.stdout.write((pasta / 'indicadores-saida').read_text())\n")
         comando.chmod(0o700)
 
-    def ler_indicadores(self):
-        ind = self.janela.indicadores
-        ind.atualizar()
-        aguardar(lambda: ind.consulta.state() == QProcess.ProcessState.NotRunning)
-        return ind
-
-    def textos_da_aba(self, ind):
-        textos = [r.text() for c in ind.cartoes.values() for r in c.rotulos.values()]
-        for i in range(ind.tabela.topLevelItemCount()):
-            item = ind.tabela.topLevelItem(i)
-            textos += [item.text(c) for c in range(ind.tabela.columnCount())]
-        return textos
-
-    def test_indicadores_mostra_cartoes_tabela_e_nulos(self):
-        sem_tokens = dict(entrada=None, saida=None, cache_lido=None, modelo=None, motivo='consumo não registrado')
-        self.indicadores_falso(dict(versao=1, tarefas=[
-            dict(sessao='jangada--a\x1b[31m', autor='claude', tokens=sem_tokens, rodadas=0, rodadas_sessao=2,
-                 ultimo_resultado=None, delegacoes=[], segundos_revisao=0),
-            dict(sessao='jangada--b', autor='codex', rodadas=2, rodadas_sessao=0, ultimo_resultado='aprovado',
-                 tokens=dict(entrada=1000, saida=500, cache_lido=20000, modelo='gpt', motivo=None),
-                 delegacoes=[dict(papel='leitor', destino='local')], segundos_revisao=185.4),
-            dict(sessao='jangada--c', autor='claude', rodadas=1, rodadas_sessao=1, ultimo_resultado='revisar',
-                 tokens=dict(entrada=3000, saida=1500, cache_lido=None, modelo='opus', motivo=None),
-                 delegacoes=[], segundos_revisao=None)],
-            revisores=[
-                dict(revisor='agy', modelo='?', origem='sessao', pareceres=9, apontamentos=7, procedentes=0,
-                     rejeitados=0, sem_classificacao=0, casos=0, casos_taxa=0, taxa_procedencia=None),
-                dict(revisor='claude', modelo='sonnet', origem='protegida', pareceres=17, apontamentos=40,
-                     procedentes=12, rejeitados=1, sem_classificacao=0, casos=13, casos_taxa=13,
-                     taxa_procedencia=12 / 13)],
-            local_vs_agy=[
-                dict(papel='leitor', destino='local', origem='sessao', chamadas=4, sucesso=3, recusas=0,
-                     segundos_medianos=7.5, tokens_entrada=None, tokens_saida=None, mudancas_local=1),
-                dict(papel='explorador', destino='agy', origem='sessao', chamadas=10, sucesso=5, recusas=5,
-                     segundos_medianos=62.0, tokens_entrada=None, tokens_saida=None, mudancas_local=0)]))
-        self.janela.centrais.setCurrentWidget(self.janela.indicadores)
-        ind = self.janela.indicadores
-        aguardar(lambda: ind.dados is not None)
-        custo = ind.cartoes['tarefas'].rotulos
-        self.assertEqual(custo['numero'].text(), '3.000 tokens')
-        self.assertEqual(custo['rodape'].text(), '2 de 3 tarefas com consumo medido')
-        self.assertEqual(ind.tabela.topLevelItemCount(), 3)
-        primeira = [ind.tabela.topLevelItem(0).text(c) for c in range(ind.tabela.columnCount())]
-        self.assertEqual(primeira[0], 'jangada--a[31m')
-        self.assertEqual(primeira[2:5], ['sem dado'] * 3)
-        self.assertEqual(primeira[-1], 'consumo não registrado')
-        self.assertEqual(ind.tabela.topLevelItem(1).text(9), '3 min 5 s')
-        revisores = ind.cartoes['revisores'].rotulos
-        self.assertEqual(revisores['numero'].text(), '92%')
-        self.assertIn('claude, sonnet, registro protegido, 13 casos', revisores['apoio'].text())
-        destinos = ind.cartoes['local_vs_agy'].rotulos
-        self.assertEqual(destinos['numero'].text(), 'local 75% · agy 50%')
-        self.assertIn('recusas: local 0, agy 5', destinos['apoio'].text())
-        ind.cartoes['revisores'].click()
-        self.assertEqual(ind.tabela.headerItem().text(0), 'Revisor')
-        self.assertEqual(ind.tabela.topLevelItem(0).text(8), 'sem dado')
-        self.assertEqual(ind.tabela.topLevelItem(1).text(8), '92% (13 casos)')
-        self.assertEqual(ind.tabela.topLevelItem(1).text(2), 'registro protegido')
-        self.assertEqual(ind.tabela.columnCount(), 9)
-        ind.cartoes['local_vs_agy'].click()
-        self.assertEqual(ind.tabela.columnCount(), 10)
-        self.assertEqual(ind.tabela.headerItem().text(9), 'Mudanças do local')
-        self.assertEqual(ind.tabela.topLevelItem(0).text(6), '7,5 s')
-        self.assertEqual(ind.tabela.topLevelItem(1).text(6), '1 min 2 s')
-        self.assertFalse(any('None' in t for t in self.textos_da_aba(ind)))
-        self.assertFalse(ind.status.property('falha'))
-        ind.cartoes['tarefas'].click()
-        self.assertEqual(ind.tabela.columnCount(), 12)
-        self.assertEqual(ind.tabela.headerItem().text(11), 'Motivo sem consumo')
-
-    def test_indicadores_revisores_de_provedor_unico_fora_da_conta(self):
-        def revisor(nome, casos, taxa, **campos):
-            return dict(dict(revisor=nome, modelo='m', origem='protegida', pareceres=casos, apontamentos=casos,
-                             procedentes=casos, rejeitados=0, sem_classificacao=0, casos=casos, casos_taxa=casos,
-                             taxa_procedencia=taxa), **campos)
-        comuns = [revisor('codex', 4, 0.5), revisor('claude', 10, 0.9)]
-        do_modo = [revisor('agy', 50, 1.0, provedor_unico=True), revisor('claude', 7, 1.0, provedor_unico=None)]
-        def ler(revisores):
-            self.indicadores_falso(dict(versao=1, tarefas=[], local_vs_agy=[], revisores=revisores))
-            ind = self.ler_indicadores()
-            ind.cartoes['revisores'].click()
-            nomes = [ind.tabela.topLevelItem(i).text(0) for i in range(ind.tabela.topLevelItemCount())]
-            return [r.text() for r in ind.cartoes['revisores'].rotulos.values()], nomes
-        cartao, nomes = ler(comuns)
-        self.assertEqual(cartao[1], '90%')
-        self.assertEqual(cartao[3], '14 apontamentos classificados em 2 grupos')
-        self.assertEqual(nomes, ['codex', 'claude'])
-        misturado, nomes = ler([do_modo[0], comuns[0], do_modo[1], comuns[1]])
-        self.assertEqual(misturado, cartao)
-        self.assertEqual(nomes, ['codex', 'claude', 'agy (provedor único)', 'claude (provedor único)'])
-        vazio, _ = ler([])
-        so_modo, nomes = ler(do_modo)
-        self.assertEqual(so_modo, vazio)
-        self.assertEqual(nomes, ['agy (provedor único)', 'claude (provedor único)'])
-
-    def test_indicadores_tarefa_de_provedor_unico(self):
-        self.indicadores_falso(dict(versao=1, revisores=[], local_vs_agy=[], tarefas=[
-            self.tarefa_indicador('projeto--um', ultimo_resultado='aprovado_provedor_unico', provedor_unico=True),
-            self.tarefa_indicador('projeto--dois')]))
-        ind = self.ler_indicadores()
-        propria, comum = ind.tabela.topLevelItem(0), ind.tabela.topLevelItem(1)
-        self.assertEqual(ind.tabela.columnCount(), 12)
-        self.assertEqual(propria.text(8), 'aprovada só pelo próprio provedor (não é independente)')
-        self.assertEqual(comum.text(8), 'aprovado')
-        for coluna in range(12):
-            self.assertIn('sessão de provedor único', propria.toolTip(coluna))
-        self.assertIn('Enter ou clique duplo', propria.toolTip(0))
-        self.assertEqual([comum.toolTip(c) for c in range(12)],
-                         ['Enter ou clique duplo abre esta tarefa na aba Sessões.'] + [''] * 11)
-
-    def test_indicadores_por_teclado_a_partir_da_aba(self):
-        self.indicadores_falso(dict(versao=1, tarefas=[], local_vs_agy=[], revisores=[
-            dict(revisor='claude', modelo='opus', origem='sessao', casos_taxa=2, taxa_procedencia=0.5)]))
-        self.janela.show()
-        QTest.qWaitForWindowExposed(self.janela)
-        self.janela.activateWindow()
-        abas = self.janela.centrais.tabBar()
-        abas.setFocus()
-        for _ in range(self.janela.centrais.indexOf(self.janela.indicadores)):
-            QTest.keyClick(abas, Qt.Key.Key_Right)
-        ind = self.janela.indicadores
-        self.assertIs(self.janela.centrais.currentWidget(), ind)
-        aguardar(lambda: ind.dados is not None)
-        for _ in range(20):
-            if ind.cartoes['tarefas'].hasFocus():
-                break
-            QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Tab)
-        self.assertTrue(ind.cartoes['tarefas'].hasFocus())
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Right)
-        self.assertIs(APP.focusWidget(), ind.cartoes['revisores'])
-        self.assertTrue(ind.cartoes['revisores'].isChecked())
-        self.assertEqual(ind.tabela.headerItem().text(0), 'Revisor')
-        self.assertEqual(ind.detalhe.text(), 'Detalhe: Procedência dos revisores')
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Tab)
-        self.assertIs(APP.focusWidget(), ind.atualizar_botao)
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Tab)
-        self.assertIs(APP.focusWidget(), ind.tabela)
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Backtab)
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Backtab)
-        self.assertIs(APP.focusWidget(), ind.cartoes['revisores'])
-        folha = self.janela.styleSheet()
-        self.assertIn('QPushButton#cartao:focus', folha)
-        self.assertIn('QPushButton#cartao:checked', folha)
-
-    def test_indicadores_lista_vazia(self):
-        self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]))
-        ind = self.ler_indicadores()
-        self.assertIn('Ainda não há dados de indicadores', ind.status.text())
-        self.assertTrue(ind.vazio.isVisibleTo(ind))
-        self.assertFalse(ind.tabela.isVisibleTo(ind))
-        self.assertTrue(ind.atualizar_botao.isEnabled())
-        self.assertEqual(ind.tabela.topLevelItemCount(), 0)
-        self.assertEqual(ind.cartoes['revisores'].rotulos['numero'].text(), 'sem dado')
-        self.assertFalse(any('None' in t for t in self.textos_da_aba(ind)))
-
-    def test_indicadores_comando_ausente(self):
-        ind = self.ler_indicadores()
-        self.assertIn('Comando jangada-indicadores não encontrado', ind.status.text())
-        self.assertIn('jangada-core', ind.status.text())
-        self.assertTrue(ind.status.property('falha'))
-        self.assertIsNone(ind.dados)
-        self.assertEqual(ind.consulta.state(), QProcess.ProcessState.NotRunning)
-        self.janela.centrais.setCurrentIndex(0)
-        self.assertTrue(self.janela.dados_validos)
-
-    def test_indicadores_saida_invalida_versao_e_prazo_mantem_leitura(self):
-        self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[
-            dict(revisor='claude', modelo='opus', origem='sessao', casos_taxa=2, taxa_procedencia=0.5)],
-            local_vs_agy=[]))
-        ind = self.ler_indicadores()
-        self.assertEqual(ind.cartoes['revisores'].rotulos['numero'].text(), '50%')
-        for saida, aviso in (('não é JSON', 'não é JSON válido'),
-                             (dict(versao=2, tarefas=[], revisores=[], local_vs_agy=[]), 'Versão 2'),
-                             (dict(versao=1, tarefas={}, revisores=[], local_vs_agy=[]), 'listas esperadas'),
-                             ('{"versao": 1, "tarefas": [], "local_vs_agy": [], "revisores": ['
-                              '{"casos_taxa": 1e999, "taxa_procedencia": NaN}]}', 'não é JSON válido'),
-                             (dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[
-                                 dict(destino='local', chamadas=1, sucesso=10 ** 400)]), 'formato inesperado')):
-            self.indicadores_falso(saida)
-            self.ler_indicadores()
-            self.assertIn(aviso, ind.status.text())
-            self.assertIn('leitura anterior', ind.status.text())
-            self.assertTrue(ind.status.property('falha'))
-            self.assertEqual(ind.cartoes['revisores'].rotulos['numero'].text(), '50%')
-        self.indicadores_falso(dict(versao=1, local_vs_agy=[], tarefas=[dict(sessao=[], tokens=[], delegacoes={})],
-                                    revisores=[dict(revisor={}, origem=[], casos_taxa='2', taxa_procedencia=2)]))
-        self.ler_indicadores()
-        self.assertFalse(ind.status.property('falha'))
-        self.assertEqual(ind.cartoes['revisores'].rotulos['numero'].text(), 'sem dado')
-        self.assertEqual({ind.tabela.topLevelItem(0).text(c) for c in range(12)} - {''}, {'sem dado'})
-        self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]), espera=5)
-        ind.prazo_ms = 300
-        ind.atualizar()
-        self.assertIn('Carregando', ind.status.text())
-        self.assertFalse(ind.atualizar_botao.isEnabled())
-        aguardar(lambda: ind.consulta.state() == QProcess.ProcessState.NotRunning)
-        self.assertIn('Tempo esgotado', ind.status.text())
-        self.assertIn('leitura anterior', ind.status.text())
-        self.assertTrue(ind.atualizar_botao.isEnabled())
-        self.assertTrue(self.janela.nova.isEnabled())
-
-    def test_indicadores_simulados_nao_consultam(self):
-        simulada = Janela()
-        try:
-            simulada.centrais.setCurrentWidget(simulada.indicadores)
-            self.assertIn('Simulação', simulada.indicadores.status.text())
-            self.assertEqual(simulada.indicadores.consulta.state(), QProcess.ProcessState.NotRunning)
-            self.assertFalse(simulada.indicadores.atualizar_botao.isEnabled())
-        finally:
-            simulada.close()
-
     def tarefa_indicador(self, sessao, **campos):
         return dict(dict(sessao=sessao, autor='claude', rodadas=2, rodadas_sessao=1, ultimo_resultado='aprovado',
                          tokens=dict(entrada=1000, saida=500, cache_lido=None, modelo='opus', motivo=None),
@@ -1457,13 +1241,6 @@ class Interface(unittest.TestCase):
     def contexto_falso(self, sessao, parecer=None, bruto=None):
         (self.raiz / ('contexto-' + sessao)).write_text(bruto if bruto is not None else json.dumps(
             dict(versao=1, sessao=sessao, tarefa='Tarefa', parecer=parecer)))
-
-    def linha_de_custo(self, sessao):
-        ind = self.janela.indicadores
-        self.janela.centrais.setCurrentWidget(ind)
-        aguardar(lambda: ind.dados is not None and ind.consulta.state() == QProcess.ProcessState.NotRunning)
-        linhas = [ind.tabela.topLevelItem(i) for i in range(ind.tabela.topLevelItemCount())]
-        return ind, next(item for item in linhas if item.text(0) == sessao)
 
     def abrir_rodadas(self):
         rod = self.janela.rodadas
@@ -1490,7 +1267,7 @@ class Interface(unittest.TestCase):
                    rod.status_parecer.text(), rod.titulo_parecer.text(), rod.parecer.toPlainText()]
                 + [t for linha in self.linhas_da_lista(rod) for t in linha])
 
-    def test_rodadas_do_indicador_a_sessao_existente_com_parecer(self):
+    def test_rodadas_da_sessao_selecionada_com_parecer(self):
         self.indicadores_falso(dict(versao=1, tarefas=[self.tarefa_indicador('projeto--dois')],
                                     revisores=[], local_vs_agy=[]))
         self.contexto_falso('projeto--dois', dict(rodada=3, origem='validacao-projeto--dois-r3.md',
@@ -1499,23 +1276,9 @@ class Interface(unittest.TestCase):
         QTest.qWaitForWindowExposed(self.janela)
         self.janela.activateWindow()
         self.assertEqual(self.janela.selecionada(), 'projeto--um')
-        ind, item = self.linha_de_custo('projeto--dois')
-        ind.tabela.setFocus()
-        ind.tabela.setCurrentItem(item)
-        QTest.keyClick(ind.tabela, Qt.Key.Key_Return)
-        self.assertEqual(self.janela.centrais.currentIndex(), 0)
+        self.janela.lista.setCurrentItem(self.janela.itens['projeto--dois'])
         self.assertEqual(self.janela.selecionada(), 'projeto--dois')
-        self.assertIs(APP.focusWidget(), self.janela.lista)
-        self.assertFalse(self.janela.aviso_encerrada.isVisibleTo(self.janela))
         self.assertTrue(self.janela.abrir.isEnabled())
-        self.janela.lista.setCurrentItem(self.janela.itens['projeto--um'])
-        ind, item = self.linha_de_custo('projeto--dois')
-        # A linha pode passar da largura visível; o clique vai na primeira coluna.
-        ponto = ind.tabela.visualRect(ind.tabela.indexFromItem(item, 0)).center()
-        QTest.mouseClick(ind.tabela.viewport(), Qt.MouseButton.LeftButton, pos=ponto)
-        QTest.mouseDClick(ind.tabela.viewport(), Qt.MouseButton.LeftButton, pos=ponto)
-        self.assertEqual(self.janela.centrais.currentIndex(), 0)
-        self.assertEqual(self.janela.selecionada(), 'projeto--dois')
         rod = self.abrir_rodadas()
         self.assertEqual(rod.valores['rodadas'].text(), '2')
         self.assertEqual(rod.valores['rodadas_sessao'].text(), '1')
@@ -1528,44 +1291,9 @@ class Interface(unittest.TestCase):
         self.assertIn('não aprova nem executa', rod.status.text())
         self.assertFalse(any('None' in t for t in self.textos_rodadas(rod)))
         self.assertEqual([b.text() for b in rod.findChildren(QPushButton)], ['Atualizar rodadas'])
-        self.assertIn('QLabel#aviso_encerrada', self.janela.styleSheet())
         self.janela.modo.setCurrentIndex(1 - self.janela.modo.currentIndex())
         self.assertIn(self.janela.fichas['light' if self.janela.modo.currentIndex() else 'dark']['atencao'],
                       self.janela.styleSheet())
-
-    def test_rodadas_sessao_encerrada_mostra_registro_e_aviso(self):
-        self.indicadores_falso(dict(versao=1, revisores=[], local_vs_agy=[], tarefas=[self.tarefa_indicador(
-            'projeto--velho', tokens=dict(entrada=None, saida=None, cache_lido=None, modelo=None,
-                                          motivo='consumo não registrado'), ultimo_resultado=None)]))
-        self.janela.show()
-        QTest.qWaitForWindowExposed(self.janela)
-        ind, item = self.linha_de_custo('projeto--velho')
-        ind.tabela.setCurrentItem(item)
-        QTest.keyClick(ind.tabela, Qt.Key.Key_Enter)
-        self.assertEqual(self.janela.centrais.currentIndex(), 0)
-        self.assertIsNone(self.janela.selecionada())
-        self.assertTrue(self.janela.aviso_encerrada.isVisibleTo(self.janela))
-        self.assertIn('encerrada', self.janela.status.text())
-        self.assertEqual(self.janela.nome.text(), 'projeto--velho')
-        detalhe = self.janela.detalhes.toPlainText()
-        self.assertIn('Estado: encerrada', detalhe)
-        self.assertIn('Motivo sem consumo: consumo não registrado', detalhe)
-        self.assertIn('Último resultado: sem dado', detalhe)
-        self.assertNotIn('None', detalhe)
-        for botao in (self.janela.abrir, self.janela.integrar, self.janela.integrar_terminal, self.janela.encerrar):
-            self.assertFalse(botao.isEnabled())
-        self.janela.atualizar()
-        self.esperar_consulta()
-        self.assertTrue(self.janela.aviso_encerrada.isVisibleTo(self.janela))
-        rod = self.abrir_rodadas()
-        self.assertEqual(rod.alvo, 'projeto--velho')
-        self.assertEqual(rod.valores['ultimo_resultado'].text(), 'sem dado')
-        self.assertTrue(rod.valores['ultimo_resultado'].property('semdado'))
-        self.assertEqual(rod.valores['tokens'].text(), 'sem dado')
-        self.janela.lista.setCurrentItem(self.janela.itens['projeto--um'])
-        self.assertFalse(self.janela.aviso_encerrada.isVisibleTo(self.janela))
-        self.assertIsNone(self.janela.encerrada)
-        self.assertEqual(rod.alvo, 'projeto--um')
 
     def test_rodadas_parecer_ausente_e_sessao_sem_registro(self):
         self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]))
@@ -1633,15 +1361,6 @@ class Interface(unittest.TestCase):
         rod = self.abrir_rodadas()
         self.assertEqual([linha[2] for linha in self.linhas_da_lista(rod)], [texto for _, texto in casos])
         self.assertEqual(rod.valores['ultimo_resultado'].text(), propria + nota)
-
-    def test_ultimo_resultado_de_provedor_unico_na_sessao_encerrada(self):
-        for campos, esperado in ((dict(ultimo_resultado='aprovado_provedor_unico', provedor_unico=True),
-                                  'aprovada só pelo próprio provedor (não é independente)'),
-                                 (dict(ultimo_resultado=None, provedor_unico=True), 'sem dado'),
-                                 (dict(ultimo_resultado='aprovado'), 'aprovado')):
-            with self.subTest(campos=campos):
-                self.janela.mostrar_encerrada('projeto--velho', self.tarefa_indicador('projeto--velho', **campos))
-                self.assertIn(f'\nÚltimo resultado: {esperado}\n', self.janela.detalhes.toPlainText())
 
     def test_rodadas_lista_vazia_e_core_sem_consulta(self):
         self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]))
@@ -1747,13 +1466,14 @@ class Interface(unittest.TestCase):
         self.assertEqual(rod.valores['rodadas'].text(), 'sem dado')
         self.assertEqual(rod.parecer.toPlainText(), 'parecer dois')
 
-    def test_rodadas_linha_sem_nome_valido_nao_navega(self):
-        self.indicadores_falso(dict(versao=1, revisores=[], local_vs_agy=[],
-                                    tarefas=[self.tarefa_indicador('../fora')]))
-        ind, item = self.linha_de_custo('../fora')
-        ind.abrir_tarefa(item)
-        self.assertIs(self.janela.centrais.currentWidget(), ind)
-        self.assertIn('nome de sessão válido', ind.status.text())
+    def test_rodadas_nome_invalido_nao_consulta(self):
+        self.janela.rodadas.definir('../fora')
+        rod = self.abrir_rodadas()
+        self.assertIsNone(rod.alvo)
+        self.assertTrue(all(not c.ocupada() for c in rod.consultas))
+        self.assertFalse(rod.atualizar_botao.isEnabled())
+        self.assertIn('Selecione uma sessão', rod.status.text())
+        self.assertEqual(self.janela.selecionada(), 'projeto--um')
 
     def test_rodadas_simuladas_nao_consultam(self):
         simulada = Janela()
@@ -2676,8 +2396,7 @@ while not (pasta / 'parar-clientes').exists():
         self.coordenador_falso()
         self.coordenadores_falsos()
         coluna = self.carregar_coordenadores()
-        self.janela.centrais.setCurrentWidget(self.janela.indicadores)
-        aguardar(lambda: not self.janela.indicadores.consulta.state() != QProcess.ProcessState.NotRunning)
+        self.janela.centrais.setCurrentWidget(self.janela.operacional)
         filho = coluna.itens[('tarefa', 'projeto--dois', 'caderno--coordenador')]
         coluna.arvore.setCurrentItem(filho)
         self.assertIn('O coordenador está trabalhando.', coluna.aviso.text())
@@ -3247,175 +2966,6 @@ while not (pasta / 'parar-clientes').exists():
         texto = plano_de(variantes(com_campo)[0])
         self.assertIn('agy principal: Argon 62%, Gemini sem dado (cache vencido)', texto)
         self.assertTrue(texto.endswith('jangada-router cotas --atualizar --permitir-remoto'))
-
-    def aba_cotas(self, cotas, modo='ok'):
-        """Aba Indicadores aberta no cartão Cotas, depois de uma consulta do roteador falso."""
-        self.indicadores_falso(dict(versao=1, tarefas=[], revisores=[], local_vs_agy=[]))
-        self.janela.resize(1440, 900)
-        self.janela.show()
-        self.janela.centrais.setCurrentWidget(self.janela.indicadores)
-        ind = self.ler_indicadores()
-        self.consultar_cotas(self.janela, modo, cotas)
-        ind.cartoes['cotas'].click()
-        APP.processEvents()
-        return ind
-
-    def linhas_das_barras(self, ind):
-        """(nome acessível, preenchimento, estado, texto ao lado) de cada barra, na ordem da tela."""
-        grade = ind.painel_cotas.grade
-        resultado = []
-        for barra in ind.painel_cotas.barras:
-            linha = grade.getItemPosition(grade.indexOf(barra))[0]
-            resultado.append((barra.accessibleName(), barra.value(), barra.property('estado'),
-                              grade.itemAtPosition(linha, 2).widget().text()))
-        return resultado
-
-    def test_cartao_cotas_troca_a_tabela_pelas_barras(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores())
-        self.assertEqual(list(ind.cartoes), ['tarefas', 'revisores', 'local_vs_agy', 'cotas'])
-        self.assertEqual(ind.cartoes['cotas'].rotulos['titulo'].text(), 'Cotas')
-        self.assertEqual(ind.detalhe.text(), 'Detalhe: Cotas')
-        self.assertTrue(ind.painel_cotas.isVisibleTo(ind))
-        self.assertFalse(ind.tabela.isVisibleTo(ind))
-        self.assertFalse(ind.vazio.isVisibleTo(ind))
-        ind.cartoes['revisores'].click()
-        self.assertFalse(ind.painel_cotas.isVisibleTo(ind))
-        self.assertEqual(ind.tabela.headerItem().text(0), 'Revisor')
-        ind.cartoes['cotas'].click()
-        self.assertTrue(ind.painel_cotas.isVisibleTo(ind))
-        self.assertFalse(ind.tabela.isVisibleTo(ind))
-        lido = datetime.fromisoformat('2026-10-24T20:00:00+00:00').astimezone().strftime('%H:%M')
-        rotulos = ind.cartoes['cotas'].rotulos
-        self.assertEqual(rotulos['numero'].text(), '15% Ⅱ')
-        self.assertEqual(rotulos['apoio'].text(), 'menor cota: Codex, abaixo de 20%')
-        self.assertEqual(rotulos['rodape'].text(), f'3 de 4 grupos medidos; lido às {lido}')
-
-    def test_barras_mostram_cada_grupo_com_o_numero_em_texto(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores())
-        renova = datetime.fromisoformat('2026-10-25T03:00:00+00:00').astimezone()
-        linhas = self.linhas_das_barras(ind)
-        self.assertEqual([(n, v, e) for n, v, e, _ in linhas], [
-            ('agy principal, Argon: 62%', 62, 'medida'),
-            ('agy principal, Gemini: 80%', 80, 'medida'),
-            ('agy reserva, Argon: sem dado (conta sem confiança)', 0, 'sem_dado'),
-            (linhas[3][0], 15, 'alerta')])
-        self.assertRegex(linhas[3][0], rf'^Codex: 15% Ⅱ abaixo de 20%, renova (\d\d/\d\d )?{renova:%H:%M}$')
-        for nome, _, _, ao_lado in linhas:
-            self.assertTrue(ao_lado and nome.endswith(ao_lado), (nome, ao_lado))
-        rotulos = [r.text() for r in ind.painel_cotas.findChildren(QLabel)]
-        self.assertIn('Claude: não medido aqui', rotulos)
-        self.assertEqual(len(ind.painel_cotas.barras), 4)
-        alerta = [r for r in ind.painel_cotas.findChildren(QLabel) if r.property('alerta')]
-        self.assertEqual([r.text() for r in alerta], [linhas[3][3]])
-        for barra in ind.painel_cotas.barras:
-            self.assertTrue(barra.accessibleName())
-
-    def test_barra_so_com_o_ultimo_valor_e_antiga_e_sem_alerta(self):
-        antigo = '2026-10-24T19:27:00+00:00'
-        quando = datetime.fromisoformat(antigo).astimezone()
-        for percentual in (95, 5):
-            with self.subTest(percentual=percentual):
-                ind = self.aba_cotas(self.cotas_com_ultimo(dict(percentual=percentual, medido_em=antigo)))
-                gemini = self.linhas_das_barras(ind)[1]
-                self.assertEqual(gemini[1:3], (percentual, 'antiga'))
-                self.assertEqual(gemini[3], f'{percentual}% ({quando:%d/%m} às {quando:%H:%M})')
-                self.assertEqual(gemini[0], f'agy principal, Gemini: {gemini[3]}')
-                self.assertNotIn('Ⅱ', gemini[3])
-                self.assertEqual([r.text() for r in ind.painel_cotas.findChildren(QLabel) if r.property('alerta')],
-                                 [self.linhas_das_barras(ind)[3][3]])
-        sem_ultimo = self.aba_cotas(self.cotas_com_ultimo(None))
-        gemini = self.linhas_das_barras(sem_ultimo)[1]
-        self.assertEqual(gemini[1:], (0, 'sem_dado', 'sem dado (cache vencido)'))
-
-    def test_barras_sem_leitura_dizem_sem_dado_como_a_faixa(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores(), 'erro')
-        self.assertEqual(ind.painel_cotas.barras, [])
-        frase = [r.text() for r in ind.painel_cotas.findChildren(QLabel)]
-        self.assertEqual(len(frase), 1)
-        self.assertTrue(frase[0].startswith('Cotas: sem dado (o comando terminou com erro).'), frase)
-        self.assertEqual(frase[0], self.janela.faixa_cotas.toolTip())
-        rotulos = ind.cartoes['cotas'].rotulos
-        self.assertEqual((rotulos['numero'].text(), rotulos['apoio'].text()),
-                         ('sem dado', 'o comando terminou com erro'))
-        self.consultar_cotas(self.janela, 'ok', self.cotas_dos_provedores())
-        self.assertEqual(len(ind.painel_cotas.barras), 4)
-
-    def test_barras_seguem_a_faixa_sem_processo_nem_temporizador_novos(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores())
-        processos, temporizadores = len(ind.findChildren(QProcess)), len(ind.findChildren(QTimer))
-        antes = (self.raiz / 'roteador.log').read_text().splitlines()
-        cotas = self.cotas_dos_provedores()
-        cotas['provedores'][2]['grupos'][0]['percentual'] = 55.0
-        self.consultar_cotas(self.janela, 'ok', cotas)
-        depois = (self.raiz / 'roteador.log').read_text().splitlines()
-        self.assertEqual(len(depois), len(antes) + 1)
-        self.assertEqual({json.loads(l)[0] for l in depois}, {'cotas'})
-        self.assertEqual(self.linhas_das_barras(ind)[3][1:3], (55, 'medida'))
-        self.assertIn('Codex: 55%', self.janela.faixa_cotas.toolTip())
-        self.assertEqual((len(ind.findChildren(QProcess)), len(ind.findChildren(QTimer))), (processos, temporizadores))
-        self.assertEqual(ind.painel_cotas.findChildren(QProcess) + ind.painel_cotas.findChildren(QTimer), [])
-
-    def test_barras_na_simulacao_dizem_sem_dado(self):
-        simulada = Janela()
-        try:
-            ind = simulada.indicadores
-            simulada.centrais.setCurrentWidget(ind)
-            ind.cartoes['cotas'].click()
-            self.assertEqual(ind.painel_cotas.barras, [])
-            self.assertEqual([r.text() for r in ind.painel_cotas.findChildren(QLabel)],
-                             ['Cotas: sem dado (a simulação não consulta o Core)'])
-            self.assertEqual(ind.cartoes['cotas'].rotulos['numero'].text(), 'sem dado')
-            self.assertFalse(simulada.cotas.ocupada())
-        finally:
-            simulada.close()
-
-    def test_cartoes_dos_indicadores_igualam_altura_com_textos_distintos(self):
-        j = self.janela
-        j.resize(1280, 900)
-        j.show()
-        j.centrais.setCurrentWidget(j.indicadores)
-        cartoes = list(j.indicadores.cartoes.values())
-        for longo in (0, len(cartoes) - 1):
-            with self.subTest(cartao_longo=longo):
-                for indice, cartao in enumerate(cartoes):
-                    apoio = 'Primeira linha\nSegunda linha' if indice == longo else 'Uma linha'
-                    cartao.mostrar('15%', apoio, 'Lido agora')
-                assentar()
-                self.assertEqual(len({(c.y(), c.height()) for c in cartoes}), 1)
-                self.assertEqual(len({c.rotulos['titulo'].y() for c in cartoes}), 1)
-                self.assertGreater(cartoes[longo].rotulos['apoio'].height(),
-                                   cartoes[(longo + 1) % len(cartoes)].rotulos['apoio'].height())
-
-    def test_cartao_cotas_entra_na_ordem_de_foco_e_as_barras_tem_nome(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores())
-        self.janela.activateWindow()
-        ind.cartoes['local_vs_agy'].click()
-        ind.cartoes['local_vs_agy'].setFocus()
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Right)
-        self.assertIs(APP.focusWidget(), ind.cartoes['cotas'])
-        self.assertTrue(ind.cartoes['cotas'].isChecked())
-        self.assertTrue(ind.painel_cotas.isVisibleTo(ind))
-        self.assertEqual(ind.cartoes['cotas'].accessibleName(), 'Cotas')
-        self.assertIn('15%', ind.cartoes['cotas'].accessibleDescription())
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Tab)
-        self.assertIs(APP.focusWidget(), ind.atualizar_botao)
-        QTest.keyClick(APP.focusWidget(), Qt.Key.Key_Tab)
-        self.assertIs(APP.focusWidget(), ind.painel_cotas)
-        self.assertIn('QScrollArea#painel_cotas:focus', self.janela.styleSheet())
-
-    def test_cores_das_barras_vem_das_fichas_nos_dois_temas(self):
-        ind = self.aba_cotas(self.cotas_dos_provedores())
-        for indice, modo in ((0, 'dark'), (1, 'light')):
-            self.janela.modo.setCurrentIndex(indice)
-            folha = self.janela.styleSheet()
-            c = self.janela.fichas[modo]
-            for regra in (f"QProgressBar#barra_cota::chunk {{ background: {c['primaria']};",
-                          f"QProgressBar#barra_cota[estado=\"antiga\"]::chunk {{ background: {misturar(c['superficie_elevada'], c['texto_suave'], .7)};",
-                          f"QProgressBar#barra_cota[estado=\"alerta\"]::chunk {{ background: {janela.ESTADOS[modo]['Bloqueada']};"):
-                self.assertIn(regra, folha)
-        pasta = Path(__file__).resolve().parents[1] / 'menus/tarefas'
-        for nome in ('cotas.py', 'indicadores.py'):
-            self.assertIsNone(re.search(r"#[0-9a-fA-F]{6}\b|rgba?\(", (pasta / nome).read_text()), nome)
 
     def test_faixa_sem_dado_nao_derruba_a_janela(self):
         valida = self.cotas_dos_provedores()
@@ -7143,20 +6693,32 @@ class RaizDoCore(unittest.TestCase):
                 (pasta / 'bin/jangada-agentes').chmod(0o755)
                 self.assertTrue(dados.comando_disponivel('jangada-agentes', self.base))
 
-    def test_aba_indicadores_abre_mesmo_sem_o_comando(self):
+    def test_abas_restantes_sem_indicadores_mesmo_sem_o_core(self):
         estado = self.base / 'estado'
         estado.mkdir()
         for real in (True, False):
-            with self.ambiente(PATH='/nao/existe'):
+            with self.subTest(real=real), self.ambiente(PATH='/nao/existe'):
                 aberta = Janela(real, self.base, estado)
                 aberta.timer.stop()
                 try:
+                    aberta.show()
+                    for largura in (1440, 900, 1440):
+                        with self.subTest(largura=largura):
+                            aberta.resize(largura, 900)
+                            assentar()
+                            nomes = [aberta.centrais.tabText(i) for i in range(aberta.centrais.count())]
+                            self.assertTrue(nomes[0].startswith('Sessões'))
+                            esperadas = [nomes[0], 'Projetos e fila']
+                            if largura < 1360:
+                                esperadas.append('Coordenadores')
+                            self.assertEqual(nomes, esperadas)
+                            self.assertNotIn('Indicadores', nomes)
+                            self.assertEqual([aberta.abas.tabText(i) for i in range(aberta.abas.count())],
+                                             ['Acompanhamento', 'Saída do agente', 'Detalhes', 'Rodadas', 'Entrega'])
+                            for i in range(aberta.centrais.count()):
+                                aberta.centrais.setCurrentIndex(i)
+                                self.assertEqual(aberta.centrais.currentIndex(), i)
                     self.assertFalse([b for b in aberta.findChildren(QPushButton) if 'Conversa' in b.text()])
-                    self.assertEqual(aberta.centrais.tabText(2), 'Indicadores')
-                    aberta.centrais.setCurrentWidget(aberta.indicadores)
-                    self.assertIs(aberta.centrais.currentWidget(), aberta.indicadores)
-                    if real:
-                        self.assertIn('não encontrado', aberta.indicadores.status.text())
                 finally:
                     aberta.close()
 

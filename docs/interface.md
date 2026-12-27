@@ -15,8 +15,8 @@ interface antiga.
 
 O botão do Catamarã não faz parte da barra do jangada. Na cópia pessoal da
 barra, a atualização tira o botão quando a definição é a que o jangada ou
-o próprio Catamarã punham; uma definição pessoal diferente fica, com aviso. Os indicadores do jangada ficam na aba
-Indicadores da Central.
+o próprio Catamarã punham; uma definição pessoal diferente fica, com aviso.
+Os números de consumo e revisão saem no comando `jangada-indicadores` do Core.
 
 Sem uso, a sessão bloqueia aos 5 minutos, apaga a tela aos 10 e suspende aos
 30 só na bateria; na tomada ou em máquina sem bateria, a suspensão fica
@@ -320,13 +320,11 @@ pw-metadata -n settings 0 clock.allowed-rates
 
 ## Central de tarefas v0.1
 
-Capturas no modo de simulação com a paleta turquesa (modos escuro e claro e aba Indicadores).
+Capturas no modo de simulação com a paleta turquesa (modos escuro e claro).
 
 ![Central de tarefas no modo escuro com a paleta turquesa](imagens/central-sessoes-escuro.png)
 
 ![Central de tarefas no modo claro com a paleta turquesa](imagens/central-sessoes-claro.png)
-
-![Aba Indicadores da Central de tarefas com a paleta turquesa](imagens/central-indicadores-escuro.png)
 
 `jangada-tarefas`, `SUPER + SHIFT + A` e `SUPER + CTRL + A` abrem a central.
 A aparência segue o guia [`identidade-visual.md`](identidade-visual.md).
@@ -548,25 +546,6 @@ por vez. Roda ao abrir a Central e a cada 60 segundos, em segundo plano, sem she
 sem `--atualizar` e sem `--permitir-remoto`. Durante uma nova consulta, a faixa
 mantém a última leitura. Na simulação a faixa mostra "Cotas: sem dado" e a
 Central não consulta o Core.
-
-**Barras de cota.** A aba Indicadores tem um quarto cartão, Cotas, depois de Local
-e agy. O destaque é a menor cota medida (ou "sem dado") e o apoio diz de qual conta
-e grupo; o rodapé conta os grupos medidos e traz "lido às HH:MM". Com o cartão
-escolhido, no lugar da tabela aparece uma barra horizontal por grupo de cada conta
-do agy (Gemini, 3p, Argon, conforme a conta tiver) e do Codex. Cada linha traz o
-rótulo, a barra preenchida no percentual e o número em texto ao lado, mais "renova
-HH:MM" quando o Core informa; a barra nunca é a única forma de ler o número. O
-Claude aparece como "não medido aqui", sem barra.
-
-Abaixo de 20% a barra usa a cor de alerta das fichas e o texto ganha o glifo Ⅱ e
-"abaixo de 20%". Grupo com só o último valor conhecido (`ultimo`) mostra a barra em
-tom apagado e o texto como na faixa, por exemplo `95% (às 16:27)`, sem alerta. Grupo
-sem dado mostra a barra vazia e "sem dado" com o motivo. Sem leitura nenhuma (Core
-sem o comando, erro, prazo, simulação), no lugar das barras vai a mesma frase da
-faixa. As cores vêm só das fichas dos dois temas, sem cor por provedor. As barras
-usam a consulta da faixa: mudam quando a faixa muda, sem processo nem temporizador
-próprios. Cada barra tem nome acessível com o texto inteiro da linha, e a área das
-barras entra na ordem de foco depois do botão Atualizar.
 
 A faixa ocupa uma linha. Se o texto completo não cabe, ela usa uma forma
 resumida, com o menor grupo de cada provedor ou a menor cota com a contagem de

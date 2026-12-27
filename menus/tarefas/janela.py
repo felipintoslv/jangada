@@ -30,12 +30,12 @@ RAIZ = Path(os.environ.get('JANGADA_PATH') or Path(__file__).absolute().parents[
 sys.path.insert(0, str(RAIZ / 'default'))
 from visual.fichas import carregar_com_diagnostico, ESTADOS, ICONES
 from operacional import Operacional
-from indicadores import Indicadores, SEM_DADO, inteiro, tempo, texto, tokens_da_tarefa, ultimo_resultado
+from indicadores import texto
 from rodadas import Rodadas, limpar
 from coordenadores import FICHA_SESSAO, Coordenadores
 from cotas import SIMULACAO, ConsultaCotas, FaixaCotas
 from aparencia import (AvisoReserva, BotaoComMotivo, Cabecalho, Cartao, FaixaResumo, FONTE_MONO,
-                       InspetorRolavel, LinhaTempo, cores_interacao, definir_tipo, folha_de_estilo, marca, misturar,
+                       InspetorRolavel, LinhaTempo, cores_interacao, definir_tipo, folha_de_estilo, marca,
                        separador, texto_estado)
 from projeto import (SEM_ERRO, AvisoGit, Conferencia, NovoProjeto, e_git, pasta_base, ultimas_linhas,
                      validar_nome)
@@ -445,7 +445,6 @@ class Janela(QMainWindow):
         self.aviso_finalizacao = None
         self.dados_validos = False
         self.criadas = {}
-        self.encerrada = None
         self.formulario = None
         self.dialogo_projeto = None
         self.projetos_novos = {}
@@ -556,7 +555,7 @@ class Janela(QMainWindow):
             self.lista.header().setSectionResizeMode(coluna, QHeaderView.ResizeMode.ResizeToContents)
         self.lista.setItemDelegateForColumn(2, EstadoSessao(self.lista))
         self.lista.setMinimumHeight(100)
-        self.lista.currentItemChanged.connect(self.escolher_na_lista)
+        self.lista.currentItemChanged.connect(self.selecionar)
         self.conteudo_lista.addWidget(self.lista)
         self.vazio = QWidget()
         self.vazio.setObjectName('vazio')
@@ -599,13 +598,6 @@ class Janela(QMainWindow):
         self.situacao.setWordWrap(True)
         self.situacao.setObjectName('situacao')
         direito.addWidget(self.situacao)
-        self.aviso_encerrada = QLabel('Sessão encerrada. Dados lidos do registro de indicadores. '
-                                      'As ações ficam desligadas.')
-        self.aviso_encerrada.setObjectName('aviso_encerrada')
-        self.aviso_encerrada.setTextFormat(Qt.TextFormat.PlainText)
-        self.aviso_encerrada.setWordWrap(True)
-        self.aviso_encerrada.hide()
-        direito.addWidget(self.aviso_encerrada)
         self.detalhes = QPlainTextEdit()
         self.detalhes.setReadOnly(True)
         self.abas = QTabWidget()
@@ -709,9 +701,6 @@ class Janela(QMainWindow):
         atalho_encerrar.activated.connect(lambda: self.finalizar(False) if self.encerrar.isEnabled() else None)
         self.operacional = Operacional(self)
         self.centrais.addTab(self.operacional, 'Projetos e fila')
-        self.indicadores = Indicadores(self)
-        self.centrais.addTab(self.indicadores, 'Indicadores')
-        self.centrais.currentChanged.connect(self.trocar_central)
         self.area = QSplitter()
         self.area.addWidget(self.coordenadores)
         self.area.addWidget(self.centrais)
@@ -932,7 +921,6 @@ class Janela(QMainWindow):
             self.lista.setCurrentItem(visiveis[0] if reselecionar and visiveis else None)
             if not visiveis:
                 self.lista.clearSelection()
-            self.encerrada = None
         self.lista.blockSignals(False)
         for estado, cartao in self.cartoes.items():
             cartao.setChecked(self.filtro_estado == estado)
@@ -953,10 +941,6 @@ class Janela(QMainWindow):
     def selecionada(self):
         item = self.lista.currentItem()
         return item.data(0, Qt.ItemDataRole.UserRole) if item and item.parent() is not None else None
-
-    def trocar_central(self, _):
-        if self.centrais.currentWidget() is self.indicadores:
-            self.indicadores.atualizar()
 
     def acompanhar_mudancas(self, sessoes):
         for s in sessoes.values():
@@ -1163,11 +1147,6 @@ class Janela(QMainWindow):
         self.coordenadores.estados_das_tarefas()
         self.conferir_aberturas()
 
-    def escolher_na_lista(self, atual, *_):
-        if atual is not None:
-            self.encerrada = None
-        self.selecionar()
-
     def ir_para_aba(self, indice):
         self.centrais.setCurrentIndex(0)
         self.exibir_detalhe(True)
@@ -1177,47 +1156,6 @@ class Janela(QMainWindow):
     def trocar_aba(self, _):
         if self.abas.currentWidget() is self.rodadas:
             self.rodadas.aberta()
-
-    def abrir_da_tabela(self, nome, registro):
-        """Do indicador à tarefa: seleciona a sessão viva ou mostra a encerrada pelo registro."""
-        self.centrais.setCurrentIndex(0)
-        item = self.itens.get(nome)
-        if nome in self.sessoes and item is not None:
-            self.encerrada = None
-            self.selecionar_nome(nome)
-            self.lista.scrollToItem(item)
-            self.status.setText(f'Sessão {nome} aberta a partir dos indicadores.')
-        else:
-            self.encerrada = (nome, registro)
-            self.lista.setCurrentItem(None)
-            self.lista.clearSelection()
-            self.selecionar()
-            self.status.setText(f'A sessão {nome} foi encerrada; o detalhe vem do registro de indicadores.')
-        self.lista.setFocus()
-        self.exibir_detalhe(True)
-
-    def mostrar_encerrada(self, nome, registro):
-        t, entrada, saida = tokens_da_tarefa(registro)
-        self.nome.setText(nome)
-        self.situacao.setText('Encerrada · fora da lista de sessões\nSem ação pela Central: a sessão não existe mais.')
-        self.aviso_encerrada.show()
-        self.ultima_atividade.setText('Sessão encerrada; sem acompanhamento.')
-        self.linha_tempo.clear()
-        self.exibir_atividade(SEM_DADO, nome)
-        delegacoes = registro.get('delegacoes')
-        self.detalhes.setPlainText(
-            f"Estado: encerrada\nAutor: {texto(registro.get('autor'))}\nModelo: {texto(t.get('modelo'))}\n"
-            f"Revisor: {SEM_DADO}\n\nSessão\n{nome}\n\n"
-            f"Tokens de entrada: {inteiro(entrada)}\nTokens de saída: {inteiro(saida)}\n"
-            f"Cache lido: {inteiro(t.get('cache_lido'))}\n"
-            + (f"Motivo sem consumo: {texto(t.get('motivo'))}\n" if entrada is None or saida is None else '')
-            + f"\nRodadas protegidas: {inteiro(registro.get('rodadas'))}\n"
-            f"Rodadas do agente: {inteiro(registro.get('rodadas_sessao'))}\n"
-            f"Último resultado: {ultimo_resultado(registro)}\n"
-            f"Tempo de revisão: {tempo(registro.get('segundos_revisao'))}\n"
-            f"Delegações: {inteiro(len(delegacoes)) if isinstance(delegacoes, list) else SEM_DADO}\n\n"
-            'Tarefa, ramo e diretório: sem dado. O registro de indicadores não traz esses campos.')
-        self.rodadas.definir(nome)
 
     def selecionar(self, *_):
         s = self.sessoes.get(self.selecionada())
@@ -1231,7 +1169,6 @@ class Janela(QMainWindow):
         motivo = ('Atualize a consulta para liberar as ações.' if not self.dados_validos else
                   'Uma ação está em andamento. Aguarde o resultado.' if ocupada else
                   'Finalização pendente. Confira o terminal.' if pendente else
-                  'Sessão encerrada; ações indisponíveis.' if not s and self.encerrada else
                   'Selecione uma sessão.' if not s else '')
         for celula in self.celulas.values():
             celula.explicar(motivo)
@@ -1241,10 +1178,6 @@ class Janela(QMainWindow):
         concluido = bool(s and estado_exibido(s) == 'concluido')
         definir_tipo(self.abrir, 'secundario' if concluido or not s else 'principal')
         definir_tipo(self.integrar, 'principal' if concluido else 'secundario')
-        if not s and self.encerrada:
-            self.mostrar_encerrada(*self.encerrada)
-            return
-        self.aviso_encerrada.hide()
         self.rodadas.definir(s.nome if s else None)
         if not s:
             self.nome.setText('Selecione uma tarefa')
@@ -1317,7 +1250,6 @@ class Janela(QMainWindow):
         c = self.fichas[modo]
         self.aviso_reserva.atualizar(self.diagnostico_fichas, modo)
         interacao = cores_interacao(c, modo)
-        barra_antiga = misturar(c['superficie_elevada'], c['texto_suave'], .7)
         self.cor_texto = c['texto']
         self.cores_estado = {estado: ESTADOS[modo][ficha] for estado, ficha in FICHA_SESSAO.items()}
         self.setStyleSheet(folha_de_estilo(c, modo) + f"""
@@ -1329,27 +1261,7 @@ class Janela(QMainWindow):
             QWidget#vazio {{ border: 1px dashed {c['texto_suave']}; border-radius: 8px; }}
             QWidget#vazio QLabel {{ border: none; }}
             QTextBrowser#linha_tempo {{ font-family: Inter; border: none; }}
-            QPushButton#cartao {{ text-align: left; padding: 0; }}
-            QPushButton#cartao:hover {{ border: 1px solid {c['primaria']}; }}
-            QPushButton#cartao:checked {{ border: 2px solid {c['primaria']}; }}
-            QPushButton#cartao:focus {{ border: 2px dashed {c['primaria']}; }}
-            QPushButton#cartao:checked:focus {{ border: 2px dashed {c['primaria']}; }}
-            QPushButton#cartao QLabel {{ background: transparent; border: none; padding: 0; }}
-            QLabel#cartao_titulo {{ font-size: 13px; font-weight: 600; color: {c['texto_suave']}; }}
-            QLabel#cartao_numero {{ font-size: 24px; font-weight: 700; }}
-            QLabel#cartao_apoio {{ font-size: 13px; }}
-            QLabel#cartao_rodape {{ font-size: 13px; color: {c['texto_suave']}; }}
-            QLabel#indicadores_detalhe {{ font-size: 16px; font-weight: 600; }}
-            QScrollArea#painel_cotas {{ border: 2px solid transparent; border-radius: 8px; }}
-            QScrollArea#painel_cotas:focus {{ border: 2px solid {c['primaria']}; }}
-            QProgressBar#barra_cota {{ background: {c['superficie_elevada']}; border: 1px solid {c['texto_suave']};
-                border-radius: 6px; }}
-            QProgressBar#barra_cota::chunk {{ background: {c['primaria']}; border-radius: 5px; }}
-            QProgressBar#barra_cota[estado="alerta"]::chunk {{ background: {ESTADOS[modo]['Bloqueada']}; }}
-            QProgressBar#barra_cota[estado="antiga"]::chunk {{ background: {barra_antiga}; }}
-            QLabel#cota_valor[alerta="true"] {{ color: {ESTADOS[modo]['Bloqueada']}; font-weight: 600; }}
-            QLabel#cota_rotulo {{ font-weight: 600; }}
-            QLabel#indicadores_status[falha="true"], QLabel#rodadas_status[falha="true"],
+            QLabel#rodadas_status[falha="true"],
             QLabel#rodadas_aviso[falha="true"] {{ color: {c['atencao']}; font-weight: 600; }}
             QLabel[semdado="true"] {{ color: {c['texto_suave']}; }}
             QLabel#rodadas_titulo {{ font-size: 16px; font-weight: 600; }}
@@ -1389,9 +1301,6 @@ class Janela(QMainWindow):
                 border-left: 4px solid {c['primaria']}; border-radius: 8px; }}
             QLabel#coord_status[falha="true"], QLabel#coord_copia[falha="true"] {{
                 color: {c['atencao']}; font-weight: 600; }}
-            QLabel#aviso_encerrada {{ background: {c['superficie_elevada']}; color: {c['texto']};
-                border: 1px solid {c['texto_suave']}; border-left: 4px solid {c['atencao']};
-                border-radius: 8px; padding: 12px; font-weight: 600; }}
         """)
         for nome, item in self.itens.items():
             sessao = self.sessoes.get(nome)
@@ -1999,7 +1908,6 @@ exit "$resultado"
             return
         self.fechando = True
         self.operacional.fechar()
-        self.indicadores.fechar()
         self.rodadas.fechar()
         self.coordenadores.fechar()
         self.cotas.fechar()

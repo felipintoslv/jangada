@@ -33,9 +33,9 @@ escolha **jangada** no gerenciador de login.
 O jangada tem dois repositórios: o Shell (este) e o Core
 (`felipintoslv/jangada-core`). O Shell chama os comandos do Core só pelo
 nome, via `PATH`, e tolera a ausência dele: sem o Core, a barra e a Central
-seguem de pé, sem dados de sessões. Os indicadores de consumo e revisão ficam
-na aba Indicadores da Central, com dados do `jangada-indicadores` do Core. O
-`jangada-monitor` é outra coisa: abre o btop ou o htop do sistema e pertence
+seguem de pé, sem dados de sessões. Os números de consumo e revisão saem
+no comando `jangada-indicadores` do Core. O `jangada-monitor` é outra coisa:
+abre o btop ou o htop do sistema e pertence
 ao Shell. Para a Central de Tarefas achar o Core fora do `PATH`, a
 raiz vem de `JANGADA_CORE_PATH` no ambiente ou, se ela estiver vazia, da linha
 `JANGADA_CORE_PATH=` que o `jangada-config` do Core imprime. Nenhuma pasta

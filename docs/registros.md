@@ -8,9 +8,9 @@ trocados por `...`.
 
 Os caminhos e números de linha são daquela data, quando o jangada era um
 repositório só. Hoje os comandos que escrevem estes registros estão no Core,
-e o `jangada-painel` e `default/painel/` foram retirados com o Monitor; os
-indicadores ficam na aba Indicadores da Central. O mapa das pastas do Shell
-está na seção Estrutura do [README](../README.md).
+e o `jangada-painel` e `default/painel/` foram retirados com o Monitor. Os
+números de consumo e revisão saem no comando `jangada-indicadores` do Core.
+O mapa das pastas do Shell está na seção Estrutura do [README](../README.md).
 
 Caminhos usados abaixo:
 

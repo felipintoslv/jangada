@@ -1,6 +1,6 @@
 # Central de Tarefas: o que funciona
 
-Inventário das abas e dos botões da Central, atualizado em 23/10/2026,
+Inventário das abas e dos botões da Central, atualizado em 27/12/2026,
 com referências aos arquivos e funções. A Central tem dois modos. Com `--real`
 (`menus/tarefas/central.py:102`) ela consulta o Core e executa as ações. Sem
 `--real` ela roda em simulação: mostra tarefas fictícias e não executa nada.
@@ -13,6 +13,9 @@ Legenda:
 - **Não existe**: aparece na prévia v2
   (`docs/historico/coordenacao-central/mockup-central/v2/README.md`), mas não na Central.
 
+Os números de consumo, revisão e delegações saem no comando
+`jangada-indicadores` do Core.
+
 ## Abas
 
 | Aba | Onde | Situação | O que mostra ou faz |
@@ -20,17 +23,15 @@ Legenda:
 | Sessões | `menus/tarefas/janela.py, Janela.__init__` | Real; simulado sem `--real` | Lista das sessões de `jangada-agentes --lista-json`, agrupada por estado. Sessões terminadas em `--coordenador` ficam fora (`menus/tarefas/dados.py:137`, `menus/tarefas/janela.py, atualizar`) |
 | Sessões > Acompanhamento | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Última mensagem e mudanças vistas nesta janela |
 | Sessões > Saída do agente | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Prévia de `jangada-agentes --previa`; na simulação, a mensagem fictícia |
-| Sessões > Detalhes | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Estado, autor, revisor, tarefa, ramo e pasta. Sessão encerrada: dados de `jangada-indicadores --json` |
-| Sessões > Rodadas | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/rodadas.py:165` | Leitura; simulação não consulta | Contagem de rodadas, último resultado, lista de rodadas de `jangada-agentes --rodadas-json` (rodada, origem, resultado, revisor, modelo, data, tempo e apontamentos) e último parecer, como dado. Com Core sem a consulta, avisa que a lista ainda não está disponível |
+| Sessões > Detalhes | `menus/tarefas/janela.py, Janela.__init__` | Leitura | Estado, autor, revisor, tarefa, ramo e pasta da sessão selecionada |
+| Sessões > Rodadas | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/rodadas.py:165` | Leitura; simulação não consulta | Contagem de rodadas e último resultado de `jangada-indicadores --json`, lista de rodadas de `jangada-agentes --rodadas-json` (rodada, origem, resultado, revisor, modelo, data, tempo e apontamentos) e último parecer, como dado. Com Core sem a consulta, avisa que a lista ainda não está disponível |
 | Sessões > Entrega | `menus/tarefas/janela.py, Janela.__init__`, `NIVEL_VALIDACAO` | Leitura | Prévia de `--integracao-json` antes da confirmação. Mantém o texto de validação local e as ações. Mostra "Nível de validação: desconhecido": a prévia não traz campo de nível e o Shell não tem contrato que o mapeie |
 | Projetos e fila | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/operacional.py, Operacional.__init__` | Real; simulação não consulta | Projetos, atividades e tarefas da fila persistente. Acima da lista, as contagens "no projeto" do projeto selecionado (`contar_abertas`, `mostrar_contagem`), descritas em "Contagens no projeto" |
-| Indicadores | `menus/tarefas/janela.py, Janela.__init__`, `menus/tarefas/indicadores.py, Indicadores.__init__` | Leitura; simulação não consulta | Custo por tarefa, procedência dos revisores, local contra agy e cotas |
 | Aba Coordenadores | `menus/tarefas/coordenadores.py`, `ler_coordenadores`, `estado_coordenador`, `agrupar` e `mostrar_lista` | Leitura; simulação não consulta | Consulta versão 1 de `jangada-agentes --coordenadores-json`. Lista à esquerda, com a altura toda, em três grupos: **Ativos**, **Parados há mais de 7 dias (N)** e **Encerrados (N)**, os dois últimos recolhidos; grupo vazio de parados ou encerrados não aparece. Parado é o coordenador aguardando retomada ou parado com `atualizado` de mais de 7 dias ou sem horário válido; encerrado é o de ciclo encerrado; o resto é ativo. Clique, Enter ou Espaço no título abre e fecha o grupo, e o grupo aberto continua aberto entre consultas. Cada coordenador mostra nome e provedor e, embaixo, glifo, estado e "há N"; as tarefas ficam embaixo dele, sempre com glifo e texto (`estado_tarefa`). Distingue trabalhando, esperando você, resposta pronta, aguardando retomada e atuação encerrada. Sessão viva em trabalhando com último sinal de 15 min ou mais mostra "sem sinal há N min" (`idade_sem_sinal`). Preserva as tarefas recebidas, inclusive após interrupção ou hook concluído. A ausência dos campos de ciclo é indicada só no registro afetado; ações anteriores continuam úteis |
 | Painel do coordenador | `menus/tarefas/coordenadores.py`, `mostrar_painel` e `aplicar_acoes` | Leitura | À direita da lista: nome e ações fixas na mesma linha, no topo, com a situação e o aviso pelo estado lado a lado logo abaixo; "Onde parou" ocupa a sobra do painel, com rolagem própria (com o exemplo da prévia, 12 linhas visíveis em 1200×780); abaixo dele, uma área compacta em letra menor com a última linha, a hora da atualização do registro, a hora da última consulta válida e as contagens, uma linha cada, cortadas na largura e com o texto inteiro na dica; na base, a caixa de mensagem fixa com Copiar e ir para a janela. Retomar só aparece em coordenador aguardando retomada; Finalizar atuação fica como antes. Última linha em texto puro, sem caracteres de controle. Na aba, o título "Coordenadores" some (a aba já tem o nome) e a linha de estado da consulta fica abaixo da lista; na coluna única ela volta ao topo. Ciclo da atuação e sessão runtime são independentes. Se a consulta falha ou volta inválida, a lista fica e o detalhe passa a "Última situação conhecida", sem afirmar o estado como atual, com o botão Atualizar (a consulta única da aba, sem consultas concorrentes e sem perder a seleção). O horário da última consulta válida só muda numa consulta ou reconferência válida; sem nenhuma desde a abertura da Central, o painel diz isso. Consulta válida tira a marca. Retomar e Finalizar atuação continuam reconferindo antes de agir. Mostra também as contagens "no projeto" do projeto cuja pasta é a do coordenador (`contagem_do_caminho`). "Onde parou" mostra o campo opcional `onde_parou` (até 2000 caracteres) em texto puro só de leitura, sem caracteres de controle nem troca de direção e com as quebras de linha (`texto_limpo`, `mostrar_onde_parou`), e "Registrado em" quando `onde_parou_em` é data com fuso. Sem o campo, ou vazio depois da limpeza, "Onde parou: sem registro"; no agy, com o motivo |
 | Ordem e seleção da lista de coordenadores | `menus/tarefas/coordenadores.py`, `ordenar`, `agrupar` e `mostrar_lista` | Leitura | Dentro de cada grupo, atuações abertas primeiro, da mais recente para a mais antiga pelo `atualizado`; depois as demais, na mesma ordem. Sem horário válido e empates ficam depois, na ordem da consulta. Sem escolha anterior, seleciona o primeiro ativo; sem ativo, nenhum. A escolha continua entre consultas, e escolher um coordenador de grupo recolhido abre o grupo. Uma escolha que some não pula para outro coordenador |
 | Faixa "Último coordenador" | `menus/tarefas/coordenadores.py`, `FaixaUltimo`, `atualizar_faixa` e `ver_ultimo` | Leitura | No alto da aba Sessões, o coordenador de atuação aberta mais recente, com projeto e provedor cortados com reticências quando não cabem e "há N" do `atualizado`. Ver onde parou seleciona o coordenador (na aba, na janela estreita) e põe o foco no bloco. Some sem atuação aberta, sem consulta válida e quando a consulta falha, sem erro próprio. Não abre, retoma nem finaliza |
 | Faixa "Só você faz" | `menus/tarefas/coordenadores.py`, `faixa_voce` e `atualizar_faixa` | Leitura | No alto da aba, só quando algum coordenador está esperando você e a última consulta valeu: "Só você faz: responder ao coordenador de PROJETO" ou "responder a N coordenadores (...)". Não fala de commits, que o contrato versão 1 não informa. Some sem coordenador esperando e quando a consulta falha |
-| Indicadores > Custo por tarefa | `menus/tarefas/indicadores.py, abrir_tarefa` | Leitura | Enter ou clique duplo leva à sessão na aba Sessões |
 
 ## Botões e atalhos
 
@@ -61,9 +62,6 @@ Legenda:
 | Retomar | `menus/tarefas/coordenadores.py`, `retomar_atuacao` | Real; desligado na simulação e no registro sem campos de ciclo | Exige atuação aberta, sem sessão e com disponibilidade `retomavel=True`. Reconfere identidade, ciclo, disponibilidade e sessão; lança a janela separada da Central, com projeto e provedor registrados |
 | Finalizar atuação | `menus/tarefas/coordenadores.py`, `finalizar_atuacao` e `reconferencia_fim` | Real; desligado na simulação e no registro sem campos de ciclo | Sem sessão viva, pede confirmação de estado/diário salvo e saída voluntária. Reconfere os dados e executa `jangada-coordenador --finalizar SESSAO`; acompanha o resultado em QProcess, com prazo de 30 segundos. Preserva pendências e informa o resultado do Core. Com sessão viva, orienta salvar/sair e usar Ir para a janela |
 | Atualizar rodadas | `menus/tarefas/rodadas.py:178` | Leitura; desligado na simulação | Refaz as três consultas da aba Rodadas |
-| Indicadores > Atualizar | `menus/tarefas/indicadores.py, atualizar` | Leitura | Refaz `jangada-indicadores --json` |
-| Indicadores > cartões | `menus/tarefas/indicadores.py, Indicadores.escolher` | Leitura | Troca a tabela de detalhe; o cartão Cotas troca a tabela pelas barras |
-| Indicadores > Cotas | `menus/tarefas/indicadores.py`, `PainelCotas` e `mostrar_cotas`; `menus/tarefas/cotas.py`, `linhas_de_barras` e `resumo_cotas` | Leitura; simulação mostra "sem dado" | Quarto cartão, com a menor cota medida (ou "sem dado") e de qual conta e grupo. Com ele escolhido, uma barra horizontal por grupo de cada conta do agy e do Codex, com o rótulo, o número em texto ao lado (`62%`) e "renova HH:MM" quando o Core traz. Abaixo de 20% a barra usa a cor de alerta das fichas, com o glifo Ⅱ e o texto. Grupo com só o `ultimo` mostra a barra em tom apagado e `95% (às 16:27)`, sem alerta. Grupo sem dado mostra a barra vazia e "sem dado" com o motivo. "Claude: não medido aqui" vem sem barra. Sem leitura, a área mostra a mesma frase da faixa. Usa a consulta da faixa: sem processo nem temporizador novos. Cada barra tem nome acessível com a linha inteira; a área de barras entra na ordem de foco depois da tabela e rola com as setas |
 | Projetos e fila > Cadastrar projeto | `menus/tarefas/operacional.py, Operacional.__init__`, `menus/tarefas/operacional.py, cadastrar` | Real; desligado na simulação | `jangada-projeto` cadastrar |
 | Projetos e fila > Nova atividade | `menus/tarefas/operacional.py, Operacional.__init__`, `menus/tarefas/operacional.py, atividade` | Real; desligado na simulação | Cria atividade no projeto |
 | Projetos e fila > Importar plano | `menus/tarefas/operacional.py, Operacional.__init__`, `menus/tarefas/operacional.py, importar` | Real; desligado na simulação | `jangada-fila --importar` |
@@ -217,11 +215,6 @@ qualquer que seja o resultado; "Último resultado" segue a mesma regra. Resultad
 que a Central não conhece aparece como veio (`menus/tarefas/indicadores.py`,
 `resultado` e `ultimo_resultado`).
 
-**Indicadores.** Em Procedência dos revisores, as linhas do modo vêm por último,
-com "(provedor único)" no nome, e ficam fora da maior taxa e da soma de casos do
-cartão. Em Custo por tarefa, a dica da linha diz que a sessão é de provedor
-único (`menus/tarefas/indicadores.py`, `linhas`, `resumo` e `escolher`).
-
 ## Uso em janela reduzida
 
 A janela tem mínimo de 700×460.
@@ -279,9 +272,9 @@ Core foi acrescentada. As contagens vêm das sessões consultadas.
 | Contagem por grupo | Total visível no título, sem perder o recolhimento quando o total muda | `menus/tarefas/janela.py`, `mostrar` e `filtrar_sessoes` |
 | Busca e filtro de projeto | Permanecem ausentes em Sessões; a busca dos detalhes da fila foi preservada | `menus/tarefas/operacional.py`, `buscar` |
 | Limpar filtros | Recupera a lista; vazio filtrado oferece o mesmo comando | `menus/tarefas/janela.py`, `limpar_busca` |
-| Abas principais e de detalhe | Sublinhado de 2 px na primária; Qt conserva navegação e foco. Rodadas e Indicadores continuam disponíveis | `menus/tarefas/janela.py`, `aplicar_tema` e `ir_para_aba` |
+| Abas principais e de detalhe | Sublinhado de 2 px na primária; Qt conserva navegação e foco. Rodadas continua disponível | `menus/tarefas/janela.py`, `aplicar_tema` e `ir_para_aba` |
 | Lista e tabela compacta | Quatro colunas; cabeçalho elevado sem bordas; linhas com 4 px de preenchimento; rolagem de 8 px | `menus/tarefas/janela.py`, `aplicar_tema` |
-| Seleção, situação e próxima ação | Mantidas; navegação da fila, dos indicadores e do coordenador limpa o filtro que esconderia o destino | `menus/tarefas/janela.py`, `selecionar` e `selecionar_nome` |
+| Seleção, situação e próxima ação | Mantidas; navegação da fila e do coordenador limpa o filtro que esconderia o destino | `menus/tarefas/janela.py`, `selecionar` e `selecionar_nome` |
 | Acompanhamento e linha do tempo | Última mensagem e eventos observados nesta janela, com hora e linha vertical. Até 50 eventos, sem inventar histórico anterior | `menus/tarefas/aparencia.py`, `LinhaTempo`; `janela.py`, `acompanhar_mudancas` |
 | Saída do agente | Prévia existente preservada, com seleção de texto e posição da leitura | `menus/tarefas/janela.py`, `exibir_atividade` e `previa_fim` |
 | Detalhes e destino da conversa | Atributos existentes preservados; prévia de destino e critérios adicionais do HTML permanecem ausentes | `menus/tarefas/janela.py`, `selecionar` |

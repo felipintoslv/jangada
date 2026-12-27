@@ -18,8 +18,8 @@ temas, menus, atalhos, tema de login e a Central de Tarefas (PyQt6). O
 jangada tem dois repositórios: o Shell (este) e o
 [Core](https://github.com/felipintoslv/jangada-core) (sessões de agentes,
 isolamento, revisão e delegação), **instalado separadamente**. Os indicadores
-de consumo e revisão ficam na aba Indicadores da Central. O Shell chama os
-comandos do Core só pelo nome, via `PATH`, e funciona sem ele, sem os dados de
+de consumo e revisão saem no comando `jangada-indicadores` do Core. O Shell
+chama os comandos do Core só pelo nome, via `PATH`, e funciona sem ele, sem os dados de
 sessões. A raiz do Core, quando a Central precisa dela, vem de
 `JANGADA_CORE_PATH`.
 
@@ -32,8 +32,6 @@ Capturas com a paleta turquesa. A Central de tarefas usa dados sintéticos no mo
 ![Central de tarefas no modo claro com a paleta turquesa](docs/imagens/central-sessoes-claro.png)
 
 ![Aba Coordenadores da Central de tarefas com a paleta turquesa](docs/imagens/central-coordenadores-escuro.png)
-
-![Aba Indicadores da Central de tarefas com a paleta turquesa](docs/imagens/central-indicadores-escuro.png)
 
 ![Janela de conversa do Jangada Vigia com a paleta turquesa](docs/imagens/vigia-conversa-escuro.png)
 
@@ -99,7 +97,7 @@ Antes de alterar arquivos, leia o guia do assunto da tarefa e as regras do
 | Codex como executor e revisor | [Codex](docs/codex.md) |
 | Registro de provedores | [Provedores](docs/provedores.md) |
 | Atualização e migrações | [Atualização e migrações](docs/atualizacao-e-migracoes.md) |
-| Indicadores e diagnóstico do sistema | [O que funciona na Central](docs/central-o-que-funciona.md) e [Vigia](docs/vigia/README.md) |
+| Indicadores pelo comando e diagnóstico do sistema | [Comandos](docs/comandos.md) e [Vigia](docs/vigia/README.md) |
 | Campos e limites dos registros | [Registros](docs/registros.md) |
 | Código, testes, textos e commits | [Boas práticas](docs/boas-praticas.md) |
 | Transparência e desfoque | [Vidro fosco](docs/vidro-fosco.md) |
