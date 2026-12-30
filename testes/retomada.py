@@ -81,7 +81,11 @@ esac'''
         conf = (REPO / 'hyprland/hypridle/hypr/hypridle.conf').read_text()
         self.assertEqual([l.split('=', 1)[1].strip() for l in conf.splitlines() if l.strip().startswith('lock_cmd')], ['jangada-bloquear'])
 
-    def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar', pidof_lento=False):
+    def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar', pidof_lento=False,
+                env_extra=None, runtime_comp=None, fstat_custom=None):
+        runtime = self.p / 'runtime'
+        runtime.mkdir(exist_ok=True)
+        runtime.chmod(0o700)
         self.env['MODO'] = modo
         (self.p / 'opcao').write_text(str(anterior))
         (self.p / 'pids').write_text(pids)
@@ -158,21 +162,25 @@ PY''')
             relogio[0] += segundos
             if modo == 'lento' and relogio[0] >= 7: (self.p / 'pids').write_text('20 9')
         saida = io.StringIO()
+        env = self.env | ({'JANGADA_ISOLADO': '1'} if modo == 'isolado' else {}) | (env_extra or {})
+        if env.get('XDG_RUNTIME_DIR') is None: env.pop('XDG_RUNTIME_DIR', None)
+        environ_proc = (b'OUTRO=1' if modo == 'outra-sessao' else b'JANGADA_PATH=/falso\0' + (
+            b'XDG_RUNTIME_DIR=' + os.fsencode(str(runtime)) + b'\0' if runtime_comp is None else runtime_comp))
         with ExitStack() as ctx:
-            ctx.enter_context(patch.dict(os.environ, self.env | ({'JANGADA_ISOLADO': '1'} if modo == 'isolado' else {}), clear=True))
+            ctx.enter_context(patch.dict(os.environ, env, clear=True))
             for alvo, novo in {
                 'sys.argv': [programa] + ([str(self.p / 'estado')] if programa == 'jangada-retomada' else []), 'os.getuid': lambda: uid,
                 'os.geteuid': lambda: 0 if modo == 'root' else 1000,
                 'pathlib.Path.stat': falso_stat,
                 'pathlib.Path.readlink': falso_link,
-                'pathlib.Path.read_bytes': lambda p: (b'OUTRO=1' if modo == 'outra-sessao' else b'JANGADA_PATH=/falso\0') if str(p).startswith('/proc/') else ler(p),
+                'pathlib.Path.read_bytes': lambda p: environ_proc if str(p).startswith('/proc/') else ler(p),
                 'pathlib.Path.read_text': falso_texto,
                 'os.pidfd_open': abrir_pid,
                 'signal.pidfd_send_signal': matar, 'signal.signal': lambda s, h: self.tratadores.setdefault(s, []).append(h),
-                'socket.socket': lambda *a: SimpleNamespace(bind=lambda *a: None),
                 'select.select': selecionar,
                 'time.sleep': pausar,
                 'time.monotonic': lambda: relogio[0],
+                **({'os.fstat': fstat_custom} if fstat_custom else {}),
             }.items(): ctx.enter_context(patch(alvo, novo))
             ctx.enter_context(redirect_stderr(saida)); ctx.enter_context(redirect_stdout(saida))
             fonte = (REPO / 'bin' / programa).read_text().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
@@ -208,6 +216,99 @@ PY''')
             self.assertNotEqual(rc, 0)
             self.assertIn(mensagem, saida)
             self.assertNotIn('Novo hyprlock em execução.', saida)
+
+    def test_trava_runtime(self):
+        runtime = self.p / 'runtime'
+        rc, _, eventos = self.renovar(anterior=0)
+        self.assertEqual((rc, list(runtime.iterdir())), (0, []))
+        self.assertEqual(eventos, ['getoption', 'eval1', 'getoption', 'kill9', 'dispatch', 'eval0', 'getoption', 'locked'])
+        fd = os.open(runtime, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rc, saida, eventos = self.renovar()
+            self.assertNotEqual(rc, 0)
+            self.assertEqual((eventos, (self.p / 'opcao').read_text(), list(runtime.iterdir())), ([], '0', []))
+            self.assertIn('trava está ocupada', saida)
+        finally:
+            os.close(fd)
+        (self.p / 'link-final').symlink_to(runtime)
+        base = self.p / 'base'; (base / 'sub').mkdir(parents=True); (base / 'sub').chmod(0o700)
+        (self.p / 'link-meio').symlink_to(base)
+        for nome, val in [('ausente', None), ('vazia', ''), ('relativa', 'runtime'),
+                          ('link-final', str(self.p / 'link-final')), ('link-meio', str(self.p / 'link-meio/sub'))]:
+            with self.subTest(ambiente=nome):
+                rc, _, eventos = self.renovar(env_extra={'XDG_RUNTIME_DIR': val})
+                self.assertNotEqual(rc, 0); self.assertEqual(eventos, [])
+        for perm in (0o750, 0o705):
+            pasta = self.p / f'perm-{perm:o}'; pasta.mkdir(); pasta.chmod(perm)
+            rc, saida, eventos = self.renovar(env_extra={'XDG_RUNTIME_DIR': str(pasta)},
+                                              runtime_comp=b'XDG_RUNTIME_DIR=' + os.fsencode(str(pasta)) + b'\0')
+            self.assertNotEqual(rc, 0); self.assertEqual(eventos, []); self.assertIn('permissão', saida)
+        fstat_real = os.fstat
+        for modo_perm in (0o40700, 0o40777):
+            def falso_fstat(d, _m=modo_perm):
+                st = fstat_real(d)
+                return SimpleNamespace(st_uid=os.getuid() + 1, st_mode=_m, st_dev=st.st_dev, st_ino=st.st_ino)
+            rc, saida, eventos = self.renovar(fstat_custom=falso_fstat)
+            self.assertNotEqual(rc, 0); self.assertEqual(eventos, []); self.assertIn('usuário', saida)
+        outro = self.p / 'outro-runtime'; outro.mkdir(); outro.chmod(0o700)
+        b_rt = os.fsencode(str(runtime))
+        for nome, rc_bytes in [
+            ('ausente', b''), ('vazio', b'XDG_RUNTIME_DIR=\0'), ('relativo', b'XDG_RUNTIME_DIR=runtime\0'),
+            ('duplicado', b'XDG_RUNTIME_DIR=' + b_rt + b'\0XDG_RUNTIME_DIR=' + b_rt + b'\0'),
+            ('link-final', b'XDG_RUNTIME_DIR=' + os.fsencode(str(self.p / 'link-final')) + b'\0'),
+            ('link-meio', b'XDG_RUNTIME_DIR=' + os.fsencode(str(self.p / 'link-meio/sub')) + b'\0'),
+            ('divergente', b'XDG_RUNTIME_DIR=' + os.fsencode(str(outro)) + b'\0'),
+        ]:
+            with self.subTest(compositor=nome):
+                rc, _, eventos = self.renovar(runtime_comp=rc_bytes)
+                self.assertNotEqual(rc, 0); self.assertEqual(eventos, [])
+        self.assertEqual((list(runtime.iterdir()), list(outro.iterdir())), ([], []))
+
+    def test_sem_soquete_abstrato(self):
+        runtime = self.p / 'runtime'; runtime.mkdir(exist_ok=True); runtime.chmod(0o700)
+        self.falso('mountpoint', 'exit 1')
+        self.falso('python3', '''shift 2
+exec /usr/bin/python3 -I -c '
+import errno, os, socket, sys
+def bloquear(self, *a):
+    open(os.environ["PASTA"] + "/bind", "w").close()
+    raise OSError(errno.EADDRINUSE, "soquete ocupado")
+socket.socket.bind = bloquear
+sys.argv = ["-"] + sys.argv[1:]
+exec(compile(sys.stdin.read(), "jangada-bloqueio-renovar", "exec"), {"__name__": "__main__"})
+' "$@"''')
+        comp = subprocess.Popen(['/usr/bin/sleep', '30'], env={'JANGADA_PATH': '/falso', 'XDG_RUNTIME_DIR': str(runtime)})
+        self.addCleanup(lambda: (comp.kill(), comp.wait()))
+        self.falso('hyprctl', f'''exec /usr/bin/python3 - "$@" <<'PY'
+import fcntl, json, os, sys
+from pathlib import Path
+p = Path(os.environ['PASTA']); a = sys.argv[1:]
+if a[0] == 'instances':
+    with (p / 'eventos').open('a') as f: f.write('instances\\n')
+    print(json.dumps([{{'pid': {comp.pid}, 'instance': 'falsa'}}])); sys.exit(0)
+fd = os.open(os.environ['XDG_RUNTIME_DIR'], os.O_RDONLY | os.O_DIRECTORY)
+try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); estado = 'livre'
+except BlockingIOError: estado = 'ocupada'
+finally: os.close(fd)
+with (p / 'eventos').open('a') as f: f.write(f'{{a[2]}}:{{estado}}\\n')
+sys.exit(1)
+PY''')
+        (self.p / 'eventos').write_text('')
+        r = subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], env=self.env, capture_output=True, text=True, timeout=5)
+        self.assertFalse((self.p / 'bind').exists(), r.stderr)
+        self.assertNotIn('soquete ocupado', r.stderr)
+        self.assertEqual((self.p / 'eventos').read_text().splitlines(), ['instances', 'getoption:ocupada', 'locked:ocupada'])
+        self.assertEqual(list(runtime.iterdir()), [])
+        (self.p / 'eventos').write_text('')
+        fd = os.open(runtime, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            r = subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], env=self.env, capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(r.returncode, 0); self.assertIn('trava está ocupada', r.stderr)
+            self.assertEqual(((self.p / 'eventos').read_text().splitlines(), list(runtime.iterdir())), ([], []))
+        finally:
+            os.close(fd)
 
     def test_importacao(self):
         (self.p / 'json.py').write_text("open('carregado', 'w').close()\nraise RuntimeError('json da pasta atual')\n")
