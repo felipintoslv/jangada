@@ -44,6 +44,7 @@ from dados import barra, idade, ler_lista, ler_observacao, pasta_sessoes, resumo
 from argparse import Namespace
 
 # O estilo da central pede a Inter, e as medidas esperadas foram tiradas sem ela.
+# Sem Noto Sans Medium, o peso 600 usa Bold e não varia com a versão do fontconfig.
 # O fontconfig lê a variável ao criar a QApplication; os subprocessos a herdam.
 FONTES_SEM_INTER = tempfile.NamedTemporaryFile('w', prefix='jangada-fontes-', suffix='.conf', encoding='utf-8')
 atexit.register(FONTES_SEM_INTER.close)
@@ -56,6 +57,7 @@ FONTES_SEM_INTER.write('''<?xml version="1.0"?>
       <glob>/usr/share/fonts/inter/*</glob>
       <pattern><patelt name="family"><string>Inter</string></patelt></pattern>
       <pattern><patelt name="family"><string>Inter Variable</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Medium</string></patelt></pattern>
     </rejectfont>
   </selectfont>
 </fontconfig>
@@ -106,7 +108,7 @@ def geometria_1200x780(j):
 
 
 # Medidas da Central sem Inter, com o exemplo da prévia em 1200x780.
-GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 51), 'comandos': (533, 20, 542, 51), 'faixa_cotas': (24, 83, 1152, 26), 'resumo': (24, 121, 1152, 50), 'centrais': (24, 183, 1152, 549), 'arvore': (24, 262, 330, 424), 'painel': (366, 262, 798, 470), 'nome': (366, 262, 520, 32), 'ir': (894, 262, 125, 32), 'finalizar': (1027, 262, 137, 32), 'onde_titulo': (366, 338, 80, 20), 'onde_texto': (366, 362, 798, 272), 'caixa': (366, 684, 605, 48), 'copiar': (979, 694, 185, 38), 'ultima': (366, 638, 469, 22), 'contagem': (851, 638, 313, 36), 'cartao_aguardando': (25, 122, 288, 48), 'cartao_trabalhando': (313, 122, 287, 48), 'cartao_interrompido': (600, 122, 288, 48), 'cartao_concluido': (888, 122, 287, 48), 'comando_Atualizar': (533, 26, 84, 38), 'comando_Novo projeto': (625, 26, 112, 38), 'comando_Novo coordenador': (745, 26, 150, 38), 'comando_Nova tarefa': (903, 26, 105, 38), 'comando_Vigia': (1016, 26, 59, 38), 'status': (744, 20), 'situacao': (298, 36), 'aviso': (298, 20), 'onde_em': (338, 20), 'atualizado': (662, 18), 'consultada': (662, 18), 'status_coordenadores': (692, 40)}
+GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 51), 'comandos': (529, 20, 546, 51), 'faixa_cotas': (24, 83, 1152, 26), 'resumo': (24, 121, 1152, 50), 'centrais': (24, 183, 1152, 549), 'arvore': (24, 262, 330, 424), 'painel': (366, 262, 798, 470), 'nome': (366, 262, 520, 32), 'ir': (894, 262, 125, 32), 'finalizar': (1027, 262, 137, 32), 'onde_titulo': (366, 338, 82, 20), 'onde_texto': (366, 362, 798, 272), 'caixa': (366, 684, 599, 48), 'copiar': (973, 694, 191, 38), 'ultima': (366, 638, 469, 22), 'contagem': (851, 638, 313, 36), 'cartao_aguardando': (25, 122, 288, 48), 'cartao_trabalhando': (313, 122, 287, 48), 'cartao_interrompido': (600, 122, 288, 48), 'cartao_concluido': (888, 122, 287, 48), 'comando_Atualizar': (529, 26, 84, 38), 'comando_Novo projeto': (621, 26, 112, 38), 'comando_Novo coordenador': (741, 26, 150, 38), 'comando_Nova tarefa': (899, 26, 109, 38), 'comando_Vigia': (1016, 26, 59, 38), 'status': (744, 20), 'situacao': (298, 36), 'aviso': (298, 20), 'onde_em': (338, 20), 'atualizado': (662, 18), 'consultada': (662, 18), 'status_coordenadores': (692, 40)}
 
 
 def carga(tsv):
