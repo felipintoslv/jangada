@@ -115,6 +115,7 @@ testes/qobine.sh || falha "testes/qobine.sh"
 
 passo "taxas de som e pacotes opcionais"
 testes/som-taxas.sh || falha "testes/som-taxas.sh"
+python3 testes/retomada.py || falha "testes/retomada.py"
 testes/pacotes-opcionais.sh || falha "testes/pacotes-opcionais.sh"
 
 passo "testes de interface: utilitários (rede, bluetooth, snapshot, calendário, importar, mapear)"

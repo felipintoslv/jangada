@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Bloqueio e retomada com programas falsos, sem acesso à sessão gráfica."""
 import json
+import fcntl
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
 import signal
 import subprocess
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -51,17 +51,18 @@ class Retomada(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual((self.p / 'valor').read_text(), '1' if valor is None else valor)
 
-    def renovar(self, modo='', anterior=0, pids='10 9'):
+    def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar'):
         self.env['MODO'] = modo
         (self.p / 'opcao').write_text(str(anterior))
         (self.p / 'pids').write_text(pids)
         (self.p / 'eventos').write_text('')
         self.falso('mountpoint', 'exit ' + ('0' if modo == 'montagem' else '1'))
-        self.falso('pidof', 'cat "$PASTA/pids"; test -s "$PASTA/pids"')
+        self.falso('pidof', '[[ "$MODO" != ausente ]] || exit 1; cat "$PASTA/pids"; test -s "$PASTA/pids"')
         self.falso('hyprctl', '''exec /usr/bin/python3 - "$@" <<'PY'
 import json, os, sys, time
 from pathlib import Path
 p = Path(os.environ['PASTA']); modo = os.environ['MODO']; a = sys.argv[1:]
+if a[0] == 'version': sys.exit(1 if modo == 'ausente' else 0)
 if a[0] == 'instances':
     print(json.dumps([{'pid': 100, 'instance': 'falsa'}] * (0 if modo == 'zero' else 2 if modo == 'duas' else 1)))
     sys.exit(0)
@@ -82,9 +83,17 @@ elif a[0] == 'dispatch':
     if modo == 'erro': sys.exit(1)
     if modo != 'nao-sobe': (p / 'pids').write_text('20 9')
 PY''')
-        stat, ler = Path.stat, Path.read_bytes
+        stat, ler, uid = Path.stat, Path.read_bytes, os.getuid()
+        relogio, amostra = [0], [0]
         def falso_stat(p, *a, **kw):
-            return SimpleNamespace(st_uid=2000 if str(p) == '/proc/9' else 1000) if str(p).startswith('/proc/') else stat(p, *a, **kw)
+            return SimpleNamespace(st_uid=uid + 1 if str(p) == '/proc/9' else uid) if str(p).startswith('/proc/') else stat(p, *a, **kw)
+        def falso_texto(p, **kw):
+            if str(p).startswith('/sys/module/nvidia/'):
+                return '' if modo == 'ausente' else '620.85.02'
+            if str(p).startswith('/proc/'):
+                amostra[0] += 100
+                return '10 (hyprlock) ' + ' '.join(str(amostra[0] if i == 11 else 0) for i in range(20)) if p.name == 'stat' else 'hyprlock'
+            return ler(p).decode()
         def matar(fd, sinal):
             self.assertEqual(sinal, signal.SIGKILL)
             with (self.p / 'eventos').open('a') as f: f.write('kill9\n')
@@ -94,21 +103,24 @@ PY''')
         with ExitStack() as ctx:
             ctx.enter_context(patch.dict(os.environ, self.env | ({'JANGADA_ISOLADO': '1'} if modo == 'isolado' else {}), clear=True))
             for alvo, novo in {
-                'sys.argv': ['jangada-bloqueio-renovar'], 'os.getuid': lambda: 1000,
+                'sys.argv': [programa] + ([str(self.p / 'estado')] if programa == 'jangada-retomada' else []), 'os.getuid': lambda: uid,
                 'os.geteuid': lambda: 0 if modo == 'root' else 1000,
                 'pathlib.Path.stat': falso_stat,
                 'pathlib.Path.read_bytes': lambda p: (b'OUTRO=1' if modo == 'outra-sessao' else b'JANGADA_PATH=/falso\0') if str(p).startswith('/proc/') else ler(p),
-                'pathlib.Path.read_text': lambda p, **kw: 'hyprlock' if str(p).startswith('/proc/') else p.read_bytes().decode(),
+                'pathlib.Path.read_text': falso_texto,
                 'os.pidfd_open': lambda pid: os.open('/dev/null', os.O_RDONLY),
                 'signal.pidfd_send_signal': matar, 'signal.signal': lambda *a: None,
                 'socket.socket': lambda *a: SimpleNamespace(bind=lambda *a: None),
                 'select.select': lambda r, w, x, t: (r if t and modo != 'preso' else [], [], []),
-                'time.sleep': lambda s: None,
+                'time.sleep': lambda s: relogio.__setitem__(0, relogio[0] + s),
+                'time.monotonic': lambda: relogio[0],
             }.items(): ctx.enter_context(patch(alvo, novo))
             ctx.enter_context(redirect_stderr(saida)); ctx.enter_context(redirect_stdout(saida))
-            fonte = (REPO / 'bin/jangada-bloqueio-renovar').read_text().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
-            with self.assertRaises(SystemExit) as fim: exec(compile(fonte, 'renovar', 'exec'), {})
-        return fim.exception.code, saida.getvalue(), (self.p / 'eventos').read_text().splitlines()
+            fonte = (REPO / 'bin' / programa).read_text().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+            codigo = 0
+            try: exec(compile(fonte, programa, 'exec'), {})
+            except SystemExit as fim: codigo = fim.code
+        return codigo, saida.getvalue(), (self.p / 'eventos').read_text().splitlines()
 
     def test_renovar(self):
         for anterior in (0, 1):
@@ -143,6 +155,36 @@ PY''')
         self.falso('hyprctl', "echo '[]'")
         subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], cwd=self.p, env=self.env, capture_output=True)
         self.assertFalse((self.p / 'carregado').exists())
+
+    def test_registro(self):
+        estado = self.p / 'estado'; estado.mkdir()
+        registro = estado / 'retomadas.jsonl'
+        registro.write_text('{}\n' * 350)
+        kernel = self.p / 'kernel'
+        erro = 'Failed to register auto-value-update on pre-wait value for sync FD semaphore surface'
+        kernel.write_text('\n'.join(json.dumps({'MESSAGE': m}) for m in [erro, 'PM: suspend entry (deep)']))
+        self.falso('journalctl', '[[ "$MODO" != ausente ]] || exit 1; cat "$PASTA/kernel"')
+        def rodar(modo=''): return self.renovar(modo, programa='jangada-retomada')[0]
+        self.assertEqual(rodar(), 0)
+        linhas = registro.read_text().splitlines(); dados = [json.loads(l) for l in linhas[-3:]]
+        self.assertEqual(len(linhas), 300)
+        self.assertEqual(set(dados[0]), {'hora', 'segundos_desde_retomada', 'erro_sync_kernel', 'hyprlock_pid', 'hyprlock_cpu_percentual', 'hyprctl_respondeu', 'driver_nvidia'})
+        self.assertEqual([d['segundos_desde_retomada'] for d in dados], [3, 15, 60])
+        self.assertEqual((dados[0]['erro_sync_kernel'], dados[0]['hyprlock_pid'], dados[0]['hyprctl_respondeu'], dados[0]['driver_nvidia']), (True, 10, True, '620.85.02'))
+        self.assertGreater(dados[0]['hyprlock_cpu_percentual'], 0)
+        self.assertEqual(registro.stat().st_mode & 0o777, 0o600)
+        kernel.write_text(json.dumps({'MESSAGE': 'PM: suspend entry (deep)'}) + '\n' + json.dumps({'MESSAGE': erro}))
+        self.assertEqual(rodar(), 0); self.assertFalse(json.loads(registro.read_text().splitlines()[-1])['erro_sync_kernel'])
+        self.assertEqual(rodar('ausente'), 0)
+        self.assertTrue(all(v is None for k, v in json.loads(registro.read_text().splitlines()[-1]).items() if k not in ('hora', 'segundos_desde_retomada')))
+        with (estado / 'retomadas.lock').open() as trava:
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            antes = registro.read_bytes(); self.assertEqual(rodar(), 0); self.assertEqual(registro.read_bytes(), antes)
+        protegido = self.p / 'protegido'; protegido.write_text('intacto')
+        for nome in ('retomadas.jsonl', 'retomadas.lock'):
+            arq = estado / nome; arq.unlink(); arq.symlink_to(protegido)
+            self.assertNotEqual(rodar(), 0); self.assertEqual(protegido.read_text(), 'intacto')
+            arq.unlink()
 
 
 if __name__ == '__main__':

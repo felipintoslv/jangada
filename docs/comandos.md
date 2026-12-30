@@ -48,5 +48,6 @@
 | `jangada-som-taxas` | libera no PipeWire as taxas de 44,1 a 192 kHz, se a lista for a de fábrica; roda no início da sessão. `JANGADA_SOM_TAXAS_NATIVAS=0` desliga. Veja [taxas de som](interface.md#taxas-de-som) |
 | `jangada-menu` | menu central com as ações acima, mais bloquear, suspender, reiniciar, desligar e sair |
 | `jangada-bloqueio-renovar` | substitui uma tela de bloqueio presa, sem destravar a sessão; execute com seu usuário em outro terminal (`Ctrl+Alt+F3`), sem opções |
+| `jangada-retomada` | observa cada retomada aos 3, 15 e 60 segundos e guarda até 300 entradas em `~/.local/state/jangada/retomadas.jsonl`; chamado pelo hypridle, sem opções |
 | `jangada-logo` | mostra o símbolo do jangada com as informações do sistema (fastfetch; neofetch como alternativa) |
 | `jangada-mapear` | inventário da configuração atual da máquina (Hyprland, Noctalia, terminal, agentes), sem alterar nada |

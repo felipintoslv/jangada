@@ -36,6 +36,10 @@ destravar a sessão. Se a nova tela não subir, o bloqueio anterior permanece
 no compositor e você pode repetir o comando. Um aviso em destaque indica
 que não foi possível devolver a opção temporária ao valor anterior.
 
+Após acordar, `jangada-retomada` observa o sistema aos 3, 15 e 60 segundos,
+sem reiniciar programas. O registro fica em `~/.local/state/jangada/retomadas.jsonl`,
+com até 300 entradas; dados indisponíveis aparecem como `null`.
+
 ## Cores e papel de parede
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).

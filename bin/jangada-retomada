@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+exec python3 -I - "$JANGADA_ESTADO" "$@" <<'PY'
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+import fcntl
+import json
+import os
+import stat
+import subprocess
+import sys
+import time
+
+inicio = time.monotonic()
+os.umask(0o077)
+ERRO = 'Failed to register auto-value-update on pre-wait value for sync FD semaphore surface'
+
+def tentar(funcao):
+    try: return funcao()
+    except Exception: return None
+
+def comando(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=2, check=True).stdout
+
+def erro_kernel():
+    encontrou = False
+    for linha in comando('journalctl', '-k', '-b', '--no-pager', '-o', 'json', '--reverse',
+                         '-g', 'PM: suspend entry|' + ERRO).splitlines():
+        mensagem = json.loads(linha)['MESSAGE']
+        if mensagem.startswith('PM: suspend entry'): return encontrou
+        if ERRO in mensagem: encontrou = True
+
+def bloqueio():
+    for pid in map(int, comando('pidof', 'hyprlock').split()):
+        if Path(f'/proc/{pid}').stat().st_uid == os.getuid(): return pid
+
+def cpu(pid):
+    if pid is None: return None
+    campos = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+    return campos[19], int(campos[11]) + int(campos[12])
+
+def respondeu():
+    try: comando('hyprctl', 'version'); return True
+    except subprocess.TimeoutExpired: return False
+    except (OSError, subprocess.SubprocessError): return None
+
+def arquivo(nome):
+    fd = os.open(nome, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=pasta)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        os.close(fd)
+        raise OSError('arquivo de retomadas inseguro')
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, 'r+')
+
+pasta = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+try:
+    if len(sys.argv) != 2: raise ValueError('uso: jangada-retomada, sem opções')
+    # Abre cada componente sem seguir ligações, inclusive a pasta de estado.
+    for parte in Path(os.path.abspath(sys.argv[1])).parts[1:]:
+        try: os.mkdir(parte, 0o700, dir_fd=pasta)
+        except FileExistsError: pass
+        novo = os.open(parte, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pasta)
+        os.close(pasta)
+        pasta = novo
+    info = os.fstat(pasta)
+    if info.st_uid != os.getuid() or info.st_mode & 0o022: raise OSError('pasta de estado insegura')
+    with arquivo('retomadas.lock') as trava:
+        try: fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: sys.exit(0)
+        with arquivo('retomadas.jsonl') as registro:
+            linhas = deque(registro, maxlen=300)
+            for segundo in (3, 15, 60):
+                time.sleep(max(0, inicio + segundo - 1 - time.monotonic()))
+                pid = tentar(bloqueio)
+                antes = tentar(lambda: cpu(pid))
+                medicao = time.monotonic()
+                time.sleep(1)
+                depois = tentar(lambda: cpu(pid))
+                uso = tentar(lambda: round(100 * (depois[1] - antes[1]) / os.sysconf('SC_CLK_TCK') /
+                                          (time.monotonic() - medicao), 2)) if antes and depois and antes[0] == depois[0] else None
+                dados = dict(hora=datetime.now().astimezone().isoformat(),
+                             segundos_desde_retomada=round(time.monotonic() - inicio, 3),
+                             erro_sync_kernel=tentar(erro_kernel), hyprlock_pid=pid,
+                             hyprlock_cpu_percentual=uso, hyprctl_respondeu=respondeu(),
+                             driver_nvidia=tentar(lambda: Path('/sys/module/nvidia/version').read_text().strip() or None))
+                linhas.append(json.dumps(dados, ensure_ascii=False) + '\n')
+                registro.seek(0)
+                registro.writelines(linhas)
+                registro.truncate()
+                registro.flush()
+except (OSError, ValueError) as erro:
+    print(f'jangada-retomada: {erro}', file=sys.stderr)
+    sys.exit(1)
+finally:
+    os.close(pasta)
+PY
