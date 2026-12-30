@@ -23,6 +23,84 @@ CASOS = {
 
 
 class Links(unittest.TestCase):
+    def test_copias_reutilizam_bytes_e_permissoes_sem_alterar_as_existentes(self):
+        for funcao in ('copia_seguranca', 'gravar_configuracao'):
+            with self.subTest(funcao=funcao), tempfile.TemporaryDirectory() as pasta:
+                tmp = Path(pasta)
+                alvo, novo = tmp / 'arquivo', tmp / 'novo'
+                alvo.write_text('A')
+                alvo.chmod(0o640)
+                (tmp / 'arquivo.jangada-link.bak').symlink_to(novo)
+                novo.write_text('A')
+                novo.chmod(0o640)
+                os.link(alvo, tmp / 'arquivo.jangada-inode.bak')
+                comando = ['bash', '-c', 'source "$1"; JANGADA_CONFIG="$5"; date() { echo teste; }; '
+                           'if [[ $2 == gravar_configuracao ]]; then gravar_configuracao "$3" "$4"; '
+                           'else copia_seguranca "$4"; fi', 'teste',
+                           str(REPO / 'install/lib.sh'), funcao, str(novo), str(alvo), pasta]
+                env = dict(os.environ, XDG_CONFIG_HOME=pasta, JANGADA_SIMULAR='0')
+                def estado():
+                    return {p.name: (p.lstat().st_ino, p.lstat().st_mode, p.lstat().st_mtime_ns,
+                                     os.readlink(p) if p.is_symlink() else p.read_bytes())
+                            for p in tmp.glob('*.bak')}
+                for conteudo, modo, quantidade in (('A', 0o640, 1), ('A', 0o640, 1),
+                                                    ('B', 0o640, 2), ('A', 0o640, 2),
+                                                    ('C', 0o640, 3), ('A', 0o600, 4)):
+                    alvo.write_text(conteudo)
+                    alvo.chmod(modo)
+                    antes = estado()
+                    r = subprocess.run(comando, env=env, capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    depois = estado()
+                    self.assertTrue(all(depois[n] == valor for n, valor in antes.items()))
+                    copias = [p for p in tmp.glob('*.bak') if p.name not in
+                              ('arquivo.jangada-link.bak', 'arquivo.jangada-inode.bak')]
+                    self.assertEqual(len(copias), quantidade)
+                    self.assertTrue(any(p.read_text() == conteudo and p.stat().st_mode & 0o7777 == modo
+                                        for p in copias))
+                    if len(antes) == len(depois):
+                        self.assertIn('cópia de segurança já existente:', r.stdout)
+                alvo.write_text('conteúdo ainda sem cópia')
+                antes = (estado(), alvo.read_bytes(), set(tmp.iterdir()))
+                r = subprocess.run(comando, env=dict(env, JANGADA_SIMULAR='1'), capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual((estado(), alvo.read_bytes(), set(tmp.iterdir())), antes)
+
+    def test_reserva_invalida_recusada_mesmo_com_copia_igual(self):
+        for tipo in ('link', 'diretorio'):
+            with self.subTest(tipo=tipo), tempfile.TemporaryDirectory() as pasta:
+                tmp = Path(pasta)
+                alvo, novo = tmp / 'arquivo', tmp / 'novo'
+                alvo.write_text('A')
+                novo.write_text('B')
+                shutil.copy2(alvo, tmp / 'arquivo.jangada-igual.bak')
+                reserva = tmp / 'arquivo.jangada-teste.bak'
+                reserva.symlink_to(novo) if tipo == 'link' else reserva.mkdir()
+                antes = set(tmp.iterdir())
+                r = subprocess.run(['bash', '-c', 'source "$1"; JANGADA_CONFIG="$4"; '
+                                    'date() { echo teste; }; gravar_configuracao "$2" "$3"',
+                                    'teste', str(REPO / 'install/lib.sh'), str(novo), str(alvo), pasta],
+                                   env=dict(os.environ, JANGADA_SIMULAR='0'), capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual((alvo.read_text(), novo.read_text(), set(tmp.iterdir())), ('A', 'B', antes))
+
+    def test_original_simbolico_continua_copiado_como_link(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            tmp = Path(pasta)
+            original, alvo = tmp / 'original', tmp / 'atalho'
+            original.write_text('A')
+            alvo.symlink_to(original)
+            shutil.copy2(original, tmp / 'atalho.jangada-igual.bak')
+            r = subprocess.run(['bash', '-c', 'source "$1"; date() { echo teste; }; '
+                                'copia_seguranca "$2"; copia_seguranca "$2"',
+                                'teste', str(REPO / 'install/lib.sh'), str(alvo)],
+                               env=dict(os.environ, JANGADA_SIMULAR='0'), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            copias = list(tmp.glob('atalho.jangada-*.bak'))
+            self.assertEqual(len(copias), 3)
+            self.assertEqual(sum(p.is_symlink() and os.readlink(p) == str(original) for p in copias), 2)
+            self.assertEqual(original.read_text(), 'A')
+
     def conferir(self, nome, antes, tipo, modo='--arquivos'):
         with tempfile.TemporaryDirectory() as pasta:
             tmp = Path(pasta)

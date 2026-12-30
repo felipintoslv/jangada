@@ -31,6 +31,9 @@ instalação nova.
 Para regravar arquivos pessoais da configuração, use `gravar_configuracao
 ORIGEM DESTINO`. Ela recusa destinos resolvidos fora de `JANGADA_CONFIG`,
 faz cópia do conteúdo e grava atomicamente. Links internos continuam válidos.
+Uma cópia comum já existente, com bytes e permissões iguais e inode diferente,
+é reutilizada. Links com nome de cópia não contam. Cópias existentes são
+preservadas; conteúdos diferentes no mesmo segundo recebem nomes próprios.
 Retorna 2 para destino externo e 1 para falhas de gravação. As migrações
 ignoram apenas o retorno 2, para não impedir as seguintes. O `jangada-vidro`
 continua nos demais arquivos. Na chamada direta, termina com erro se algum

@@ -59,15 +59,34 @@ confirmar() {
   [[ "${resposta,,}" == s* ]]
 }
 
-# Cria cópia de segurança com data ao lado do arquivo, se ele existir.
+# Só uma cópia independente, com os mesmos bytes e permissões, serve de reserva.
+copia_igual_existente() {
+  local arquivo="$1" copia permissoes
+  [[ -f "$arquivo" && ! -L "$arquivo" ]] || return 1
+  permissoes="$(stat -c %a -- "$arquivo")" || return 1
+  for copia in "$arquivo".jangada-*.bak; do
+    [[ -f "$copia" && ! -L "$copia" && ! "$copia" -ef "$arquivo" ]] || continue
+    if [[ "$(stat -c %a -- "$copia")" == "$permissoes" ]] && cmp -s -- "$arquivo" "$copia"; then
+      info "cópia de segurança já existente: $copia"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Cria cópia com data ao lado do arquivo, sem substituir uma reserva existente.
 copia_seguranca() {
   local arquivo="$1" destino
   [[ -e "$arquivo" ]] || return 0
   destino="$arquivo.jangada-$(date +%Y%m%d-%H%M%S).bak"
+  copia_igual_existente "$arquivo" && return 0
+  while [[ -e "$destino" || -L "$destino" ]]; do
+    destino="${destino%.bak}-$RANDOM.bak"
+  done
   if [[ -w "$(dirname "$arquivo")" ]]; then
-    executar cp -a "$arquivo" "$destino" || return 1
+    executar cp -aT --update=none-fail -- "$arquivo" "$destino" || return 1
   else
-    como_root cp -a "$arquivo" "$destino" || return 1
+    como_root cp -aT --update=none-fail -- "$arquivo" "$destino" || return 1
   fi
   info "cópia de segurança: $destino"
 }
@@ -91,7 +110,7 @@ gravar_atomico() {
 
 # Retorna 2 para destino externo e 1 para falha; a cópia guarda conteúdo, não o link.
 gravar_configuracao() {
-  local origem="$1" alvo="$2" real raiz reserva extra
+  local origem="$1" alvo="$2" real raiz reserva
   if ! real="$(realpath -m -- "$alvo")" || ! raiz="$(realpath -m -- "$JANGADA_CONFIG")"; then
     aviso "não consegui resolver $alvo; nada mudou"
     return 1
@@ -100,17 +119,12 @@ gravar_configuracao() {
     aviso "$alvo leva a $real, fora de $JANGADA_CONFIG, e nada mudou"
     return 2
   fi
-  # A geração do tema pode ter criado a cópia no mesmo segundo.
   reserva="$real.jangada-$(date +%Y%m%d-%H%M%S).bak"
-  if [[ -L "$reserva" ]]; then
-    aviso "$reserva é link simbólico; nada mudou"
+  if [[ -L "$reserva" || ( -e "$reserva" && ! -f "$reserva" ) ]]; then
+    aviso "destino de cópia de segurança inválido: $reserva; nada mudou"
     return 1
   fi
   executar mkdir -p "$(dirname "$real")" || return 1
-  if ! simulando && [[ -e "$reserva" ]]; then
-    extra="$(executar mktemp "${reserva%.bak}-XXXXXX.bak")" || return 1
-    executar cp -a "$reserva" "$extra" || return 1
-  fi
   copia_seguranca "$real" || return 1
   executar gravar_atomico "$origem" "$real" || return 1
 }

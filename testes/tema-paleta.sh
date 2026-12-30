@@ -404,6 +404,22 @@ print(f'20261129-1200{numero:02d}')
         self.assertEqual(novas[0].read_text(), 'conteúdo posterior')
         self.assertNotEqual(novas[0].stat().st_ino, copia.stat().st_ino)
 
+    def test_reutiliza_conteudo_anterior_e_confere_permissoes(self):
+        alvo = self.config / DESTINOS[0]
+        for conteudo, modo, quantidade in (('A', 0o644, 1), ('A', 0o644, 1),
+                                            ('B', 0o644, 2), ('A', 0o644, 2), ('A', 0o600, 3)):
+            alvo.write_text(conteudo)
+            alvo.chmod(modo)
+            anteriores = {p: (p.read_bytes(), p.stat()) for p in alvo.parent.glob(alvo.name + '.jangada-*.bak')}
+            r = self.executar('paleta', 'crepusculo')
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            copias = list(alvo.parent.glob(alvo.name + '.jangada-*.bak'))
+            self.assertEqual(len(copias), quantidade)
+            self.assertTrue(any(p.read_text() == conteudo and p.stat().st_mode & 0o7777 == modo for p in copias))
+            for p, (dados, estado) in anteriores.items():
+                self.assertEqual((p.read_bytes(), p.stat().st_ino, p.stat().st_mode, p.stat().st_mtime_ns),
+                                 (dados, estado.st_ino, estado.st_mode, estado.st_mtime_ns))
+
     def test_publicacao_da_copia_nao_sobrescreve_colisao(self):
         sentinela = self.raiz / 'registro-concorrente'
         sentinela.write_text('registro anterior')
@@ -466,9 +482,16 @@ print(f'20261129-1200{numero:02d}')
                 for relativo in ('jangada.conf', 'hyprlock/papeis.conf', 'waybar/style.css'):
                     self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
                 self.assertFalse(list(estilo.parent.glob('style.css.jangada-*')))
-                novos = set(self.arvore(self.config)) - set(antes)
-                self.assertEqual(len(novos), len(DESTINOS))
+                depois = self.arvore(self.config)
+                novos = set(depois) - set(antes)
+                self.assertLessEqual(len(novos), len(DESTINOS))
                 self.assertTrue(all(nome.endswith('.bak') for nome in novos))
+                for relativo in DESTINOS:
+                    self.assertTrue(any(dados == antes[relativo] for nome, dados in depois.items()
+                                        if nome.startswith(relativo + '.jangada-') and nome.endswith('.bak')))
+                for nome in antes:
+                    if nome.endswith('.bak'):
+                        self.assertEqual(depois[nome], antes[nome])
                 self.conferir_limpeza()
 
     def test_vidro_invalido_recusado_sem_publicar(self):

@@ -269,6 +269,7 @@ if (( modo_paleta )); then
     if [[ -L "$reserva" || ( -e "$reserva" && ! -f "$reserva" ) ]]; then
       morrer "destino de cópia de segurança inválido: $reserva"
     fi
+    copia_igual_existente "$arquivo" && return 0
     temporario="$(mktemp "$arquivo.jangada-XXXXXX")"
     [[ ! -f "$reserva" ]] || reserva="$temporario.bak"
     # ln publica o conteúdo completo no mesmo sistema de arquivos, sem substituir.
