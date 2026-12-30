@@ -4448,6 +4448,7 @@ while not (pasta / 'parar-clientes').exists():
 
     def test_provedor_unico_com_titulo_longo_desenha_aviso_integral_sem_corte(self):
         from PyQt6.QtGui import QFontMetrics
+        from PyQt6.QtWidgets import QStyleOptionViewItem
         from visual.fichas import ESTADOS, contraste
         j = self.janela
         titulo_longo = ('Ajustar toda a validação da entrega com título extenso que excede uma linha ' * 2).strip()
@@ -4459,38 +4460,79 @@ while not (pasta / 'parar-clientes').exists():
         item_aviso = j.itens['projeto--um']
         item_comum = j.itens['projeto--dois']
         delegado = j.lista.itemDelegate()
+        metrica1 = QFontMetrics(j.lista.font())
+        metrica2 = QFontMetrics(delegado.menor(j.lista.font()))
+
+        def conferir_item(item, modo='dark', exigir_ultima_linha=False):
+            indice = j.lista.indexFromItem(item, 0)
+            rect = j.lista.visualItemRect(item)
+            largura_real = rect.width() - 18
+            self.assertEqual(delegado.largura_texto(QStyleOptionViewItem(), indice), largura_real)
+            caixa = metrica2.boundingRect(0, 0, largura_real, 10000, delegado.FLAGS_AVISO, aviso)
+            minimo = 2 * delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3 + caixa.height()
+            self.assertEqual(rect.height(), minimo)
+            if exigir_ultima_linha:
+                cor_aviso = ESTADOS[modo]['Bloqueada']
+                fundo = (aparencia.cores_interacao(j.fichas[modo], modo)['selecionado']
+                         if item.isSelected() else j.fichas[modo]['superficie'])
+                escala = j.lista.viewport().devicePixelRatioF()
+                imagem = j.lista.viewport().grab().toImage()
+                y_aviso = rect.top() + delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3
+                y_fim = rect.bottom() - delegado.MARGEM
+                y_ultima = max(y_aviso, y_fim - metrica2.lineSpacing())
+                x_ini, x_fim = round((rect.left() + 10) * escala), round((rect.right() - 8) * escala)
+                achou_cor = any(
+                    imagem.pixelColor(px, py).name() == cor_aviso
+                    for px in range(x_ini, x_fim)
+                    for py in range(round(y_aviso * escala), round(y_fim * escala)))
+                achou_ultima = any(
+                    imagem.pixelColor(px, py).name() != fundo
+                    for px in range(x_ini, x_fim)
+                    for py in range(round(y_ultima * escala), round(y_fim * escala)))
+                self.assertTrue(achou_cor)
+                self.assertTrue(achou_ultima)
+            return rect
+
         for largura, altura in ((1200, 780), (700, 460)):
-            for indice, modo in enumerate(('dark', 'light')):
+            for indice_modo, modo in enumerate(('dark', 'light')):
                 with self.subTest(largura=largura, modo=modo):
                     j.resize(largura, altura)
-                    j.modo.setCurrentIndex(indice)
+                    j.modo.setCurrentIndex(indice_modo)
                     j.exibir_detalhe(False)
                     j.lista.setCurrentItem(item_aviso)
                     assentar()
                     self.assertEqual(item_aviso.text(0), titulo_longo)
                     self.assertEqual(item_aviso.data(0, janela.PAPEL_AVISO), aviso)
                     self.assertIn(aviso, item_aviso.data(0, Qt.ItemDataRole.AccessibleDescriptionRole))
-                    rect_aviso = j.lista.visualItemRect(item_aviso)
+                    rect_aviso = conferir_item(item_aviso, modo, exigir_ultima_linha=True)
                     rect_comum = j.lista.visualItemRect(item_comum)
                     self.assertGreater(rect_aviso.height(), rect_comum.height())
-                    metrica1 = QFontMetrics(j.lista.font())
-                    metrica2 = QFontMetrics(delegado.menor(j.lista.font()))
-                    caixa = metrica2.boundingRect(0, 0, max(rect_aviso.width() - 18, 80), 10000,
-                                                  delegado.FLAGS_AVISO, aviso)
-                    minimo = 2 * delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3 + caixa.height()
-                    self.assertGreaterEqual(rect_aviso.height(), minimo)
                     cor_aviso = ESTADOS[modo]['Bloqueada']
                     cores = j.fichas[modo]
                     fundo_sel = aparencia.cores_interacao(cores, modo)['selecionado']
                     for fundo in (cores['superficie'], cores['superficie_elevada'], fundo_sel):
                         self.assertGreaterEqual(contraste(cor_aviso, fundo), 4.5)
-                    escala = j.lista.viewport().devicePixelRatioF()
-                    y_aviso = rect_aviso.top() + delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3
-                    imagem = j.lista.viewport().grab().toImage()
-                    achou = any(imagem.pixelColor(px, py).name() == cor_aviso
-                                for px in range(round(rect_aviso.left() * escala), round(rect_aviso.right() * escala))
-                                for py in range(round(y_aviso * escala), round(rect_aviso.bottom() * escala)))
-                    self.assertTrue(achou)
+
+        # Variação pixel a pixel em faixa de 70 px: largura_texto e altura acompanham visualItemRect sem corte.
+        j.modo.setCurrentIndex(0)
+        for largura in range(700, 770):
+            j.resize(largura, 460)
+            j.exibir_detalhe(False)
+            assentar()
+            conferir_item(item_aviso)
+
+        # Com barra de rolagem vertical visível: largura_texto desconta a barra e pinta a última linha sem corte.
+        base = j.sessoes['projeto--um']
+        lote = {'projeto--um': base}
+        for n in range(25):
+            nome = f'projeto--extra{n}'
+            lote[nome] = janela.replace(base, nome=nome, estado='trabalhando', tarefa=f'Tarefa {n}', aviso='')
+        j.mostrar(lote)
+        j.resize(700, 460)
+        j.exibir_detalhe(False)
+        assentar()
+        self.assertTrue(j.lista.verticalScrollBar().isVisible())
+        conferir_item(j.itens['projeto--um'], 'dark', exigir_ultima_linha=True)
 
     def test_status_rodape_com_erro_longo_em_700x460_nao_comprime_abas(self):
         j = self.janela
