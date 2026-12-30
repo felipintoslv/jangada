@@ -93,12 +93,11 @@ def geometria_1200x780(j):
         return (ponto.x(), ponto.y(), peca.width(), peca.height())
     inteiras = {'cabecalho': j.cabecalho, 'marca': j.marca, 'barra_abas': j.barra_abas,
                 'comandos': j.comandos, 'mais_comandos': j.mais_comandos, 'nova': j.nova,
-                'centrais': j.centrais, 'faixa_cotas': j.faixa_cotas,
-                'arvore': coluna.arvore, 'painel': coluna.painel,
+                'centrais': j.centrais, 'arvore': coluna.arvore, 'painel': coluna.painel,
                 'nome': coluna.nome, 'ir': coluna.ir, 'finalizar': coluna.finalizar,
                 'onde_titulo': coluna.onde_titulo, 'onde_texto': coluna.onde_texto, 'caixa': coluna.caixa,
                 'copiar': coluna.copiar, 'ultima': coluna.ultima, 'contagem': coluna.contagem}
-    verticais = {'status': j.status, 'situacao': coluna.situacao, 'aviso': coluna.aviso,
+    verticais = {'faixa_cotas': j.faixa_cotas, 'status': j.status, 'situacao': coluna.situacao, 'aviso': coluna.aviso,
                  'onde_em': coluna.onde_em, 'atualizado': coluna.atualizado, 'consultada': coluna.consultada,
                  'status_coordenadores': coluna.status}
     medidas = {nome: caixa(peca) for nome, peca in inteiras.items()}
@@ -107,7 +106,7 @@ def geometria_1200x780(j):
 
 
 # Medidas da Central sem Inter, com o exemplo da prévia em 1200x780.
-GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 50), 'marca': (24, 24, 40, 40), 'barra_abas': (371, 27, 301, 42), 'comandos': (978, 20, 198, 49), 'mais_comandos': (978, 22, 81, 41), 'nova': (1067, 23, 109, 38), 'centrais': (24, 82, 1152, 635), 'faixa_cotas': (24, 742, 997, 22), 'arvore': (24, 122, 330, 549), 'painel': (366, 122, 798, 595), 'nome': (366, 122, 520, 32), 'ir': (894, 122, 125, 32), 'finalizar': (1027, 122, 137, 32), 'onde_titulo': (366, 198, 82, 20), 'onde_texto': (366, 222, 798, 397), 'caixa': (366, 669, 599, 48), 'copiar': (973, 679, 191, 38), 'ultima': (366, 623, 469, 22), 'contagem': (851, 623, 313, 36), 'status': (742, 22), 'situacao': (158, 36), 'aviso': (158, 20), 'onde_em': (198, 20), 'atualizado': (647, 18), 'consultada': (647, 18), 'status_coordenadores': (677, 40)}
+GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 50), 'marca': (24, 24, 40, 40), 'barra_abas': (371, 27, 301, 42), 'comandos': (978, 20, 198, 49), 'mais_comandos': (978, 22, 81, 41), 'nova': (1067, 23, 109, 38), 'centrais': (24, 82, 1152, 635), 'arvore': (24, 122, 330, 549), 'painel': (366, 122, 798, 595), 'nome': (366, 122, 520, 32), 'ir': (894, 122, 125, 32), 'finalizar': (1027, 122, 137, 32), 'onde_titulo': (366, 198, 82, 20), 'onde_texto': (366, 222, 798, 397), 'caixa': (366, 669, 599, 48), 'copiar': (973, 679, 191, 38), 'ultima': (366, 623, 469, 22), 'contagem': (851, 623, 313, 36), 'faixa_cotas': (742, 22), 'status': (742, 22), 'situacao': (158, 36), 'aviso': (158, 20), 'onde_em': (198, 20), 'atualizado': (647, 18), 'consultada': (647, 18), 'status_coordenadores': (677, 40)}
 
 
 def carga(tsv):
@@ -4402,7 +4401,9 @@ while not (pasta / 'parar-clientes').exists():
     def test_provedor_unico_na_lista_no_detalhe_e_na_barra(self):
         j = self.janela
         item = j.itens['projeto--um']
-        antes = (item.text(0), item.text(2), item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText())
+        antes = (item.text(0), item.data(0, janela.PAPEL_LINHA2), item.data(0, janela.PAPEL_AVISO),
+                 item.parent().text(0), item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole),
+                 item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText())
         self.assertNotIn('provedor único', ' '.join(antes))
         args = Namespace(real=True, jangada=self.raiz, estado=self.estado)
         barra_antes = barra(args)['tooltip']
@@ -4416,14 +4417,21 @@ while not (pasta / 'parar-clientes').exists():
                 self.marcar_lista(situacao)
                 item = j.itens['projeto--um']
                 self.assertEqual(j.sessoes['projeto--um'].aviso, aviso)
-                self.assertEqual(item.text(0), f'{antes[0]} · {aviso}')
-                self.assertEqual(item.text(2), antes[1])
+                self.assertEqual(item.text(0), antes[0])
+                self.assertEqual(item.data(0, janela.PAPEL_LINHA2), antes[1])
+                self.assertEqual(item.data(0, janela.PAPEL_AVISO), aviso)
+                self.assertEqual(item.parent().text(0), antes[3])
+                self.assertEqual(item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole), f'{antes[1]} · {aviso}')
                 self.assertIn(janela.html.escape(aviso), item.toolTip(0))
                 self.assertNotIn('<b>desligado', item.toolTip(0))
-                self.assertEqual(j.situacao.text(), f'{antes[3]}\n{aviso}')
+                self.assertEqual(j.situacao.text(), f'{antes[6]}\n{aviso}')
                 self.assertIn(f'\nAviso: {aviso}\nProjeto: ', j.detalhes.toPlainText())
                 self.assertEqual(j.sessoes['projeto--dois'].aviso, '')
-                self.assertNotIn('provedor único', j.itens['projeto--dois'].text(0) + j.itens['projeto--dois'].toolTip(0))
+                outro = j.itens['projeto--dois']
+                self.assertEqual(outro.data(0, janela.PAPEL_AVISO), '')
+                self.assertNotIn('provedor único',
+                                 outro.text(0) + (outro.data(0, Qt.ItemDataRole.AccessibleDescriptionRole) or '')
+                                 + outro.toolTip(0))
                 dica = barra(args)['tooltip'].splitlines()
                 self.assertEqual(len(dica), len(barra_antes.splitlines()))
                 self.assertEqual(sum(janela.html.escape(aviso) in linha for linha in dica), 1)
@@ -4433,8 +4441,82 @@ while not (pasta / 'parar-clientes').exists():
         j.atualizar()
         self.esperar_consulta()
         item = j.itens['projeto--um']
-        self.assertEqual((item.text(0), item.text(2), item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText()), antes)
+        self.assertEqual((item.text(0), item.data(0, janela.PAPEL_LINHA2), item.data(0, janela.PAPEL_AVISO),
+                          item.parent().text(0), item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole),
+                          item.toolTip(0), j.situacao.text(), j.detalhes.toPlainText()), antes)
         self.assertEqual(barra(args)['tooltip'], barra_antes)
+
+    def test_provedor_unico_com_titulo_longo_desenha_aviso_integral_sem_corte(self):
+        from PyQt6.QtGui import QFontMetrics
+        from visual.fichas import ESTADOS, contraste
+        j = self.janela
+        titulo_longo = ('Ajustar toda a validação da entrega com título extenso que excede uma linha ' * 2).strip()
+        motivo = 'motivo detalhado do modo provedor único para conferir quebra integral em várias linhas sem corte'
+        aviso = f'provedor único: não vale mais ({motivo})'
+        (self.raiz / 'apresentacao.json').write_text(json.dumps({'tarefa': titulo_longo, 'raiz': '/tmp/projeto'}))
+        self.marcar_lista(self.unico(vale=False, motivo=motivo))
+        j.show()
+        item_aviso = j.itens['projeto--um']
+        item_comum = j.itens['projeto--dois']
+        delegado = j.lista.itemDelegate()
+        for largura, altura in ((1200, 780), (700, 460)):
+            for indice, modo in enumerate(('dark', 'light')):
+                with self.subTest(largura=largura, modo=modo):
+                    j.resize(largura, altura)
+                    j.modo.setCurrentIndex(indice)
+                    j.exibir_detalhe(False)
+                    j.lista.setCurrentItem(item_aviso)
+                    assentar()
+                    self.assertEqual(item_aviso.text(0), titulo_longo)
+                    self.assertEqual(item_aviso.data(0, janela.PAPEL_AVISO), aviso)
+                    self.assertIn(aviso, item_aviso.data(0, Qt.ItemDataRole.AccessibleDescriptionRole))
+                    rect_aviso = j.lista.visualItemRect(item_aviso)
+                    rect_comum = j.lista.visualItemRect(item_comum)
+                    self.assertGreater(rect_aviso.height(), rect_comum.height())
+                    metrica1 = QFontMetrics(j.lista.font())
+                    metrica2 = QFontMetrics(delegado.menor(j.lista.font()))
+                    caixa = metrica2.boundingRect(0, 0, max(rect_aviso.width() - 18, 80), 10000,
+                                                  delegado.FLAGS_AVISO, aviso)
+                    minimo = 2 * delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3 + caixa.height()
+                    self.assertGreaterEqual(rect_aviso.height(), minimo)
+                    cor_aviso = ESTADOS[modo]['Bloqueada']
+                    cores = j.fichas[modo]
+                    fundo_sel = aparencia.cores_interacao(cores, modo)['selecionado']
+                    for fundo in (cores['superficie'], cores['superficie_elevada'], fundo_sel):
+                        self.assertGreaterEqual(contraste(cor_aviso, fundo), 4.5)
+                    escala = j.lista.viewport().devicePixelRatioF()
+                    y_aviso = rect_aviso.top() + delegado.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing() + 3
+                    imagem = j.lista.viewport().grab().toImage()
+                    achou = any(imagem.pixelColor(px, py).name() == cor_aviso
+                                for px in range(round(rect_aviso.left() * escala), round(rect_aviso.right() * escala))
+                                for py in range(round(y_aviso * escala), round(rect_aviso.bottom() * escala)))
+                    self.assertTrue(achou)
+
+    def test_status_rodape_com_erro_longo_em_700x460_nao_comprime_abas(self):
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        assentar()
+        altura_centrais_antes = j.centrais.height()
+        detalhe = '<b>erro & <script></b> ' + ('x' * 480)
+        self.comando.write_text(f"#!/usr/bin/env python3\nimport sys\nsys.stderr.write({detalhe!r})\nsys.exit(1)\n")
+        j.atualizar()
+        self.esperar_consulta()
+        assentar()
+        self.assertIn(detalhe[:450], j.status.text())
+        self.assertEqual(j.status.accessibleDescription(), j.status.text())
+        visivel = j.status.texto_visivel()
+        self.assertTrue(visivel.endswith('…'))
+        self.assertLessEqual(j.status.fontMetrics().horizontalAdvance(visivel), j.status.contentsRect().width())
+        self.assertIn('&lt;script&gt;', j.status.toolTip())
+        self.assertNotIn('<script>', j.status.toolTip())
+        documento = QTextDocument()
+        documento.setHtml(j.status.toolTip())
+        self.assertEqual(documento.toPlainText(), j.status.text())
+        self.assertLessEqual(j.status.height(), j.status.fontMetrics().lineSpacing() + 12)
+        self.assertEqual(j.centrais.height(), altura_centrais_antes)
+        self.assertGreaterEqual(j.centrais.height(), 340)
+        self.assertGreaterEqual(j.faixa_cotas.width(), 200)
 
     def test_json_invalido_versao_tipos_e_campos_ausentes(self):
         original = json.loads(self.lista.read_text())
