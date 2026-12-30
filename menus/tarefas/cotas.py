@@ -319,9 +319,9 @@ def variantes(cotas, motivo='', consultando=False):
         + sum(not e.grupos and e.motivo != NAO_MEDIDO for e in entradas)
     breve = [minimo] + ([[(f'{faltam} sem dado', False)]] if faltam else []) + lido + [[('detalhes na dica', False)]]
     inicio = [('Cotas: ', False)]
-    formas = [completa + lido + comando]
+    formas = [completa + lido + comando, completa + lido]
     if resumo is not None:
-        formas += [resumo + lido + comando, resumo + lido + ponteiro]
+        formas += [resumo + lido + comando, resumo + lido + ponteiro, resumo + lido]
     formas.append(breve)
     candidatas = [inicio + _juntar(partes, ' · ') for partes in formas]
     vistas, resultado = set(), []
@@ -349,7 +349,7 @@ def html_de(pecas, cor):
 class FaixaCotas(QLabel):
     """Cotas em uma linha, com o texto completo e o comando de atualização na dica."""
 
-    PADDING = 28  # padding horizontal e borda esquerda do estilo
+    PADDING = 4  # folga mínima dentro de contentsRect
 
     def __init__(self):
         super().__init__()
@@ -374,7 +374,7 @@ class FaixaCotas(QLabel):
         self.ajustar(True)
 
     def largura_util(self):
-        return int((max(self.width(), 1) - self.PADDING) * .95)
+        return int(max(self.contentsRect().width() - self.PADDING, 1) * .95)
 
     def escolher(self):
         metrica = self.fontMetrics()

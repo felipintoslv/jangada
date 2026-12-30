@@ -49,8 +49,8 @@ def cores_interacao(c, modo):
     hover = tingir(c['primaria'], c['texto_primario'], (c['texto_primario'],), .08)
     destrutivo = tingir(c['superficie'], falha, (falha,), .12)
     destrutivo_hover = tingir(c['superficie'], falha, (falha,), .18)
-    selecionado = tingir(c['superficie'], c['superficie_elevada'],
-                         (c['primaria'], c['texto'], *ESTADOS[modo].values()), 1)
+    selecionado = tingir(c['superficie'], misturar(c['superficie_elevada'], c['primaria'], .16),
+                         (c['primaria'], c['texto'], c['texto_suave'], *ESTADOS[modo].values()), 1)
     return dict(hover=hover, destrutivo=destrutivo, destrutivo_hover=destrutivo_hover,
                 selecionado=selecionado, linha=misturar(c['superficie'], c['texto'], .22),
                 contorno=contorno(c),
@@ -67,6 +67,8 @@ def cores_interacao(c, modo):
                        'suave_elevado': (c['texto_suave'], c['superficie_elevada']),
                        'aba': (c['primaria'], c['superficie']),
                        'selecionado': (c['primaria'], selecionado),
+                       'selecionado_texto': (c['texto'], selecionado),
+                       'selecionado_suave': (c['texto_suave'], selecionado),
                        **{f'selecionado_{nome}': (cor, selecionado)
                           for nome, cor in ESTADOS[modo].items()},
                        **{f'estado_{nome}': (cor, c['superficie_elevada'])
