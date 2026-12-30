@@ -29,6 +29,13 @@ A hipótese é uma trava na sincronização explícita do driver: no relato
 NVIDIA/open-gpu-kernel-modules #1586, sobre hibernação, houve um ciclo sem
 erro com a variável e erro em três de quatro sem ela.
 
+Se a tela de bloqueio ficar presa, pressione `Ctrl+Alt+F3`, entre com seu
+usuário e rode `jangada-bloqueio-renovar`, sem `sudo`. Volte à sessão gráfica
+com `Ctrl+Alt` e a tecla de função dela. O comando substitui o hyprlock sem
+destravar a sessão. Se a nova tela não subir, o bloqueio anterior permanece
+no compositor e você pode repetir o comando. Um aviso em destaque indica
+que não foi possível devolver a opção temporária ao valor anterior.
+
 ## Cores e papel de parede
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec python3 - "$@" <<'PY'
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+def executar(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=2, check=True).stdout
+
+def pids():
+    r = subprocess.run(['pidof', 'hyprlock'], capture_output=True, text=True, timeout=2)
+    if r.returncode not in (0, 1):
+        raise RuntimeError('não foi possível consultar o hyprlock')
+    encontrados = []
+    for pid in map(int, r.stdout.split()):
+        proc = Path(f'/proc/{pid}')
+        try:
+            if proc.stat().st_uid == os.getuid() and (proc / 'comm').read_text().strip() == 'hyprlock':
+                encontrados.append(pid)
+        except FileNotFoundError:
+            pass
+    return encontrados
+
+def ctl(*args):
+    return executar('hyprctl', '-i', instancia, *args)
+
+def opcao():
+    valor = json.loads(ctl('getoption', 'misc:allow_session_lock_restore', '-j'))['int']
+    if type(valor) is not int or valor not in (0, 1):
+        raise RuntimeError('valor da opção de restauração inválido')
+    return valor
+
+def definir(valor):
+    ctl('eval', 'hl.config({ misc = { allow_session_lock_restore = ' + ('true' if valor else 'false') + ' } })')
+    if opcao() != valor:
+        raise RuntimeError('o compositor não confirmou a opção de restauração')
+
+anterior = None
+descritores = []
+havia = False
+codigo = 1
+try:
+    if len(sys.argv) != 1:
+        raise RuntimeError('uso: jangada-bloqueio-renovar, sem opções')
+    if os.environ.get('JANGADA_ISOLADO') or any(subprocess.run(
+            ['mountpoint', '-q', p]).returncode == 0
+            for p in ('/tmp/.jangada-isolado', '/tmp/.jangada-sem-autoridade')):
+        raise RuntimeError('use um terminal externo ao agente isolado')
+    if os.geteuid() == 0:
+        raise RuntimeError('não execute como root; entre com seu usuário')
+    trava = socket.socket(socket.AF_UNIX)
+    trava.bind('\0jangada-bloqueio-renovar-' + str(os.getuid()))
+    instancias = [i for i in json.loads(executar('hyprctl', 'instances', '-j'))
+                 if Path(f'/proc/{int(i["pid"])}').stat().st_uid == os.getuid()]
+    if len(instancias) != 1:
+        raise RuntimeError('é necessária exatamente uma instância do Hyprland do seu usuário')
+    processo = Path(f'/proc/{int(instancias[0]["pid"])}')
+    if not any(v.startswith(b'JANGADA_PATH=/') for v in (processo / 'environ').read_bytes().split(b'\0')):
+        raise RuntimeError('a instância encontrada não pertence a uma sessão do jangada')
+    instancia = instancias[0]['instance']
+    antigos = pids()
+    for pid in antigos:
+        fd = os.pidfd_open(pid)
+        descritores.append(fd)
+        if pid not in pids():
+            raise RuntimeError('o hyprlock mudou durante a conferência; repita o comando')
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    anterior = opcao()
+    definir(1)
+    # SIGKILL abandona o bloqueio no compositor, sem pedir o desbloqueio ao cliente.
+    havia = bool(antigos)
+    for fd in descritores:
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+    for fd in descritores:
+        if not select.select([fd], [], [], 3)[0]:
+            raise RuntimeError('o hyprlock anterior não encerrou; nenhum novo foi aberto')
+    if set(antigos) & set(pids()):
+        raise RuntimeError('o hyprlock anterior ainda existe; nenhum novo foi aberto')
+    ctl('dispatch', 'hl.dsp.exec_cmd("jangada-bloquear")')
+    time.sleep(2)
+    novos = set(pids()) - set(antigos)
+    if not novos:
+        raise RuntimeError('não apareceu um novo hyprlock vivo após dois segundos')
+    for pid in novos:
+        fd = os.pidfd_open(pid)
+        descritores.append(fd)
+        if select.select([fd], [], [], 0)[0]:
+            raise RuntimeError('o novo hyprlock encerrou antes da conferência')
+    print('Novo hyprlock em execução.')
+    codigo = 0
+except (Exception, KeyboardInterrupt) as erro:
+    print(f'jangada-bloqueio-renovar: {erro or "interrompido"}', file=sys.stderr)
+    print('A sessão segue bloqueada; pode repetir o comando.' if havia else
+          'Não foi possível confirmar o bloqueio da sessão.', file=sys.stderr)
+finally:
+    if anterior is not None:
+        for s in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(s, signal.SIG_IGN)
+        try:
+            definir(anterior)
+        except Exception:
+            print('ATENÇÃO: NÃO FOI POSSÍVEL RESTAURAR misc:allow_session_lock_restore!', file=sys.stderr)
+            codigo = 1
+    for fd in descritores:
+        os.close(fd)
+sys.exit(codigo)
+PY
