@@ -28,8 +28,8 @@ def abrir_runtime(caminho, origem):
             try:
                 proximo = os.open(parte, flags, dir_fd=fd)
             except OSError as erro:
-                if erro.errno == errno.ELOOP:
-                    raise RuntimeError(f'XDG_RUNTIME_DIR {origem} contém link simbólico') from None
+                if erro.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise RuntimeError(f'XDG_RUNTIME_DIR {origem} contém link simbólico ou componente que não é pasta') from None
                 raise RuntimeError(f'não foi possível abrir XDG_RUNTIME_DIR {origem}: {erro.strerror}') from None
             os.close(fd)
             fd = proximo
