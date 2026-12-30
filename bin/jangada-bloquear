@@ -39,10 +39,12 @@ if [[ -s "$papeis" ]]; then
     }
   fi
   junto="$dir/jangada-hyprlock.conf"
-  # O hyprlock desenha todos os fundos que valem para uma tela, um sobre o
-  # outro. O fundo geral (sem "monitor =") fica só com a cor, para servir a
-  # uma tela ligada depois, e a imagem de cada tela vem do papeis.conf.
-  awk '
+  if provisorio=$(mktemp "$junto.XXXXXX"); then
+    set -o pipefail
+    # O hyprlock desenha todos os fundos que valem para uma tela, um sobre o
+    # outro. O fundo geral (sem "monitor =") fica só com a cor, para servir a
+    # uma tela ligada depois, e a imagem de cada tela vem do papeis.conf.
+    awk '
     /^background[[:space:]]*\{/ { bloco = 1; n = 0; geral = 1 }
     bloco {
       linha[++n] = $0
@@ -55,6 +57,8 @@ if [[ -s "$papeis" ]]; then
       next
     }
     { print }
-  ' "$cfg" | cat - "$papeis" >"$junto" && exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$junto"
+    ' "$cfg" | cat - "$papeis" >"$provisorio" && mv -T -- "$provisorio" "$junto" && exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$junto"
+    rm -f -- "$provisorio"
+  fi
 fi
 exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$cfg"

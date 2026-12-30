@@ -287,5 +287,28 @@ PY''')
             arq.unlink()
 
 
+    def test_juncao(self):
+        cfg = self.p / 'config/jangada/hyprlock'; cfg.mkdir(parents=True)
+        (cfg / 'hyprlock.conf').write_text('background {\n}\n')
+        (cfg / 'papeis.conf').write_text('background {\n monitor = DP-1\n}\n')
+        self.falso('hyprlock', 'printf "%s" "$*" >"$PASTA/argumentos"')
+        for comando in ('awk', 'cat', 'mv'):
+            with self.subTest(comando=comando):
+                self.falso(comando, 'echo incompleto; exit 1')
+                r = subprocess.run([REPO / 'bin/jangada-bloquear'], env=self.env, capture_output=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((self.p / 'argumentos').read_text(), f'-c {cfg}/hyprlock.conf')
+                self.assertEqual(list((self.p / 'runtime').iterdir()), [])
+                (self.bin / comando).unlink()
+        self.falso('awk', 'echo inicio; /usr/bin/sleep 0.1; echo fim')
+        self.falso('hyprlock', '''[[ $(cat "$2") == $'inicio\\nfim\\nbackground {\\n monitor = DP-1\\n}' ]]''')
+        processos = [subprocess.Popen([REPO / 'bin/jangada-bloquear'], env=self.env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        for processo in processos:
+            _, erro = processo.communicate(timeout=3)
+            self.assertEqual(processo.returncode, 0, erro)
+        self.assertEqual([p.name for p in (self.p / 'runtime').iterdir()], ['jangada-hyprlock.conf'])
+
+
 if __name__ == '__main__':
     unittest.main()
