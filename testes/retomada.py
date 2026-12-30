@@ -232,13 +232,13 @@ PY''')
         finally:
             os.close(fd)
         (self.p / 'link-final').symlink_to(runtime)
-        base = self.p / 'base'; (base / 'sub').mkdir(parents=True); (base / 'sub').chmod(0o700)
-        (self.p / 'link-meio').symlink_to(base)
+        (self.p / 'link-meio').symlink_to(self.p)
         for nome, val in [('ausente', None), ('vazia', ''), ('relativa', 'runtime'),
-                          ('link-final', str(self.p / 'link-final')), ('link-meio', str(self.p / 'link-meio/sub'))]:
+                          ('link-final', str(self.p / 'link-final')), ('link-meio', str(self.p / 'link-meio/runtime'))]:
             with self.subTest(ambiente=nome):
-                rc, _, eventos = self.renovar(env_extra={'XDG_RUNTIME_DIR': val})
+                rc, saida, eventos = self.renovar(env_extra={'XDG_RUNTIME_DIR': val})
                 self.assertNotEqual(rc, 0); self.assertEqual(eventos, [])
+                if nome.startswith('link-'): self.assertIn('link simbólico ou componente que não é pasta', saida)
         for perm in (0o750, 0o705):
             pasta = self.p / f'perm-{perm:o}'; pasta.mkdir(); pasta.chmod(perm)
             rc, saida, eventos = self.renovar(env_extra={'XDG_RUNTIME_DIR': str(pasta)},
@@ -257,12 +257,13 @@ PY''')
             ('ausente', b''), ('vazio', b'XDG_RUNTIME_DIR=\0'), ('relativo', b'XDG_RUNTIME_DIR=runtime\0'),
             ('duplicado', b'XDG_RUNTIME_DIR=' + b_rt + b'\0XDG_RUNTIME_DIR=' + b_rt + b'\0'),
             ('link-final', b'XDG_RUNTIME_DIR=' + os.fsencode(str(self.p / 'link-final')) + b'\0'),
-            ('link-meio', b'XDG_RUNTIME_DIR=' + os.fsencode(str(self.p / 'link-meio/sub')) + b'\0'),
+            ('link-meio', b'XDG_RUNTIME_DIR=' + os.fsencode(str(self.p / 'link-meio/runtime')) + b'\0'),
             ('divergente', b'XDG_RUNTIME_DIR=' + os.fsencode(str(outro)) + b'\0'),
         ]:
             with self.subTest(compositor=nome):
-                rc, _, eventos = self.renovar(runtime_comp=rc_bytes)
+                rc, saida, eventos = self.renovar(runtime_comp=rc_bytes)
                 self.assertNotEqual(rc, 0); self.assertEqual(eventos, [])
+                if nome.startswith('link-'): self.assertIn('link simbólico ou componente que não é pasta', saida)
         self.assertEqual((list(runtime.iterdir()), list(outro.iterdir())), ([], []))
 
     def test_sem_soquete_abstrato(self):
