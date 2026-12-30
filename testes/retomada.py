@@ -68,7 +68,10 @@ if a[0] == 'instances':
 assert a[:2] == ['-i', 'falsa']; a = a[2:]
 with (p / 'eventos').open('a') as f: f.write(a[0] + (str(int('true' in a[1])) if a[0] == 'eval' else '') + '\\n')
 if modo == 'mudo': time.sleep(10)
-if a[0] == 'getoption': print(json.dumps({'int': int((p / 'opcao').read_text())}))
+if a[0] == 'getoption': print(json.dumps({'option': 'misc:allow_session_lock_restore', 'bool': bool(int((p / 'opcao').read_text())), 'set': False}))
+elif a[0] == 'locked':
+    if modo == 'sem-resposta': sys.exit(7)
+    print(json.dumps({'locked': modo != 'desbloqueada' and bool((p / 'pids').read_text())}))
 elif a[0] == 'eval':
     if modo == 'eval': sys.exit(1)
     valor = str(int('true' in a[1]))
@@ -111,7 +114,7 @@ PY''')
         for anterior in (0, 1):
             rc, _, eventos = self.renovar(anterior=anterior)
             self.assertEqual(rc, 0)
-            self.assertEqual([e for e in eventos if e != 'getoption'], ['eval1', 'kill9', 'dispatch', f'eval{anterior}'])
+            self.assertEqual([e for e in eventos if e not in ('getoption', 'locked')], ['eval1', 'kill9', 'dispatch', f'eval{anterior}'])
             self.assertEqual((self.p / 'opcao').read_text(), str(anterior))
         for modo in ('zero', 'duas', 'isolado', 'montagem', 'root', 'outra-sessao', 'mudo', 'eval', 'ignorada'):
             rc, _, eventos = self.renovar(modo)
@@ -120,14 +123,26 @@ PY''')
         for modo in ('erro', 'nao-sobe', 'interrupcao', 'preso', 'restauro'):
             rc, saida, eventos = self.renovar(modo)
             self.assertNotEqual(rc, 0, modo)
-            self.assertEqual(eventos[-2:], ['eval0', 'getoption'] if modo != 'restauro' else ['dispatch', 'eval0'])
+            self.assertEqual(eventos[-2:] if modo != 'restauro' else eventos[-1:], ['eval0', 'getoption'] if modo != 'restauro' else ['eval0'])
             self.assertIn('ATENÇÃO' if modo == 'restauro' else 'segue bloqueada', saida)
         rc, _, eventos = self.renovar(pids='')
         self.assertEqual(rc, 0)
         self.assertNotIn('kill9', eventos)
         rc, saida, _ = self.renovar('nao-sobe', pids='')
         self.assertNotEqual(rc, 0)
-        self.assertIn('Não foi possível confirmar', saida)
+        self.assertIn('NÃO está bloqueada', saida)
+        for modo, mensagem in [('desbloqueada', 'NÃO está bloqueada'), ('sem-resposta', 'Não foi possível confirmar')]:
+            rc, saida, _ = self.renovar(modo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn(mensagem, saida)
+            self.assertNotIn('Novo hyprlock em execução.', saida)
+
+    def test_importacao(self):
+        (self.p / 'json.py').write_text("open('carregado', 'w').close()\nraise RuntimeError('json da pasta atual')\n")
+        self.falso('mountpoint', 'exit 1')
+        self.falso('hyprctl', "echo '[]'")
+        subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], cwd=self.p, env=self.env, capture_output=True)
+        self.assertFalse((self.p / 'carregado').exists())
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec python3 - "$@" <<'PY'
+exec python3 -I - "$@" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -32,8 +32,8 @@ def ctl(*args):
     return executar('hyprctl', '-i', instancia, *args)
 
 def opcao():
-    valor = json.loads(ctl('getoption', 'misc:allow_session_lock_restore', '-j'))['int']
-    if type(valor) is not int or valor not in (0, 1):
+    valor = json.loads(ctl('getoption', 'misc:allow_session_lock_restore', '-j'))['bool']
+    if type(valor) is not bool:
         raise RuntimeError('valor da opção de restauração inválido')
     return valor
 
@@ -42,9 +42,15 @@ def definir(valor):
     if opcao() != valor:
         raise RuntimeError('o compositor não confirmou a opção de restauração')
 
+def bloqueada():
+    estado = json.loads(ctl('locked', '-j'))['locked']
+    if type(estado) is not bool:
+        raise RuntimeError('estado do bloqueio inválido')
+    return estado
+
 anterior = None
 descritores = []
-havia = False
+instancia = None
 codigo = 1
 try:
     if len(sys.argv) != 1:
@@ -76,7 +82,6 @@ try:
     anterior = opcao()
     definir(1)
     # SIGKILL abandona o bloqueio no compositor, sem pedir o desbloqueio ao cliente.
-    havia = bool(antigos)
     for fd in descritores:
         signal.pidfd_send_signal(fd, signal.SIGKILL)
     for fd in descritores:
@@ -94,12 +99,19 @@ try:
         descritores.append(fd)
         if select.select([fd], [], [], 0)[0]:
             raise RuntimeError('o novo hyprlock encerrou antes da conferência')
+    if not bloqueada():
+        raise RuntimeError('o compositor não confirmou o novo bloqueio')
     print('Novo hyprlock em execução.')
     codigo = 0
 except (Exception, KeyboardInterrupt) as erro:
     print(f'jangada-bloqueio-renovar: {erro or "interrompido"}', file=sys.stderr)
-    print('A sessão segue bloqueada; pode repetir o comando.' if havia else
-          'Não foi possível confirmar o bloqueio da sessão.', file=sys.stderr)
+    try:
+        estado = bloqueada() if instancia is not None else None
+    except Exception:
+        estado = None
+    print({True: 'A sessão segue bloqueada; pode repetir o comando.',
+           False: 'ATENÇÃO: a sessão NÃO está bloqueada!'}.get(
+               estado, 'Não foi possível confirmar o bloqueio da sessão.'), file=sys.stderr)
 finally:
     if anterior is not None:
         for s in (signal.SIGINT, signal.SIGTERM):
