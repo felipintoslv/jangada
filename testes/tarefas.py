@@ -83,7 +83,7 @@ def assentar():
         APP.processEvents()
 
 def geometria_1200x780(j):
-    """Geometria do topo e da aba Coordenadores, em coordenadas da janela.
+    """Geometria do topo, rodapé e da aba Coordenadores, em coordenadas da janela.
 
     Peças com texto que muda com o relógio entram só com a posição vertical e a altura.
     """
@@ -91,14 +91,13 @@ def geometria_1200x780(j):
     def caixa(peca):
         ponto = peca.mapTo(j, peca.rect().topLeft())
         return (ponto.x(), ponto.y(), peca.width(), peca.height())
-    inteiras = {'cabecalho': j.cabecalho, 'comandos': j.comandos, 'faixa_cotas': j.faixa_cotas,
-                'resumo': j.resumo, 'centrais': j.centrais, 'arvore': coluna.arvore, 'painel': coluna.painel,
+    inteiras = {'cabecalho': j.cabecalho, 'marca': j.marca, 'barra_abas': j.barra_abas,
+                'comandos': j.comandos, 'mais_comandos': j.mais_comandos, 'nova': j.nova,
+                'centrais': j.centrais, 'faixa_cotas': j.faixa_cotas,
+                'arvore': coluna.arvore, 'painel': coluna.painel,
                 'nome': coluna.nome, 'ir': coluna.ir, 'finalizar': coluna.finalizar,
                 'onde_titulo': coluna.onde_titulo, 'onde_texto': coluna.onde_texto, 'caixa': coluna.caixa,
-                'copiar': coluna.copiar, 'ultima': coluna.ultima, 'contagem': coluna.contagem,
-                **{'cartao_' + e: c for e, c in j.cartoes.items()},
-                **{'comando_' + b.text(): b for b in (j.atualizar_botao, j.novo_projeto, coluna.novo, j.nova,
-                                                      j.vigia)}}
+                'copiar': coluna.copiar, 'ultima': coluna.ultima, 'contagem': coluna.contagem}
     verticais = {'status': j.status, 'situacao': coluna.situacao, 'aviso': coluna.aviso,
                  'onde_em': coluna.onde_em, 'atualizado': coluna.atualizado, 'consultada': coluna.consultada,
                  'status_coordenadores': coluna.status}
@@ -108,7 +107,7 @@ def geometria_1200x780(j):
 
 
 # Medidas da Central sem Inter, com o exemplo da prévia em 1200x780.
-GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 51), 'comandos': (529, 20, 546, 51), 'faixa_cotas': (24, 83, 1152, 26), 'resumo': (24, 121, 1152, 50), 'centrais': (24, 183, 1152, 549), 'arvore': (24, 262, 330, 424), 'painel': (366, 262, 798, 470), 'nome': (366, 262, 520, 32), 'ir': (894, 262, 125, 32), 'finalizar': (1027, 262, 137, 32), 'onde_titulo': (366, 338, 82, 20), 'onde_texto': (366, 362, 798, 272), 'caixa': (366, 684, 599, 48), 'copiar': (973, 694, 191, 38), 'ultima': (366, 638, 469, 22), 'contagem': (851, 638, 313, 36), 'cartao_aguardando': (25, 122, 288, 48), 'cartao_trabalhando': (313, 122, 287, 48), 'cartao_interrompido': (600, 122, 288, 48), 'cartao_concluido': (888, 122, 287, 48), 'comando_Atualizar': (529, 26, 84, 38), 'comando_Novo projeto': (621, 26, 112, 38), 'comando_Novo coordenador': (741, 26, 150, 38), 'comando_Nova tarefa': (899, 26, 109, 38), 'comando_Vigia': (1016, 26, 59, 38), 'status': (744, 20), 'situacao': (298, 36), 'aviso': (298, 20), 'onde_em': (338, 20), 'atualizado': (662, 18), 'consultada': (662, 18), 'status_coordenadores': (692, 40)}
+GEOMETRIA_BASE_1200X780 = {'cabecalho': (24, 20, 1152, 50), 'marca': (24, 24, 40, 40), 'barra_abas': (371, 27, 301, 42), 'comandos': (978, 20, 198, 49), 'mais_comandos': (978, 22, 81, 41), 'nova': (1067, 23, 109, 38), 'centrais': (24, 82, 1152, 635), 'faixa_cotas': (24, 742, 997, 22), 'arvore': (24, 122, 330, 549), 'painel': (366, 122, 798, 595), 'nome': (366, 122, 520, 32), 'ir': (894, 122, 125, 32), 'finalizar': (1027, 122, 137, 32), 'onde_titulo': (366, 198, 82, 20), 'onde_texto': (366, 222, 798, 397), 'caixa': (366, 669, 599, 48), 'copiar': (973, 679, 191, 38), 'ultima': (366, 623, 469, 22), 'contagem': (851, 623, 313, 36), 'status': (742, 22), 'situacao': (158, 36), 'aviso': (158, 20), 'onde_em': (198, 20), 'atualizado': (647, 18), 'consultada': (647, 18), 'status_coordenadores': (677, 40)}
 
 
 def carga(tsv):
@@ -329,19 +328,18 @@ class Interface(unittest.TestCase):
         j.show()
         APP.processEvents()
         self.assertEqual((j.width(), j.height()), (700, 460))
-        self.assertGreaterEqual(j.centrais.indexOf(j.coordenadores), 0)
-        self.assertFalse(j.lista.isColumnHidden(2))
-        self.assertGreater(j.lista.columnWidth(2), j.lista.fontMetrics().horizontalAdvance('Pronto para conferir') + 20)
+        self.assertEqual(j.centrais.indexOf(j.coordenadores), 2)
+        self.assertEqual(j.lista.columnCount(), 1)
+        self.assertTrue(j.lista.isHeaderHidden())
         j.coordenadores.focar_lista()
         self.assertIs(j.centrais.currentWidget(), j.coordenadores)
         self.assertTrue(j.coordenadores.painel.isHidden())
         j.resize(1440, 900)
         APP.processEvents()
-        self.assertEqual(j.centrais.indexOf(j.coordenadores), -1)
-        self.assertIs(j.area.widget(0), j.coordenadores)
-        self.assertFalse(j.area.isCollapsible(0))
-        self.assertFalse(j.lista.isColumnHidden(1))
-        self.assertFalse(j.lista.isColumnHidden(3))
+        self.assertFalse(hasattr(j, 'area'))
+        self.assertEqual(j.centrais.indexOf(j.coordenadores), 2)
+        self.assertEqual(j.lista.columnCount(), 1)
+        self.assertTrue(j.lista.isHeaderHidden())
 
     def test_paineis_nao_comprimem_tabelas_e_parecer(self):
         self.coordenador_falso()
@@ -353,16 +351,21 @@ class Interface(unittest.TestCase):
         self.janela.abas.setCurrentWidget(self.janela.rodadas)
         aguardar(lambda: not any(c.ocupada() for c in self.janela.rodadas.consultas))
         APP.processEvents()
-        # Na coluna de 300 px a aba fica em coluna única: o seletor faz o papel da lista.
-        self.assertTrue(coluna.estreito)
-        self.assertTrue(coluna.seletor.isVisible())
         self.assertGreaterEqual(self.janela.rodadas.tabela.height(), 160)
         self.assertGreaterEqual(self.janela.rodadas.parecer.height(), 140)
         self.assertEqual(coluna.caixa.accessibleName(), 'Mensagem para o coordenador')
         self.assertTrue(coluna.caixa.placeholderText().startswith('Mensagem para o coordenador'))
-        self.janela.resize(1200, 780)
         self.janela.mostrar_coordenadores()
         APP.processEvents()
+        self.assertFalse(coluna.estreito)
+        self.assertGreaterEqual(coluna.arvore.height(), 190)
+        self.janela.resize(700, 700)
+        APP.processEvents()
+        self.assertTrue(coluna.estreito)
+        self.assertTrue(coluna.seletor.isVisible())
+        self.janela.resize(1200, 780)
+        APP.processEvents()
+        self.assertFalse(coluna.estreito)
         self.assertGreaterEqual(coluna.arvore.height(), 190)
 
     def git(self, pasta, *argumentos):
@@ -451,12 +454,14 @@ class Interface(unittest.TestCase):
         with patch.object(aparencia, 'QPixmap', return_value=aparencia.QPixmap()):
             central_sem_marca = Janela(False, self.raiz, self.estado)
         try:
+            central_sem_marca.resize(700, 460)
             central_sem_marca.show()
             APP.processEvents()
             self.assertFalse(any(rotulo.accessibleName() == 'Jangada'
                                  for rotulo in central_sem_marca.findChildren(QLabel)))
-            self.assertTrue(any(rotulo.text() == 'Central de tarefas'
-                                for rotulo in central_sem_marca.findChildren(QLabel)))
+            self.assertTrue(central_sem_marca.marca_reserva.isVisible())
+            self.assertEqual(central_sem_marca.marca_reserva.text(), 'Jangada')
+            self.assertLessEqual(central_sem_marca.cabecalho.geometry().right(), 700)
         finally:
             central_sem_marca.close()
 
@@ -845,13 +850,22 @@ class Interface(unittest.TestCase):
 
     def test_modos_da_central_e_navegacao_por_teclado(self):
         self.janela.show()
+        QTest.qWaitForWindowExposed(self.janela)
+        self.janela.activateWindow()
         self.janela.modo.setCurrentText('Claro')
         self.assertIn(self.janela.fichas['light']['superficie'], self.janela.styleSheet())
-        self.janela.modo.setFocus()
-        QTest.keyClick(self.janela.modo, Qt.Key.Key_Tab)
-        self.assertIsNot(APP.focusWidget(), self.janela.modo)
-        self.janela.modo.setCurrentText('Escuro')
+        self.janela.mais_comandos.setFocus()
+        APP.processEvents()
+        QTest.keyClick(self.janela.mais_comandos, Qt.Key.Key_Tab)
+        self.assertIs(APP.focusWidget(), self.janela.nova)
+        self.janela.menu_comandos.aboutToShow.emit()
+        acao_modo = self.janela.menu_comandos.actions()[-1]
+        self.assertEqual(acao_modo.text(), 'Modo escuro')
+        acao_modo.trigger()
+        self.assertEqual(self.janela.modo.currentText(), 'Escuro')
         self.assertIn(self.janela.fichas['dark']['superficie'], self.janela.styleSheet())
+        self.janela.menu_comandos.aboutToShow.emit()
+        self.assertEqual(self.janela.menu_comandos.actions()[-1].text(), 'Modo claro')
 
     def test_aviso_de_reserva_oculto_com_fichas_aceitas_e_com_paleta_igual_a_reserva(self):
         from visual.fichas import PADRAO
@@ -913,24 +927,13 @@ class Interface(unittest.TestCase):
     def test_aviso_de_reserva_fica_no_topo_com_janela_larga_e_estreita(self):
         central = self.central_com_fichas(None)
         camada = central.layout_principal
-        central.resize(1440, 900)
-        APP.processEvents()
-        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
-        central.resize(700, 700)
-        APP.processEvents()
-        self.assertLess(camada.indexOf(central.cabecalho), camada.indexOf(central.comandos))
-        self.assertLess(camada.indexOf(central.comandos), camada.indexOf(central.aviso_reserva))
-        self.assertLess(camada.indexOf(central.aviso_reserva), camada.indexOf(central.faixa_cotas))
-        # Janela baixa: comandos na linha do cabeçalho e o aviso logo abaixo dele.
-        central.resize(700, 460)
-        APP.processEvents()
-        self.assertEqual(camada.indexOf(central.comandos), -1)
-        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
-        self.assertFalse(central.aviso_reserva.isHidden())
-        central.resize(1440, 900)
-        APP.processEvents()
-        self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
-        self.assertFalse(central.aviso_reserva.isHidden())
+        for largura, altura in ((1440, 900), (1280, 900), (700, 700), (700, 460), (1440, 900)):
+            with self.subTest(largura=largura, altura=altura):
+                central.resize(largura, altura)
+                APP.processEvents()
+                self.assertEqual(camada.indexOf(central.aviso_reserva), camada.indexOf(central.cabecalho) + 1)
+                self.assertLess(camada.indexOf(central.aviso_reserva), camada.indexOf(central.centrais))
+                self.assertFalse(central.aviso_reserva.isHidden())
 
     def test_central_de_tarefas_acompanha_mudancas_sem_enviar_respostas(self):
         central = Janela(True, self.raiz, self.estado)
@@ -942,7 +945,8 @@ class Interface(unittest.TestCase):
             self.assertIn('Central de tarefas', central.windowTitle())
             self.assertEqual([central.abas.tabText(i) for i in range(central.abas.count())], ['Acompanhamento', 'Saída do agente', 'Detalhes', 'Rodadas', 'Entrega'])
             self.assertFalse(hasattr(central, 'resposta'))
-            self.assertEqual(central.cartoes['aguardando'].numero.text(), '1')
+            self.assertEqual(central.centrais.tabText(0), 'Tarefas (2)')
+            self.assertEqual(central.lista.topLevelItem(0).text(0), 'Precisa da sua resposta · 1')
             self.assertIn('<b>Texto puro</b>', central.ultima_atividade.text())
             self.assertIn('Precisa da sua resposta', central.situacao.text())
             original = central.linha_tempo.toPlainText()
@@ -978,27 +982,29 @@ class Interface(unittest.TestCase):
         finally:
             central.close()
 
-    def test_resumo_filtra_sem_perder_alvo_ao_atualizar(self):
+    def test_grupos_preservam_alvo_e_estado_vazio_sem_resumo(self):
         j = self.janela
-        j.cartoes['trabalhando'].click()
+        for atributo in ('resumo', 'cartoes', 'filtro_estado', 'limpar_filtros'):
+            self.assertFalse(hasattr(j, atributo))
+        j.selecionar_nome('projeto--dois')
         self.assertEqual(j.selecionada(), 'projeto--dois')
-        self.assertTrue(j.itens['projeto--um'].isHidden())
         j.mostrar(j.sessoes)
         self.assertEqual(j.selecionada(), 'projeto--dois')
         grupo = j.itens['projeto--dois'].parent()
-        self.assertIn('(1)', grupo.text(0))
+        self.assertEqual(grupo.text(0), 'Em execução · 1')
         grupo.setExpanded(False)
-        j.cartoes['trabalhando'].click()
         j.mostrar(j.sessoes)
         self.assertFalse(grupo.isExpanded())
-        self.assertFalse(j.itens['projeto--um'].isHidden())
-        j.cartoes['concluido'].click()
+        originais = dict(j.sessoes)
+        j.mostrar({})
         self.assertIsNone(j.selecionada())
         self.assertFalse(j.abrir.isEnabled())
-        self.assertFalse(j.vazio.isHidden())
+        self.assertIs(j.conteudo_lista.currentWidget(), j.vazio)
+        self.assertEqual(j.centrais.tabText(0), 'Tarefas (0)')
+        j.mostrar(originais)
         j.selecionar_nome('projeto--um')
         self.assertEqual(j.selecionada(), 'projeto--um')
-        self.assertFalse(j.itens['projeto--um'].isHidden())
+        self.assertIs(j.conteudo_lista.currentWidget(), j.lista)
 
     def test_motivo_visivel_acompanha_recusas_existentes(self):
         j = self.janela
@@ -1033,6 +1039,8 @@ class Interface(unittest.TestCase):
                 for texto, fundo in cores['pares'].values():
                     self.assertGreaterEqual(contraste(texto, fundo), 4.5)
                 self.assertEqual(cores['pares']['principal'], (c['texto_primario'], c['primaria']))
+                if paleta is PADRAO:
+                    self.assertNotEqual(cores['selecionado'], c['superficie_elevada'])
 
     def test_estado_selecionado_mantem_a_cor_nos_dois_modos(self):
         from visual.fichas import ESTADOS, contraste
@@ -1040,47 +1048,44 @@ class Interface(unittest.TestCase):
         j.resize(1440, 900)
         j.show()
         base = j.sessoes['projeto--um']
-        sessoes = {estado: janela.replace(base, nome=estado, estado=estado)
+        sessoes = {estado: janela.replace(base, nome=estado, estado=estado, tarefa=f'Tarefa {estado}')
                    for estado in janela.FICHA_SESSAO}
         j.mostrar(sessoes)
         for estado, ficha in janela.FICHA_SESSAO.items():
             item = j.itens[estado]
+            grupo = item.parent()
             j.lista.setCurrentItem(item)
             for indice, modo in enumerate(('dark', 'light')):
                 with self.subTest(estado=estado, modo=modo):
                     j.modo.setCurrentIndex(indice)
                     assentar()
                     self.assertTrue(item.isSelected())
+                    self.assertEqual(grupo.text(0), f'{janela.GRUPOS[estado]} · 1')
                     cores = j.fichas[modo]
                     interacao = aparencia.cores_interacao(cores, modo)
                     fundo = interacao['selecionado']
                     cor = ESTADOS[modo][ficha]
-                    self.assertGreaterEqual(contraste(cor, fundo), 4.5)
-                    for nome, valor in ESTADOS[modo].items():
-                        self.assertEqual(interacao['pares'][f'selecionado_{nome}'], (valor, fundo))
+                    self.assertEqual(grupo.foreground(0).color().name(), cor)
+                    self.assertGreaterEqual(contraste(cor, cores['superficie_elevada']), 4.5)
+                    self.assertGreaterEqual(contraste(cores['primaria'], fundo), 4.5)
+                    self.assertGreaterEqual(contraste(cores['texto_suave'], fundo), 4.5)
+                    self.assertEqual(interacao['pares']['selecionado_suave'], (cores['texto_suave'], fundo))
+                    self.assertEqual(item.data(0, janela.PAPEL_LINHA2), f'{base.projeto} · {idade(base.atualizado)}')
                     escala = j.lista.viewport().devicePixelRatioF()
                     linha = j.lista.visualItemRect(item)
+                    meio_y = linha.top() + linha.height() // 2
 
-                    def pixels(imagem, coluna, tinta):
-                        x = j.lista.columnViewportPosition(coluna)
-                        largura = j.lista.columnWidth(coluna)
-                        return {px for px in range(round(x * escala), round((x + largura) * escala))
-                                for py in range(round(linha.top() * escala), round(linha.bottom() * escala))
+                    def pixels(imagem, topo_y, base_y, tinta):
+                        return {px for px in range(round(linha.left() * escala), round(linha.right() * escala))
+                                for py in range(round(topo_y * escala), round(base_y * escala))
                                 if imagem.pixelColor(px, py).name() == tinta}
 
                     imagem = j.lista.viewport().grab().toImage()
                     self.assertEqual(imagem.pixelColor(round((linha.x() + 1) * escala),
                                                        round(linha.center().y() * escala)).name(),
                                      cores['primaria'])
-                    x_estado = pixels(imagem, 2, cor)
-                    self.assertTrue(x_estado)
-                    for coluna in (0, 1, 3):
-                        self.assertTrue(pixels(imagem, coluna, cores['primaria']))
-                    j.lista.clearSelection()
-                    assentar()
-                    sem_selecao = j.lista.viewport().grab().toImage()
-                    self.assertEqual(min(x_estado), min(pixels(sem_selecao, 2, cor)))
-                    item.setSelected(True)
+                    self.assertTrue(pixels(imagem, linha.top(), meio_y, cores['primaria']))
+                    self.assertTrue(pixels(imagem, meio_y, linha.bottom(), cores['texto_suave']))
 
     def test_seta_do_seletor_e_plana_e_tem_respiro(self):
         j = self.janela
@@ -1101,7 +1106,7 @@ class Interface(unittest.TestCase):
 
     def test_dimensoes_temas_e_retorno_ao_foco(self):
         j = self.janela
-        for largura, altura in ((1440, 900), (1200, 780), (700, 460)):
+        for largura, altura in ((1440, 900), (1280, 900), (1200, 780), (700, 460)):
             for modo in (0, 1):
                 with self.subTest(largura=largura, modo=modo):
                     j.resize(largura, altura)
@@ -1113,10 +1118,10 @@ class Interface(unittest.TestCase):
                     self.assertEqual((j.width(), j.height()), (largura, altura))
                     self.assertEqual(j.centralWidget().grab().toImage().pixelColor(0, 0).name(),
                                      j.fichas['light' if modo else 'dark']['superficie'])
-                    for cartao in j.cartoes.values():
-                        # Abaixo de 640 de altura os cartões viram botões baixos.
-                        self.assertGreaterEqual(cartao.height(), 48 if altura >= 640 else cartao.titulo.height())
-                        self.assertTrue(cartao.rect().contains(cartao.titulo.geometry()))
+                    self.assertLessEqual(j.cabecalho.geometry().right(), largura)
+                    self.assertGreaterEqual(j.faixa_cotas.geometry().top(), j.centrais.geometry().bottom())
+                    self.assertLessEqual(j.status.geometry().right(), largura)
+                    self.assertLess(j.faixa_cotas.geometry().right(), j.status.geometry().left())
                     if largura >= 940:
                         for botao in (j.abrir, j.integrar, j.integrar_terminal, j.encerrar):
                             self.assertTrue(j.painel_detalhes.viewport().rect().contains(
@@ -1152,7 +1157,7 @@ class Interface(unittest.TestCase):
         s = j.sessoes['projeto--um']
         j.mostrar(dict(j.sessoes, **{'projeto--tres': janela.replace(s, nome='projeto--tres')}))
         grupo = j.itens['projeto--um'].parent()
-        self.assertIn('(2)', grupo.text(0))
+        self.assertIn('· 2', grupo.text(0))
         self.assertFalse(grupo.isExpanded())
 
     def test_selecao_por_clique_reativa_acompanhamento_estreito(self):
@@ -1184,15 +1189,14 @@ class Interface(unittest.TestCase):
         self.assertEqual(j.status.text(), aviso)
         self.assertFalse(j.ver_detalhe.isEnabled())
 
-    def test_sessao_que_sai_do_filtro_avisa_no_detalhe_estreito(self):
+    def test_sessao_que_sai_da_lista_avisa_no_detalhe_estreito(self):
         j = self.janela
         j.resize(700, 460)
-        j.cartoes['trabalhando'].click()
+        j.selecionar_nome('projeto--dois')
         j.exibir_detalhe(True)
-        s = j.sessoes[j.selecionada()]
-        j.mostrar(dict(j.sessoes, **{s.nome: janela.replace(s, estado='concluido')}))
+        j.mostrar({'projeto--um': j.sessoes['projeto--um']})
         self.assertIsNone(j.selecionada())
-        self.assertIn('saiu do filtro', j.status.text())
+        self.assertIn('saiu da lista', j.status.text())
         self.assertFalse(j.abrir.isEnabled())
 
     def test_central_sem_conversa(self):
@@ -1200,7 +1204,10 @@ class Interface(unittest.TestCase):
         self.assertFalse(hasattr(self.janela, 'abrir_ferramenta'))
 
     def test_botao_vigia_lanca_o_comando_em_processo_proprio(self):
-        self.assertIn(self.janela.vigia, self.janela.comandos.findChildren(QPushButton))
+        self.janela.menu_comandos.aboutToShow.emit()
+        acoes = {a.text(): a for a in self.janela.menu_comandos.actions() if not a.isSeparator()}
+        self.assertIn('Vigia', acoes)
+        self.assertTrue(acoes['Vigia'].isEnabled())
         self.assertTrue(self.janela.vigia.isEnabled())
         vigia = self.bin / 'jangada-vigia'
         vigia.write_text("#!/usr/bin/env python3\nimport json, os, pathlib, sys\n"
@@ -2384,13 +2391,15 @@ while not (pasta / 'parar-clientes').exists():
                          janela.ESTADOS[modo]['Executando'])
         self.assertIn('QLabel#faixa', self.janela.styleSheet())
 
-    def test_coluna_de_coordenadores_nao_recolhe(self):
+    def test_coordenadores_permanecem_na_aba_em_1440(self):
         self.janela.resize(1440, 900)
         self.janela.show()
         QTest.qWaitForWindowExposed(self.janela)
-        self.janela.area.moveSplitter(0, 1)
-        self.assertGreater(self.janela.area.sizes()[0], 0)
-        self.assertGreater(self.janela.coordenadores.width(), 0)
+        self.assertFalse(hasattr(self.janela, 'area'))
+        self.assertEqual(self.janela.centrais.indexOf(self.janela.coordenadores), 2)
+        self.janela.mostrar_coordenadores()
+        APP.processEvents()
+        self.assertGreater(self.janela.coordenadores.width(), 900)
         self.assertTrue(self.janela.coordenadores.isVisible())
 
     def test_tarefa_do_coordenador_seleciona_a_sessao(self):
@@ -2847,8 +2856,9 @@ while not (pasta / 'parar-clientes').exists():
         self.assertNotIn('jangada-router cotas', texto)
         self.assertIn('jangada-router cotas --atualizar --permitir-remoto', central.faixa_cotas.toolTip())
         self.assertTrue(central.faixa_cotas.isVisible())
-        self.assertLessEqual(central.faixa_cotas.mapTo(central, central.faixa_cotas.rect().bottomLeft()).y(),
-                             central.cartoes['aguardando'].mapTo(central, central.cartoes['aguardando'].rect().topLeft()).y())
+        self.assertGreaterEqual(central.faixa_cotas.mapTo(central, central.faixa_cotas.rect().topLeft()).y(),
+                                central.centrais.mapTo(central, central.centrais.rect().bottomLeft()).y())
+        self.assertLess(central.faixa_cotas.geometry().right(), central.status.geometry().left())
         self.assertEqual([json.loads(l) for l in (self.raiz / 'roteador.log').read_text().splitlines()], [['cotas']])
 
     def test_alerta_da_faixa_tem_texto_glifo_e_cor_das_fichas(self):
@@ -3337,7 +3347,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertNotIn('horta--coordenador', self.janela.sessoes)
         self.assertNotIn('horta--coordenador', self.janela.itens)
         self.assertEqual(set(self.janela.sessoes), {'projeto--um', 'projeto--dois'})
-        self.assertEqual(sum(int(c.numero.text()) for c in self.janela.cartoes.values()), 2)
+        self.assertEqual(self.janela.centrais.tabText(0), 'Tarefas (2)')
 
     def test_coordenadores_simulados_nao_consultam(self):
         simulada = Janela()
@@ -4314,7 +4324,7 @@ while not (pasta / 'parar-clientes').exists():
         self.lista.write_text(self.lista.read_text().replace('trabalhando', 'interrompido'))
         self.janela.atualizar()
         aguardar(lambda: self.janela.lista.topLevelItemCount() == 2
-                 and self.janela.lista.topLevelItem(1).text(0) == 'Interrompidas (1)')
+                 and self.janela.lista.topLevelItem(1).text(0) == 'Interrompidas · 1')
         self.assertFalse(self.janela.lista.topLevelItem(0).isExpanded())
         self.assertTrue(self.janela.lista.topLevelItem(1).isExpanded())
 
@@ -4504,9 +4514,9 @@ while not (pasta / 'parar-clientes').exists():
         self.janela.atualizar()
         self.esperar_consulta()
         grupos = [self.janela.lista.topLevelItem(i) for i in range(3)]
-        self.assertEqual([g.text(0) for g in grupos], ['Precisa da sua resposta (1)', 'Interrompidas (1)', 'Em execução (1)'])
+        self.assertEqual([g.text(0) for g in grupos], ['Precisa da sua resposta · 1', 'Interrompidas · 1', 'Em execução · 1'])
         self.assertEqual(grupos[0].child(0).text(0), 'Responder dúvida')
-        self.assertEqual(grupos[0].child(0).text(1), 'z')
+        self.assertTrue(grupos[0].child(0).data(0, janela.PAPEL_LINHA2).startswith('z · '))
         self.janela.selecionar_nome('a--dois')
         self.assertEqual(self.janela.abrir.text(), 'Retomar no terminal')
 
@@ -4592,10 +4602,12 @@ while not (pasta / 'parar-clientes').exists():
     def test_botoes_do_topo_na_ordem_projeto_coordenador_tarefa(self):
         layout = self.janela.comandos.layout()
         textos = [layout.itemAt(i).widget().text() for i in range(layout.count()) if layout.itemAt(i).widget()]
-        # O último é o menu Mais, que só aparece em janela baixa e estreita.
-        self.assertEqual(textos, ['Atualizar', 'Novo projeto', 'Novo coordenador', 'Nova tarefa',
-                                  'Vigia', 'Mais ▾'])
-        self.assertTrue(self.janela.mais_comandos.isHidden())
+        self.assertEqual(textos, ['Mais ▾', 'Nova tarefa'])
+        self.assertFalse(self.janela.mais_comandos.isHidden())
+        self.janela.menu_comandos.aboutToShow.emit()
+        acoes = [a.text() for a in self.janela.menu_comandos.actions() if not a.isSeparator()]
+        self.assertEqual(acoes[:4], ['Atualizar', 'Novo projeto', 'Novo coordenador', 'Vigia'])
+        self.assertIn(acoes[4], ('Modo claro', 'Modo escuro'))
 
     def test_nova_tarefa_e_o_botao_principal_do_topo(self):
         self.assertEqual(self.janela.nova.property('tipo'), 'principal')
@@ -5626,7 +5638,8 @@ while not (pasta / 'parar-clientes').exists():
         self.assertFalse(coluna.status.isHidden())
         self.janela.resize(1440, 900)
         APP.processEvents()
-        self.assertFalse(coluna.titulo.isHidden(), 'na coluna lateral o título aparece')
+        self.assertTrue(coluna.titulo.isHidden(), 'na aba o título não repete o nome da aba')
+        self.assertGreaterEqual(coluna.esquerda.indexOf(coluna.status), 0)
 
     def test_item_selecionado_tem_barra_lateral(self):
         self.coordenador_falso()
@@ -5783,15 +5796,16 @@ while not (pasta / 'parar-clientes').exists():
         coluna.selecionar('antigo--coordenador')
         self.assertTrue(coluna.itens[('grupo', 'parados')].isExpanded())
 
-    def test_coluna_lateral_de_300_px_sem_rolagem_horizontal(self):
+    def test_coluna_estreita_sem_rolagem_horizontal(self):
         self.coordenador_falso()
         self.coordenadores_onde_parou(*self.registros_dos_grupos())
         coluna = self.carregar_coordenadores()
-        self.janela.resize(1440, 900)
+        self.janela.resize(700, 700)
         self.janela.show()
+        self.janela.mostrar_coordenadores()
         QTest.qWaitForWindowExposed(self.janela)
         APP.processEvents()
-        self.assertEqual(coluna.width(), 300)
+        self.assertLess(coluna.width(), 900)
         self.assertTrue(coluna.estreito)
         self.assertEqual(coluna.atual, 'ativo--coordenador')
         self.assertTrue(coluna.atualizado.text() and coluna.consultada.text())
@@ -5801,12 +5815,13 @@ while not (pasta / 'parar-clientes').exists():
         self.assertIn(coluna.consultada.accessibleDescription(), coluna.consultada.toolTip())
         self.assertEqual(coluna.rolagem_painel.horizontalScrollBar().maximum(), 0)
         self.assertLessEqual(coluna.conteudo.width(), coluna.rolagem_painel.viewport().width())
-        self.janela.resize(1200, 780)
-        self.janela.mostrar_coordenadores()
-        APP.processEvents()
-        self.assertFalse(coluna.estreito)
-        self.assertEqual(coluna.atualizado.mapTo(coluna, coluna.atualizado.rect().topLeft()).y(),
-                         coluna.consultada.mapTo(coluna, coluna.consultada.rect().topLeft()).y())
+        for largura, altura in ((1200, 780), (1440, 900)):
+            self.janela.resize(largura, altura)
+            self.janela.mostrar_coordenadores()
+            APP.processEvents()
+            self.assertFalse(coluna.estreito)
+            self.assertEqual(coluna.atualizado.mapTo(coluna, coluna.atualizado.rect().topLeft()).y(),
+                             coluna.consultada.mapTo(coluna, coluna.consultada.rect().topLeft()).y())
 
     def test_grupo_recolhido_abre_com_clique_teclado_e_escolha(self):
         self.coordenador_falso()
@@ -5989,12 +6004,12 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(coluna.atual, 'caderno--coordenador')
         QTest.keyClick(self.janela, Qt.Key.Key_1, Qt.KeyboardModifier.AltModifier)
         self.assertIs(APP.focusWidget(), coluna.arvore)
-        # Na coluna lateral de 300 px (janela de 1360 px ou mais), a aba também fica em coluna única.
+        # Em 1440x900, Coordenadores continua na aba e mantém a visão larga com árvore.
         self.janela.resize(1440, 900)
         APP.processEvents()
-        self.assertIs(self.janela.area.widget(0), coluna)
-        self.assertLess(coluna.width(), 900)
-        self.assertTrue(coluna.estreito)
+        self.assertEqual(self.janela.centrais.indexOf(coluna), 2)
+        self.assertGreaterEqual(coluna.width(), 900)
+        self.assertFalse(coluna.estreito)
 
     # Janela baixa -----------------------------------------------------------
 
@@ -6016,11 +6031,11 @@ while not (pasta / 'parar-clientes').exists():
     def medidas_do_topo(self):
         j = self.janela
         margens = j.layout_principal.contentsMargins()
-        pecas = [j.cabecalho, j.comandos, j.faixa_cotas, j.resumo, j.area, j.status, *j.cartoes.values(),
-                 *j.comandos.findChildren(QPushButton)]
+        pecas = [j.cabecalho, j.marca, j.barra_abas, j.comandos, j.mais_comandos, j.nova,
+                 j.centrais, j.faixa_cotas, j.status]
         return ((margens.left(), margens.top(), margens.right(), margens.bottom()), j.layout_principal.spacing(),
                 [(p.geometry().getRect(), p.isVisible()) for p in pecas], j.faixa_cotas.text(),
-                [c.titulo.text() for c in j.cartoes.values()], j.abas.minimumHeight())
+                j.abas.minimumHeight())
 
     def test_topo_alto_com_cotas_longas(self):
         j = self.janela
@@ -6032,12 +6047,10 @@ while not (pasta / 'parar-clientes').exists():
             bruto['provedores'].append(extra)
         self.consultar_cotas(j, 'ok', bruto)
         assentar()
-        self.assertTrue(48 <= j.resumo.height() <= 52)
-        self.assertEqual(j.cartoes['aguardando'].numero.font().pixelSize(), 20)
-        # A base sem Inter tem um cabeçalho 5 px mais alto e uma faixa de cotas 2 px mais alta.
-        from PyQt6.QtGui import QFontInfo
-        limite = 178 if QFontInfo(j.marca.font()).family() == 'Inter' else 185
-        self.assertLessEqual(j.centrais.mapTo(j, j.centrais.rect().topLeft()).y(), limite)
+        # Cabeçalho único ocupa só uma linha no topo.
+        self.assertLessEqual(j.centrais.mapTo(j, j.centrais.rect().topLeft()).y(), 90)
+        self.assertGreaterEqual(j.faixa_cotas.mapTo(j, j.faixa_cotas.rect().topLeft()).y(),
+                                j.centrais.mapTo(j, j.centrais.rect().bottomLeft()).y())
         self.assertFalse(j.faixa_cotas.wordWrap())
         self.assertLessEqual(j.faixa_cotas.height(), j.faixa_cotas.fontMetrics().lineSpacing() + 12)
         texto = self.faixa_visivel(j)
@@ -6141,16 +6154,13 @@ while not (pasta / 'parar-clientes').exists():
                 j.resize(900, altura)
                 assentar()
                 self.assertIs(j.baixo, baixo)
+                self.assertIs(j.coordenadores.baixo, baixo)
                 margens = j.layout_principal.contentsMargins()
                 self.assertEqual((margens.top(), margens.bottom()), (8, 8) if baixo else (12, 12))
                 self.assertEqual(j.layout_principal.spacing(), 6 if baixo else 12)
-                self.assertEqual(j.layout_principal.indexOf(j.comandos) < 0, baixo)
                 self.assertFalse(j.faixa_cotas.wordWrap())
-                self.assertEqual(j.mais_comandos.isVisible(), baixo)
+                self.assertTrue(j.mais_comandos.isVisible())
                 self.assertEqual(j.abas.minimumHeight(), 160 if baixo else 200 if altura < 650 else 250)
-                for cartao in j.cartoes.values():
-                    self.assertEqual(cartao.baixo, baixo)
-                    self.assertEqual(cartao.minimumHeight(), 0 if baixo else 48)
 
     def test_1200x780_igual_a_base_antes_e_depois_do_modo_baixo(self):
         self.carregar_exemplo_da_previa()
@@ -6164,9 +6174,7 @@ while not (pasta / 'parar-clientes').exists():
         antes = self.medidas_do_topo()
         self.assertEqual(antes[0], (24, 20, 24, 16))
         self.assertEqual(antes[1], 12)
-        self.assertEqual(antes[4], ['Precisa da sua resposta', 'Em execução', 'Interrompidas', 'Pronto para conferir'])
-        self.assertTrue(all(48 <= c.height() <= 50 for c in j.cartoes.values()))
-        self.assertTrue(j.mais_comandos.isHidden())
+        self.assertTrue(j.mais_comandos.isVisible())
         for largura, altura in ((700, 460), (900, 600), (1200, 600)):
             j.resize(largura, altura)
             assentar()
@@ -6223,11 +6231,11 @@ while not (pasta / 'parar-clientes').exists():
         assentar()
         self.assertFalse(coluna.detalhes.isChecked())
         self.assertFalse(coluna.situacao.isVisible())
-        # A coluna lateral de 300 pixels fica como antes: seletor, Retomar, Mais e Detalhes não caberiam.
+        # Em 1440x600, a aba Coordenadores segue larga e mostra o painel completo.
         j.resize(1440, 600)
         assentar()
-        self.assertIs(j.area.widget(0), coluna)
-        self.assertTrue(coluna.estreito and j.baixo)
+        self.assertEqual(j.centrais.indexOf(coluna), 2)
+        self.assertTrue(not coluna.estreito and j.baixo)
         self.assertFalse(coluna.compacto)
         self.assertTrue(coluna.detalhes.isHidden() and coluna.situacao.isVisible())
         self.assertEqual(coluna.rolagem_painel.horizontalScrollBar().maximum(), 0)
@@ -6293,34 +6301,26 @@ while not (pasta / 'parar-clientes').exists():
         QTest.keyClick(coluna.detalhes, Qt.Key.Key_Space)
         self.assertTrue(coluna.detalhes.isChecked())
 
-    def test_cartoes_baixos_filtram_e_mantem_o_nome_acessivel(self):
-        j = self.janela
-        j.resize(700, 460)
-        j.show()
+    def test_faixa_resumo_isolada_em_aparencia_mantem_modo_baixo(self):
+        faixa = aparencia.FaixaResumo()
+        cartao = faixa.adicionar('aguardando', 'Precisa da sua resposta', 'Ⅱ', 'Responder')
+        cartao.contar(3)
+        faixa.resize(500, 60)
+        faixa.show()
+        self.addCleanup(faixa.close)
         assentar()
-        curtos = {'aguardando': 'Responder', 'trabalhando': 'Em execução', 'interrompido': 'Interrompidas',
-                  'concluido': 'Conferir'}
-        for estado, cartao in j.cartoes.items():
-            with self.subTest(estado=estado):
-                self.assertEqual(cartao.titulo.text(), curtos[estado])
-                self.assertEqual(cartao.toolTip(), janela.GRUPOS[estado])
-                self.assertTrue(cartao.accessibleName().startswith(janela.GRUPOS[estado] + ': '))
-                self.assertTrue(cartao.accessibleName().endswith('. Filtrar sessões'))
-                self.assertTrue(cartao.simbolo.isVisible() and cartao.numero.isVisible())
-                self.assertLess(cartao.height(), 40)
-                self.assertTrue(cartao.rect().contains(cartao.titulo.geometry()))
-        j.cartoes['aguardando'].click()
+        self.assertEqual(cartao.titulo.text(), 'Precisa da sua resposta')
+        self.assertEqual(cartao.accessibleName(), 'Precisa da sua resposta: 3. Filtrar sessões')
+        faixa.compactar(True)
         assentar()
-        self.assertEqual(j.filtro_estado, 'aguardando')
-        self.assertTrue(j.cartoes['aguardando'].isChecked())
-        self.assertEqual(j.centrais.currentIndex(), 0)
-        self.assertEqual([n for n, i in j.itens.items() if not i.isHidden()], ['projeto--um'])
-        j.cartoes['aguardando'].click()
-        self.assertIsNone(j.filtro_estado)
-        j.resize(1200, 780)
+        self.assertEqual(cartao.titulo.text(), 'Responder')
+        self.assertEqual(cartao.toolTip(), 'Precisa da sua resposta')
+        self.assertEqual(cartao.accessibleName(), 'Precisa da sua resposta: 3. Filtrar sessões')
+        self.assertTrue(cartao.simbolo.isVisible() and cartao.numero.isVisible())
+        faixa.compactar(False)
         assentar()
-        self.assertEqual(j.cartoes['concluido'].titulo.text(), 'Pronto para conferir')
-        self.assertEqual(j.cartoes['concluido'].toolTip(), '')
+        self.assertEqual(cartao.titulo.text(), 'Precisa da sua resposta')
+        self.assertEqual(cartao.toolTip(), '')
 
     def test_faixa_de_cotas_em_uma_linha_com_a_dica_inteira(self):
         self.consultar_cotas(self.janela, 'ok', self.cotas_dos_provedores())
@@ -6346,27 +6346,32 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(faixa.toolTip(), 'Cotas: menor 3% (Codex) · 2 sem dado · detalhes na dica')
 
 
-    def test_mais_comandos_em_janela_baixa_e_estreita(self):
+    def test_mais_comandos_reune_acoes_e_tema_em_todas_as_dimensoes(self):
         j = self.janela
         j.show()
-        for largura, altura, recolhido in ((700, 460, True), (900, 600, True), (1200, 600, False), (700, 700, False)):
+        for largura, altura in ((700, 460), (900, 600), (1200, 780), (1280, 900), (1440, 900)):
             with self.subTest(largura=largura, altura=altura):
                 j.resize(largura, altura)
                 assentar()
-                self.assertEqual(j.mais_comandos.isVisible(), recolhido)
+                self.assertTrue(j.mais_comandos.isVisible() and j.nova.isVisible())
                 for botao in j.secundarios:
-                    self.assertEqual(botao.isVisible(), not recolhido)
-                self.assertTrue(j.atualizar_botao.isVisible() and j.nova.isVisible())
+                    self.assertTrue(botao.isHidden())
                 self.assertLessEqual(j.cabecalho.geometry().right(), j.width())
         j.resize(700, 460)
         assentar()
         self.assertEqual(j.mais_comandos.accessibleName(), 'Mais comandos')
         j.vigia.setEnabled(False)
+        j.modo.setCurrentIndex(0)
         j.menu_comandos.aboutToShow.emit()
-        acoes = j.menu_comandos.actions()
-        self.assertEqual([a.text() for a in acoes], ['Novo projeto', 'Novo coordenador', 'Vigia'])
-        self.assertEqual(acoes[2].isEnabled(), False)
-        self.assertEqual(acoes[0].toolTip(), j.novo_projeto.toolTip())
+        acoes = [a for a in j.menu_comandos.actions() if not a.isSeparator()]
+        self.assertEqual([a.text() for a in acoes],
+                         ['Atualizar', 'Novo projeto', 'Novo coordenador', 'Vigia', 'Modo claro'])
+        self.assertEqual(acoes[3].isEnabled(), False)
+        self.assertEqual(acoes[1].toolTip(), j.novo_projeto.toolTip())
+        acoes[4].trigger()
+        self.assertEqual(j.modo.currentIndex(), 1)
+        j.menu_comandos.aboutToShow.emit()
+        self.assertEqual(j.menu_comandos.actions()[-1].text(), 'Modo escuro')
 
     def test_foco_e_selecao_preservados_na_troca_de_modo(self):
         coluna = self.carregar_exemplo_da_previa()
@@ -6384,24 +6389,12 @@ while not (pasta / 'parar-clientes').exists():
             assentar()
             self.assertEqual(j.selecionada(), 'projeto--dois')
             self.assertIs(APP.focusWidget(), j.lista)
-        # Cartão com foco e marcado continua assim ao virar botão baixo e ao voltar.
-        cartao = j.cartoes['trabalhando']
-        cartao.click()
-        cartao.setFocus()
-        for altura in (460, 780):
-            j.resize(1200, altura)
+        # Botão do cabeçalho mantém o foco ao cruzar os limites de largura e altura.
+        j.mais_comandos.setFocus()
+        for largura, altura in ((700, 460), (1280, 900)):
+            j.resize(largura, altura)
             assentar()
-            self.assertIs(APP.focusWidget(), cartao)
-            self.assertTrue(cartao.isChecked())
-            self.assertEqual(j.filtro_estado, 'trabalhando')
-        cartao.click()
-        # Botão que vai para o menu Mais passa o foco a ele.
-        j.resize(700, 700)
-        assentar()
-        j.novo_projeto.setFocus()
-        j.resize(700, 460)
-        assentar()
-        self.assertIs(APP.focusWidget(), j.mais_comandos)
+            self.assertIs(APP.focusWidget(), j.mais_comandos)
         # Seletor muda de linha sem perder foco nem escolha.
         j.resize(700, 700)
         j.mostrar_coordenadores()
@@ -6467,11 +6460,7 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertEqual(coluna.chave(), ('coord', 'core--coordenador'))
                 self.assertEqual(coluna.onde_texto.toPlainText(), '## O que falta\n- etapa 3')
                 self.assertTrue(coluna.isVisible())
-                if largura < 1360:
-                    self.assertIs(self.janela.centrais.currentWidget(), coluna)
-                else:
-                    self.assertIs(self.janela.area.widget(0), coluna)
-                    self.assertEqual(self.janela.centrais.currentIndex(), 0)
+                self.assertIs(self.janela.centrais.currentWidget(), coluna)
                 self.assertIs(APP.focusWidget(), coluna.onde_texto)
                 # Só lê: nada foi aberto, retomado nem finalizado.
                 self.assertEqual(self.acoes_coordenador(), acoes)
@@ -6486,8 +6475,8 @@ while not (pasta / 'parar-clientes').exists():
         faixa = coluna.faixa_ultimo
         self.assertEqual(faixa.rotulo.accessibleName(),
                          'Último coordenador: ' + 'um-projeto-de-nome-muito-comprido-mesmo' * 3 + ' (agy)')
-        faixa.rotulo.resize(260, faixa.rotulo.height())
-        APP.processEvents()
+        self.janela.resize(700, 460)
+        assentar()
         texto = faixa.rotulo.text()
         self.assertIn('…', texto)
         self.assertTrue(texto.startswith('Último coordenador: '))
@@ -6725,11 +6714,8 @@ class RaizDoCore(unittest.TestCase):
                             aberta.resize(largura, 900)
                             assentar()
                             nomes = [aberta.centrais.tabText(i) for i in range(aberta.centrais.count())]
-                            self.assertTrue(nomes[0].startswith('Sessões'))
-                            esperadas = [nomes[0], 'Projetos e fila']
-                            if largura < 1360:
-                                esperadas.append('Coordenadores')
-                            self.assertEqual(nomes, esperadas)
+                            self.assertTrue(nomes[0].startswith('Tarefas'))
+                            self.assertEqual(nomes, [nomes[0], 'Projetos', 'Coordenadores'])
                             self.assertNotIn('Indicadores', nomes)
                             self.assertEqual([aberta.abas.tabText(i) for i in range(aberta.abas.count())],
                                              ['Acompanhamento', 'Saída do agente', 'Detalhes', 'Rodadas', 'Entrega'])
