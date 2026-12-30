@@ -28,6 +28,7 @@ class Retomada(unittest.TestCase):
                         XDG_RUNTIME_DIR=str(self.p / 'runtime'), PASTA=str(self.p))
         self.falso('pidof', 'exit 1')
         self.falso('hyprctl', 'exit 1')
+        self.falso('journalctl', 'exit 1')
         self.falso('hyprlock', 'printf "%s" "${__NV_DISABLE_EXPLICIT_SYNC-ausente}" >"$PASTA/valor"')
 
     def falso(self, nome, corpo):
