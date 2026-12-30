@@ -64,6 +64,10 @@ rápido. Não executa pacotes, migrações, recarga nem ganchos. Recusa agentes
 isolados, sessões no tmux do Jangada e processos que usam o código instalado.
 O Alacritty pode ficar aberto: ele só lê sua configuração. Comandos do
 jangada dentro do terminal continuam impedindo a atualização.
+O módulo da barra do miniplayer também pode continuar aberto: carrega seus
+módulos ao iniciar e depois usa memória e D-Bus. Ele usa a versão antiga até
+a barra ser reiniciada ou até a próxima entrada na sessão, com aviso durante
+a atualização. A janela do miniplayer continua impedindo a atualização.
 Não há simulação: `JANGADA_SIMULAR=1` é recusado. As migrações pendentes se
 conferem à parte:
 

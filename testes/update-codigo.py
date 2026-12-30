@@ -138,6 +138,28 @@ class Atualizacao(unittest.TestCase):
         self.env['TESTE_PROCESSO'] = self.janela_alacritty('/usr/bin/outro alacritty')
         self.conferir_recusa(self.atualizar())
 
+    def test_barra_miniplayer_aceita_uma_ou_duas(self):
+        for quantidade in (1, 2):
+            with self.subTest(quantidade=quantidade):
+                self.env['TESTE_PROCESSO'] = ''.join(
+                    f'{99 + n} /usr/bin/python3 -I -B {self.instalado}/menus/miniplayer/barra.py\n'
+                    for n in range(quantidade))
+                resultado = self.atualizar()
+                self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
+                self.assertEqual(self.git(self.instalado, 'rev-parse', 'HEAD'), self.novo)
+                self.assertIn('a barra usa a versão antiga', resultado.stdout + resultado.stderr)
+                self.assertFalse(self.registro.exists())
+
+    def test_barra_miniplayer_so_aceita_comando_exato(self):
+        barra = f'python3 -I -B {self.instalado}/menus/miniplayer/barra.py'
+        for comando in (barra.replace('barra.py', 'janela.py'), barra + ' extra',
+                        '/usr/bin/outro ' + barra, barra.replace('-I -B', '-B -I'),
+                        barra.replace('python3', 'python'),
+                        barra + f'\n100 bash {self.instalado}/bin/jangada-shell'):
+            with self.subTest(comando=comando):
+                self.env['TESTE_PROCESSO'] = '99 ' + comando + '\n'
+                self.conferir_recusa(self.atualizar())
+
     def test_lancador_da_sessao_do_sddm_nao_bloqueia(self):
         sessao = f'{self.instalado}/bin/jangada-sessao'
         self.env['TESTE_PROCESSO'] = f'99 /usr/lib/sddm/sddm-helper --socket /tmp/sddm-auth-1 --id 1 --start {sessao} --user teste\n'

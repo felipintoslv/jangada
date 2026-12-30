@@ -50,8 +50,11 @@ if ((somente_codigo)); then
   processos="$(ps -eo pid=,args= | awk -v pasta="$JANGADA_PATH/" '
     $2 ~ /(^|\/)alacritty$/ {next}
     $2 ~ /\/sddm-helper$/ || $2 == pasta "bin/jangada-sessao" || $3 == pasta "bin/jangada-sessao" {next}
+    # O módulo carrega dados e mpris ao abrir; depois só usa memória e D-Bus.
+    NF == 5 && $2 ~ /(^|\/)python3$/ && $3 == "-I" && $4 == "-B" && $5 == pasta "menus/miniplayer/barra.py" {barra=1; next}
     index($0, pasta "default/") || index($0, pasta "menus/") ||
-    (index($0, pasta "bin/jangada-") && !index($0, pasta "bin/jangada-sistema-update")) {print $1}')"
+    (index($0, pasta "bin/jangada-") && !index($0, pasta "bin/jangada-sistema-update")) {print $1; recusou=1}
+    END {if (barra && !recusou) print "!! a barra usa a versão antiga até ser reiniciada ou até a próxima entrada na sessão" > "/dev/stderr"}')"
   if [[ -n "$processos" ]]; then
     echo "há processos usando a instalação (PID: $processos); interrompa-os antes de atualizar" >&2
     exit 1
