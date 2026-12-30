@@ -9,6 +9,7 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -80,13 +81,14 @@ esac'''
         conf = (REPO / 'hyprland/hypridle/hypr/hypridle.conf').read_text()
         self.assertEqual([l.split('=', 1)[1].strip() for l in conf.splitlines() if l.strip().startswith('lock_cmd')], ['jangada-bloquear'])
 
-    def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar'):
+    def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar', pidof_lento=False):
         self.env['MODO'] = modo
         (self.p / 'opcao').write_text(str(anterior))
         (self.p / 'pids').write_text(pids)
         (self.p / 'eventos').write_text('')
         self.falso('mountpoint', 'exit ' + ('0' if modo == 'montagem' else '1'))
-        self.falso('pidof', '[[ "$MODO" != ausente ]] || exit 1; cat "$PASTA/pids"; test -s "$PASTA/pids"')
+        self.falso('pidof', '[[ "$MODO" != ausente ]] || exit 1; cat "$PASTA/pids"; test -s "$PASTA/pids"; codigo=$?; '
+                   + ('exec 1>&- 2>&-; /usr/bin/sleep 0.06; ' if pidof_lento else '') + 'exit "$codigo"')
         self.falso('hyprctl', '''exec /usr/bin/python3 - "$@" <<'PY'
 import json, os, sys, time
 from pathlib import Path
@@ -114,6 +116,7 @@ elif a[0] == 'dispatch':
     if modo not in ('nao-sobe', 'lento'): (p / 'pids').write_text('20 9')
 PY''')
         stat, ler, uid = Path.stat, Path.read_bytes, os.getuid()
+        dormir = time.sleep
         relogio, amostra = [0], [0]
         fds = {}; self.tratadores = {}; self.estabilidade = []
         def falso_stat(p, *a, **kw):
@@ -149,6 +152,9 @@ PY''')
             if prazo and not mortos: relogio[0] += prazo
             return mortos, [], []
         def pausar(segundos):
+            if segundos < 0.2:
+                dormir(segundos)
+                return
             relogio[0] += segundos
             if modo == 'lento' and relogio[0] >= 7: (self.p / 'pids').write_text('20 9')
         saida = io.StringIO()
@@ -254,6 +260,13 @@ PY''')
             rc, saida, _ = self.renovar(modo)
             self.assertNotEqual(rc, 0, modo)
             self.assertNotIn('Novo hyprlock em execução.', saida)
+        self.assertGreaterEqual(self.tempo, 8)
+        self.assertLess(self.tempo, 8.3)
+
+    def test_espera_de_subprocesso(self):
+        rc, saida, _ = self.renovar('nao-sobe', pidof_lento=True)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('não apareceu um novo hyprlock estável', saida)
         self.assertGreaterEqual(self.tempo, 8)
         self.assertLess(self.tempo, 8.3)
 
