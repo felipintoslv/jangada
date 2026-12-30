@@ -27,6 +27,7 @@ class Retomada(unittest.TestCase):
                         XDG_CONFIG_HOME=str(self.p / 'config'), XDG_STATE_HOME=str(self.p),
                         XDG_RUNTIME_DIR=str(self.p / 'runtime'), PASTA=str(self.p))
         self.falso('pidof', 'exit 1')
+        self.falso('hyprctl', 'exit 1')
         self.falso('hyprlock', 'printf "%s" "${__NV_DISABLE_EXPLICIT_SYNC-ausente}" >"$PASTA/valor"')
 
     def falso(self, nome, corpo):
@@ -50,6 +51,33 @@ class Retomada(unittest.TestCase):
                 r = subprocess.run([REPO / 'bin/jangada-bloquear'], env=env, capture_output=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual((self.p / 'valor').read_text(), '1' if valor is None else valor)
+
+    def test_bloquear(self):
+        self.falso('pidof', 'echo 10')
+        self.falso('readlink', '[[ "$MODO" != ilegivel ]] || exit 1; echo "mnt:[$([[ "$MODO" == externo && "$1" == /proc/10/* ]] && echo 2 || echo 1)]"')
+        self.falso('ps', '[[ "$MODO" != sumiu && -f "$PASTA/consultou" ]] || exit 1; echo "${DONO} ${NOME} ${ESTADO}"')
+        ctl = '''touch "$PASTA/consultou"
+case "$MODO" in
+  mudo) exec /usr/bin/sleep 10;; erro) exit 1;; invalido) echo '{"locked": "true"}';;
+  falso) echo '{"locked": false}';; *) echo '{"locked": true}';;
+esac'''
+        self.falso('hyprctl', ctl)
+        for modo in ('externo', 'verdadeiro', 'falso', 'sem-cliente', 'mudo', 'erro', 'invalido', 'ausente', 'ilegivel', 'sumiu', 'zumbi', 'outro-uid', 'outro-nome'):
+            with self.subTest(modo=modo):
+                for nome in ('valor', 'consultou'): (self.p / nome).unlink(missing_ok=True)
+                self.falso('pidof', 'exit 1' if modo == 'sem-cliente' else 'echo 10')
+                env = self.env | dict(MODO=modo, DONO=str(os.getuid() + (modo == 'outro-uid')),
+                                      NOME='outro' if modo == 'outro-nome' else 'hyprlock', ESTADO='Z' if modo == 'zumbi' else 'S')
+                if modo == 'ausente':
+                    (self.bin / 'hyprctl').unlink()
+                    for nome in ('python3', 'env', 'bash'): (self.bin / nome).symlink_to('/usr/bin/' + nome)
+                    env['PATH'] = str(self.bin)
+                r = subprocess.run([REPO / 'bin/jangada-bloquear'], env=env, capture_output=True, timeout=3)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((self.p / 'valor').exists(), modo != 'verdadeiro')
+                if modo == 'ausente': self.falso('hyprctl', ctl)
+        conf = (REPO / 'hyprland/hypridle/hypr/hypridle.conf').read_text()
+        self.assertEqual([l.split('=', 1)[1].strip() for l in conf.splitlines() if l.strip().startswith('lock_cmd')], ['jangada-bloquear'])
 
     def renovar(self, modo='', anterior=0, pids='10 9', programa='jangada-bloqueio-renovar'):
         self.env['MODO'] = modo
@@ -97,6 +125,9 @@ PY''')
                 amostra[0] += 100
                 return '10 (hyprlock) ' + ' '.join(str(amostra[0] if i == 11 else 0) for i in range(20)) if p.name == 'stat' else 'hyprlock'
             return ler(p).decode()
+        def falso_link(p):
+            if modo == 'ilegivel' and str(p).startswith('/proc/10/'): raise PermissionError()
+            return Path('externo' if str(p).startswith('/proc/10/') and modo == 'externo' or str(p).startswith('/proc/20/') and modo == 'novo-externo' else 'proprio')
         def matar(fd, sinal):
             self.assertEqual(sinal, signal.SIGKILL)
             self.assertEqual(fds[fd], 10)
@@ -126,6 +157,7 @@ PY''')
                 'sys.argv': [programa] + ([str(self.p / 'estado')] if programa == 'jangada-retomada' else []), 'os.getuid': lambda: uid,
                 'os.geteuid': lambda: 0 if modo == 'root' else 1000,
                 'pathlib.Path.stat': falso_stat,
+                'pathlib.Path.readlink': falso_link,
                 'pathlib.Path.read_bytes': lambda p: (b'OUTRO=1' if modo == 'outra-sessao' else b'JANGADA_PATH=/falso\0') if str(p).startswith('/proc/') else ler(p),
                 'pathlib.Path.read_text': falso_texto,
                 'os.pidfd_open': abrir_pid,
@@ -176,6 +208,24 @@ PY''')
         self.falso('hyprctl', "echo '[]'")
         subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], cwd=self.p, env=self.env, capture_output=True)
         self.assertFalse((self.p / 'carregado').exists())
+
+    def test_prazo_total(self):
+        self.falso('hyprctl', 'echo \'{"locked": true}\'')
+        self.falso('pidof', 'printf "%s " {10..109}')
+        self.falso('readlink', '/usr/bin/sleep 0.1; [[ "$1" == /proc/self/* ]] && echo proprio || echo externo')
+        r = subprocess.run([REPO / 'bin/jangada-bloquear'], env=self.env, capture_output=True, timeout=4)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.p / 'valor').exists())
+
+    def test_espaco_montagem(self):
+        for modo in ('externo', 'ilegivel', 'novo-externo'):
+            rc, _, eventos = self.renovar(modo)
+            self.assertEqual(rc, 1 if modo == 'novo-externo' else 0)
+            if modo != 'novo-externo': self.assertNotIn('kill9', eventos)
+            rc, _, _ = self.renovar(modo, programa='jangada-retomada')
+            self.assertEqual(rc, 0)
+            dado = json.loads((self.p / 'estado/retomadas.jsonl').read_text().splitlines()[-1])
+            self.assertEqual(dado['hyprlock_pid'], 10 if modo == 'novo-externo' else None)
 
     def test_corridas(self):
         for modo in ('sai-listagem', 'sai-sinal', 'sai-depois', 'lento'):

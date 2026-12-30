@@ -22,6 +22,9 @@ Sem uso, a sessão bloqueia aos 5 minutos, apaga a tela aos 10 e suspende aos
 30 só na bateria; na tomada ou em máquina sem bateria, a suspensão fica
 disponível no menu (`SUPER + Esc`).
 
+O `jangada-bloquear` só considera a tela já bloqueada se o compositor confirmar
+e houver hyprlock vivo do usuário no mesmo espaço de montagem; na dúvida, abre outro.
+
 O `jangada-bloquear` passa `__NV_DISABLE_EXPLICIT_SYNC=1` somente ao hyprlock,
 preservando um valor já definido, inclusive `0`. É um contorno em observação
 para a tela presa na retomada com NVIDIA, não uma correção confirmada.

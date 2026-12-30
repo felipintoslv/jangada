@@ -22,9 +22,10 @@ def pids():
     for pid in map(int, r.stdout.split()):
         proc = Path(f'/proc/{pid}')
         try:
-            if proc.stat().st_uid == os.getuid() and (proc / 'comm').read_text().strip() == 'hyprlock':
+            if (proc.stat().st_uid == os.getuid() and (proc / 'comm').read_text().strip() == 'hyprlock'
+                    and (proc / 'ns/mnt').readlink() == Path('/proc/self/ns/mnt').readlink()):
                 encontrados.append(pid)
-        except (FileNotFoundError, ProcessLookupError):
+        except OSError:
             pass
     return encontrados
 

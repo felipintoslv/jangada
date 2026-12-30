@@ -4,7 +4,26 @@
 # que o papel de parede apareça sem corte também no bloqueio.
 cfg="${JANGADA_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/jangada}/hyprlock/hyprlock.conf"
 papeis="${cfg%/*}/papeis.conf"
-pidof hyprlock >/dev/null && exit 0
+if python3 -I - <<'PY'
+import json, os, signal, subprocess, sys
+signal.alarm(3)
+def consultar(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=2, check=True).stdout.strip()
+try:
+    if json.loads(consultar('hyprctl', 'locked', '-j')).get('locked') is not True: sys.exit(1)
+    montagem = consultar('readlink', '/proc/self/ns/mnt')
+    if not montagem: sys.exit(1)
+    for pid in consultar('pidof', 'hyprlock').split():
+        if not pid.isdecimal(): continue
+        try:
+            if consultar('readlink', f'/proc/{pid}/ns/mnt') != montagem: continue
+            uid, nome, estado = consultar('ps', '-p', pid, '-o', 'uid=,comm=,stat=').split()
+            if int(uid) == os.getuid() and nome == 'hyprlock' and estado[0] not in 'ZXx': sys.exit(0)
+        except (OSError, ValueError, subprocess.SubprocessError): pass
+except (OSError, ValueError, AttributeError, subprocess.SubprocessError): pass
+sys.exit(1)
+PY
+then exit 0; fi
 # Contorno em observação para travas na retomada com NVIDIA; preserve a escolha do usuário.
 [[ -f "$cfg" ]] || exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock
 if [[ -s "$papeis" ]]; then
