@@ -5,7 +5,8 @@
 cfg="${JANGADA_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/jangada}/hyprlock/hyprlock.conf"
 papeis="${cfg%/*}/papeis.conf"
 pidof hyprlock >/dev/null && exit 0
-[[ -f "$cfg" ]] || exec hyprlock
+# Contorno em observação para travas na retomada com NVIDIA; preserve a escolha do usuário.
+[[ -f "$cfg" ]] || exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock
 if [[ -s "$papeis" ]]; then
   dir="${XDG_RUNTIME_DIR:-/tmp/jangada-$UID}"
   if [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]]; then
@@ -14,7 +15,7 @@ if [[ -s "$papeis" ]]; then
     mkdir -m 700 "$dir" 2>/dev/null || {
       [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || {
         echo "jangada-bloquear: pasta temporária insegura: $dir" >&2
-        exec hyprlock -c "$cfg"
+        exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$cfg"
       }
     }
   fi
@@ -35,6 +36,6 @@ if [[ -s "$papeis" ]]; then
       next
     }
     { print }
-  ' "$cfg" | cat - "$papeis" >"$junto" && exec hyprlock -c "$junto"
+  ' "$cfg" | cat - "$papeis" >"$junto" && exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$junto"
 fi
-exec hyprlock -c "$cfg"
+exec env __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC-1}" hyprlock -c "$cfg"

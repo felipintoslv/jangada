@@ -22,6 +22,13 @@ Sem uso, a sessão bloqueia aos 5 minutos, apaga a tela aos 10 e suspende aos
 30 só na bateria; na tomada ou em máquina sem bateria, a suspensão fica
 disponível no menu (`SUPER + Esc`).
 
+O `jangada-bloquear` passa `__NV_DISABLE_EXPLICIT_SYNC=1` somente ao hyprlock,
+preservando um valor já definido, inclusive `0`. É um contorno em observação
+para a tela presa na retomada com NVIDIA, não uma correção confirmada.
+A hipótese é uma trava na sincronização explícita do driver: no relato
+NVIDIA/open-gpu-kernel-modules #1586, sobre hibernação, houve um ciclo sem
+erro com a variável e erro em três de quatro sem ela.
+
 ## Cores e papel de parede
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
