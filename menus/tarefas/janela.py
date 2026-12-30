@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 import uuid
 
-from PyQt6.QtCore import QFileSystemWatcher, QProcess, QProcessEnvironment, QRect, QSize, QTimer, Qt
+from PyQt6.QtCore import QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment, QRect, QSize, QTimer, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
                             QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
@@ -502,10 +502,24 @@ class ItemTarefa(QStyledItemDelegate):
         fonte.setPixelSize(13)
         return fonte
 
-    def largura_texto(self, opcao):
+    @staticmethod
+    def profundidade(indice):
+        nivel = 0
+        pai = indice.parent()
+        while pai.isValid():
+            nivel += 1
+            pai = pai.parent()
+        return nivel
+
+    def largura_texto(self, opcao, indice):
         largura = opcao.rect.width()
         if largura <= 0:
-            largura = self.janela.lista.viewport().width() - self.janela.lista.indentation()
+            lista = self.janela.lista
+            secao = lista.header().sectionSize(0)
+            janela_lista = lista.viewport().width()
+            base = min(secao, janela_lista) if secao > 0 and janela_lista > 0 else (secao or janela_lista)
+            recuo = lista.indentation() * (self.profundidade(indice) + (1 if lista.rootIsDecorated() else 0))
+            largura = base - recuo
         return max(largura - 18, 80)
 
     def sizeHint(self, opcao, indice):
@@ -517,7 +531,7 @@ class ItemTarefa(QStyledItemDelegate):
         altura = 2 * self.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing()
         aviso = indice.data(PAPEL_AVISO) or ''
         if aviso:
-            caixa = metrica2.boundingRect(0, 0, self.largura_texto(opcao), 10000, self.FLAGS_AVISO, aviso)
+            caixa = metrica2.boundingRect(0, 0, self.largura_texto(opcao, indice), 10000, self.FLAGS_AVISO, aviso)
             altura += 3 + caixa.height()
         return QSize(dica.width(), altura)
 
@@ -685,8 +699,7 @@ class Janela(QMainWindow):
         self.faixa = self.coordenadores.faixa_voce
         divisor = QSplitter()
         self.divisor_sessoes = divisor
-        divisor.splitterMoved.connect(
-            lambda *_: self.lista.scheduleDelayedItemsLayout() if any(s.aviso for s in self.sessoes.values()) else None)
+        divisor.splitterMoved.connect(self.relayout_lista_se_aviso)
         self.painel_lista = QWidget()
         lista_layout = QVBoxLayout(self.painel_lista)
         lista_layout.setContentsMargins(0, 0, 0, 0)
@@ -700,6 +713,8 @@ class Janela(QMainWindow):
         self.lista.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.lista.header().setStretchLastSection(True)
         self.lista.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.lista.header().sectionResized.connect(self.relayout_lista_se_aviso)
+        self.lista.viewport().installEventFilter(self)
         self.lista.setItemDelegate(ItemTarefa(self))
         self.lista.setMinimumHeight(100)
         self.lista.currentItemChanged.connect(self.selecionar)
@@ -968,8 +983,16 @@ class Janela(QMainWindow):
                 controle.updateGeometry()
         self.coordenadores.definir_baixo(baixo)
         self.ajustar_sessoes()
+        self.relayout_lista_se_aviso()
+
+    def relayout_lista_se_aviso(self, *_):
         if any(s.aviso for s in self.sessoes.values()):
             self.lista.scheduleDelayedItemsLayout()
+
+    def eventFilter(self, objeto, evento):
+        if objeto is self.lista.viewport() and evento.type() == QEvent.Type.Resize:
+            self.relayout_lista_se_aviso()
+        return super().eventFilter(objeto, evento)
 
     def montar_mais_comandos(self):
         """Refeito a cada abertura: cada ação repete o texto, a dica e o estado do botão que representa."""
