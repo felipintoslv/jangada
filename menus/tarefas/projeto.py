@@ -226,7 +226,7 @@ class Conferencia(QObject):
         self.liberar(processo, registro)
         if self.atual(registro['geracao']):
             self.terminar('falhou', 'Não foi possível executar jangada-projeto; '
-                                    'cadastre a pasta pela aba Projetos e fila.')
+                                    'cadastre a pasta pela aba Projetos.')
 
     def cadastro_fim(self, processo, registro, codigo, tipo):
         if not self.liberar(processo, registro) or self.fechando:

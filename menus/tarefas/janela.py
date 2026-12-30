@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 import uuid
 
-from PyQt6.QtCore import QFileSystemWatcher, QProcess, QProcessEnvironment, QSize, QTimer, Qt
+from PyQt6.QtCore import QFileSystemWatcher, QProcess, QProcessEnvironment, QRect, QSize, QTimer, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
                             QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
@@ -113,6 +113,7 @@ ALTURA_BAIXA = 640
 PAPEL_GRUPO = Qt.ItemDataRole.UserRole + 1
 PAPEL_ESTADO = Qt.ItemDataRole.UserRole + 2
 PAPEL_LINHA2 = Qt.ItemDataRole.UserRole + 3
+PAPEL_AVISO = Qt.ItemDataRole.UserRole + 4
 
 class NovaTarefa(QDialog):
 
@@ -424,9 +425,72 @@ class AbasCentrais(QTabWidget):
         self.barra.setTabText(indice, texto)
 
 
+class StatusRodape(QLabel):
+    """Status do rodapé em uma linha com reticências à direita; text() e a dica mantêm o texto inteiro."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('status_rodape')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(False)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.completo = ''
+
+    def _uma_linha(self):
+        return ' '.join(self.completo.split())
+
+    def setText(self, texto):
+        self.completo = '' if texto is None else str(texto)
+        dica = ('<qt>' + html.escape(self.completo).replace('\n', '<br>') + '</qt>'
+                if self.completo else '')
+        self.setToolTip(dica)
+        self.setAccessibleDescription(self.completo)
+        self.updateGeometry()
+        self.ajustar()
+
+    def text(self):
+        return self.completo
+
+    def texto_visivel(self):
+        return super().text()
+
+    def _margens(self):
+        margens = self.contentsMargins()
+        return margens.left() + margens.right(), margens.top() + margens.bottom()
+
+    def sizeHint(self):
+        # Mede pelo texto completo limitado a maximumWidth, evitando encolhimento progressivo pelo elide.
+        uma_linha = self._uma_linha()
+        dx, _ = self._margens()
+        largura = self.fontMetrics().horizontalAdvance(uma_linha) + dx + 2 if uma_linha else 0
+        if self.maximumWidth() < 16777215:
+            largura = min(largura, self.maximumWidth())
+        return QSize(largura, super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(0, super().sizeHint().height())
+
+    def ajustar(self):
+        uma_linha = self._uma_linha()
+        largura = self.contentsRect().width()
+        if not uma_linha or largura <= 0:
+            visivel = uma_linha
+        else:
+            visivel = self.fontMetrics().elidedText(uma_linha, Qt.TextElideMode.ElideRight, largura)
+        if super().text() != visivel:
+            super().setText(visivel)
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self.ajustar()
+
+
 class ItemTarefa(QStyledItemDelegate):
-    """Item de tarefa em 1 coluna e 2 linhas: título e, embaixo, projeto e tempo."""
+    """Item de tarefa em 1 coluna e 2 linhas, mais aviso integral de provedor único quando houver."""
     MARGEM = 8
+    FLAGS_AVISO = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+                      | Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
 
     def __init__(self, janela):
         super().__init__(janela.lista)
@@ -438,12 +502,23 @@ class ItemTarefa(QStyledItemDelegate):
         fonte.setPixelSize(13)
         return fonte
 
+    def largura_texto(self, opcao):
+        largura = opcao.rect.width()
+        if largura <= 0:
+            largura = self.janela.lista.viewport().width() - self.janela.lista.indentation()
+        return max(largura - 18, 80)
+
     def sizeHint(self, opcao, indice):
         dica = super().sizeHint(opcao, indice)
         if not indice.parent().isValid():
             return dica
-        altura = (2 * self.MARGEM + QFontMetrics(opcao.font).lineSpacing()
-                  + QFontMetrics(self.menor(opcao.font)).lineSpacing() + 2)
+        metrica1 = QFontMetrics(opcao.font)
+        metrica2 = QFontMetrics(self.menor(opcao.font))
+        altura = 2 * self.MARGEM + metrica1.lineSpacing() + 2 + metrica2.lineSpacing()
+        aviso = indice.data(PAPEL_AVISO) or ''
+        if aviso:
+            caixa = metrica2.boundingRect(0, 0, self.largura_texto(opcao), 10000, self.FLAGS_AVISO, aviso)
+            altura += 3 + caixa.height()
         return QSize(dica.width(), altura)
 
     def paint(self, pintor, opcao, indice):
@@ -463,7 +538,7 @@ class ItemTarefa(QStyledItemDelegate):
         metrica1 = QFontMetrics(opt.font)
         pintor.setFont(opt.font)
         pintor.setPen(QColor(self.janela.cor_primaria if selecionado else self.janela.cor_texto))
-        topo = area.adjusted(0, 0, 0, -(area.height() - metrica1.lineSpacing()))
+        topo = QRect(area.x(), area.y(), area.width(), metrica1.lineSpacing())
         texto1 = indice.data(Qt.ItemDataRole.DisplayRole) or ''
         pintor.drawText(topo, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                         metrica1.elidedText(texto1, Qt.TextElideMode.ElideRight, area.width()))
@@ -471,10 +546,17 @@ class ItemTarefa(QStyledItemDelegate):
         metrica2 = QFontMetrics(fonte2)
         pintor.setFont(fonte2)
         pintor.setPen(QColor(self.janela.cor_texto_suave))
-        baixo = area.adjusted(0, metrica1.lineSpacing() + 2, 0, 0)
+        y_linha2 = area.y() + metrica1.lineSpacing() + 2
+        baixo = QRect(area.x(), y_linha2, area.width(), metrica2.lineSpacing())
         texto2 = indice.data(PAPEL_LINHA2) or ''
         pintor.drawText(baixo, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
                         metrica2.elidedText(texto2, Qt.TextElideMode.ElideRight, area.width()))
+        aviso = indice.data(PAPEL_AVISO) or ''
+        if aviso:
+            pintor.setPen(QColor(self.janela.cores_estado['aguardando']))
+            y_aviso = y_linha2 + metrica2.lineSpacing() + 3
+            bloco_aviso = QRect(area.x(), y_aviso, area.width(), max(area.bottom() - y_aviso + 1, 0))
+            pintor.drawText(bloco_aviso, self.FLAGS_AVISO, aviso)
         pintor.restore()
 
 
@@ -603,6 +685,8 @@ class Janela(QMainWindow):
         self.faixa = self.coordenadores.faixa_voce
         divisor = QSplitter()
         self.divisor_sessoes = divisor
+        divisor.splitterMoved.connect(
+            lambda *_: self.lista.scheduleDelayedItemsLayout() if any(s.aviso for s in self.sessoes.values()) else None)
         self.painel_lista = QWidget()
         lista_layout = QVBoxLayout(self.painel_lista)
         lista_layout.setContentsMargins(0, 0, 0, 0)
@@ -772,12 +856,7 @@ class Janela(QMainWindow):
         self.rodape.setContentsMargins(0, 0, 0, 0)
         self.rodape.setSpacing(12)
         self.rodape.addWidget(self.faixa_cotas, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.status = QLabel()
-        self.status.setObjectName('status_rodape')
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
-        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.status = StatusRodape()
         self.rodape.addWidget(self.status, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(self.rodape)
         # Alt+1 é da coluna de coordenadores; Alt+2 em diante, das abas de detalhe.
@@ -878,6 +957,8 @@ class Janela(QMainWindow):
         self.topo.setSpacing(12 if larga else 8)
         self.comandos.layout().setContentsMargins(0, 2, 0, 4 if baixo else 6)
         self.status.setMaximumWidth(max(220, self.width() * 45 // 100))
+        self.status.updateGeometry()
+        self.status.ajustar()
         self.comandos.layout().setSpacing(8 if larga else 4)
         for controle in (self.mais_comandos, self.nova):
             if controle.property('compacto') != (not larga):
@@ -887,6 +968,8 @@ class Janela(QMainWindow):
                 controle.updateGeometry()
         self.coordenadores.definir_baixo(baixo)
         self.ajustar_sessoes()
+        if any(s.aviso for s in self.sessoes.values()):
+            self.lista.scheduleDelayedItemsLayout()
 
     def montar_mais_comandos(self):
         """Refeito a cada abertura: cada ação repete o texto, a dica e o estado do botão que representa."""
@@ -1101,23 +1184,30 @@ class Janela(QMainWindow):
             self.estrutura = estrutura
             self.pintar_grupos()
         itens = self.itens
+        mudou_aviso = False
         for s in ordenadas:
             item = itens[s.nome]
             tarefa = s.tarefa.splitlines()[0] if s.tarefa else s.nome
-            linha1 = f'{tarefa} · {s.aviso}' if s.aviso else tarefa
             linha2 = f'{s.projeto} · {idade(s.atualizado)}'
-            if item.text(0) != linha1:
-                item.setText(0, linha1)
+            aviso = s.aviso
+            descricao = f'{linha2} · {aviso}' if aviso else linha2
+            if item.text(0) != tarefa:
+                item.setText(0, tarefa)
             if item.data(0, PAPEL_LINHA2) != linha2:
                 item.setData(0, PAPEL_LINHA2, linha2)
-            if item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole) != linha2:
-                item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, linha2)
-            dica = '<qt>' + html.escape((s.aviso + '\n\n' if s.aviso else '') + (s.tarefa or s.nome)).replace('\n', '<br>') + '</qt>'
+            if item.data(0, PAPEL_AVISO) != aviso:
+                mudou_aviso = mudou_aviso or bool(item.data(0, PAPEL_AVISO) or aviso)
+                item.setData(0, PAPEL_AVISO, aviso)
+            if item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole) != descricao:
+                item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, descricao)
+            dica = '<qt>' + html.escape((aviso + '\n\n' if aviso else '') + (s.tarefa or s.nome)).replace('\n', '<br>') + '</qt>'
             if item.toolTip(0) != dica:
                 item.setToolTip(0, dica)
         for i in range(self.lista.topLevelItemCount()):
             grupo = self.lista.topLevelItem(i)
             grupo.setText(0, f'{grupo.data(0, PAPEL_GRUPO)} · {grupo.childCount()}')
+        if mudou_aviso:
+            self.lista.doItemsLayout()
         escolhido = itens.get(anterior)
         if primeira_carga and itens:
             prioridade = min(sessoes.values(), key=lambda s: (ORDEM.get(estado_exibido(s), 3), s.nome))
