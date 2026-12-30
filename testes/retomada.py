@@ -78,14 +78,17 @@ elif a[0] == 'eval':
     valor = str(int('true' in a[1]))
     if modo != 'ignorada': (p / 'opcao').write_text(valor)
     if modo == 'restauro' and valor == '0': sys.exit(1)
+    if modo == 'morre-restauro' and valor == '0': (p / 'pids').write_text('9')
 elif a[0] == 'dispatch':
     assert a[1] == 'hl.dsp.exec_cmd("jangada-bloquear")'
     if modo == 'erro': sys.exit(1)
-    if modo != 'nao-sobe': (p / 'pids').write_text('20 9')
+    if modo not in ('nao-sobe', 'lento'): (p / 'pids').write_text('20 9')
 PY''')
         stat, ler, uid = Path.stat, Path.read_bytes, os.getuid()
         relogio, amostra = [0], [0]
+        fds = {}; self.tratadores = {}; self.estabilidade = []
         def falso_stat(p, *a, **kw):
+            if modo == 'sai-listagem' and str(p) == '/proc/10': raise ProcessLookupError()
             return SimpleNamespace(st_uid=uid + 1 if str(p) == '/proc/9' else uid) if str(p).startswith('/proc/') else stat(p, *a, **kw)
         def falso_texto(p, **kw):
             if str(p).startswith('/sys/module/nvidia/'):
@@ -96,9 +99,26 @@ PY''')
             return ler(p).decode()
         def matar(fd, sinal):
             self.assertEqual(sinal, signal.SIGKILL)
+            self.assertEqual(fds[fd], 10)
             with (self.p / 'eventos').open('a') as f: f.write('kill9\n')
             if modo == 'interrupcao': raise KeyboardInterrupt()
+            if modo in ('SIGHUP', 'SIGQUIT', 'SIGINT', 'SIGTERM'): self.tratadores[getattr(signal, modo)][-1](None, None)
             if modo != 'preso': (self.p / 'pids').write_text('9')
+            if modo in ('sai-sinal', 'sai-depois'): raise ProcessLookupError()
+        def abrir_pid(pid):
+            fd = os.open('/dev/null', os.O_RDONLY); fds[fd] = pid
+            if modo == 'sai-depois' and pid == 10: (self.p / 'pids').write_text('9')
+            return fd
+        def selecionar(r, w, x, prazo):
+            if prazo == 2:
+                self.estabilidade.append(fds[r[0]])
+                if modo == 'morre-cedo': (self.p / 'pids').write_text('9')
+            mortos = [fd for fd in r if str(fds[fd]) not in (self.p / 'pids').read_text().split()]
+            if prazo and not mortos: relogio[0] += prazo
+            return mortos, [], []
+        def pausar(segundos):
+            relogio[0] += segundos
+            if modo == 'lento' and relogio[0] >= 7: (self.p / 'pids').write_text('20 9')
         saida = io.StringIO()
         with ExitStack() as ctx:
             ctx.enter_context(patch.dict(os.environ, self.env | ({'JANGADA_ISOLADO': '1'} if modo == 'isolado' else {}), clear=True))
@@ -108,11 +128,11 @@ PY''')
                 'pathlib.Path.stat': falso_stat,
                 'pathlib.Path.read_bytes': lambda p: (b'OUTRO=1' if modo == 'outra-sessao' else b'JANGADA_PATH=/falso\0') if str(p).startswith('/proc/') else ler(p),
                 'pathlib.Path.read_text': falso_texto,
-                'os.pidfd_open': lambda pid: os.open('/dev/null', os.O_RDONLY),
-                'signal.pidfd_send_signal': matar, 'signal.signal': lambda *a: None,
+                'os.pidfd_open': abrir_pid,
+                'signal.pidfd_send_signal': matar, 'signal.signal': lambda s, h: self.tratadores.setdefault(s, []).append(h),
                 'socket.socket': lambda *a: SimpleNamespace(bind=lambda *a: None),
-                'select.select': lambda r, w, x, t: (r if t and modo != 'preso' else [], [], []),
-                'time.sleep': lambda s: relogio.__setitem__(0, relogio[0] + s),
+                'select.select': selecionar,
+                'time.sleep': pausar,
                 'time.monotonic': lambda: relogio[0],
             }.items(): ctx.enter_context(patch(alvo, novo))
             ctx.enter_context(redirect_stderr(saida)); ctx.enter_context(redirect_stdout(saida))
@@ -120,6 +140,7 @@ PY''')
             codigo = 0
             try: exec(compile(fonte, programa, 'exec'), {})
             except SystemExit as fim: codigo = fim.code
+        self.tempo = relogio[0]
         return codigo, saida.getvalue(), (self.p / 'eventos').read_text().splitlines()
 
     def test_renovar(self):
@@ -155,6 +176,35 @@ PY''')
         self.falso('hyprctl', "echo '[]'")
         subprocess.run([REPO / 'bin/jangada-bloqueio-renovar'], cwd=self.p, env=self.env, capture_output=True)
         self.assertFalse((self.p / 'carregado').exists())
+
+    def test_corridas(self):
+        for modo in ('sai-listagem', 'sai-sinal', 'sai-depois', 'lento'):
+            with self.subTest(modo=modo):
+                rc, saida, eventos = self.renovar(modo)
+                self.assertEqual(rc, 0, saida)
+                self.assertEqual(self.estabilidade, [20])
+                self.assertEqual(eventos[-1], 'locked')
+                self.assertLess(eventos.index('eval0'), eventos.index('locked'))
+        self.assertGreaterEqual(self.tempo, 9)
+
+    def test_queda_terminal(self):
+        for s in (signal.SIGHUP, signal.SIGQUIT, signal.SIGINT, signal.SIGTERM):
+            rc, saida, eventos = self.renovar(s.name)
+            self.assertNotEqual(rc, 0)
+            self.assertIn('jangada-bloqueio-renovar: interrompido\n', saida)
+            self.assertIn(s, self.tratadores)
+            self.assertTrue(callable(self.tratadores[s][0]))
+            self.assertEqual(self.tratadores[s][-1], signal.SIG_IGN)
+            self.assertEqual((self.p / 'opcao').read_text(), '0')
+            self.assertNotIn('dispatch', eventos)
+
+    def test_morte_do_novo(self):
+        for modo in ('morre-cedo', 'morre-restauro', 'nao-sobe'):
+            rc, saida, _ = self.renovar(modo)
+            self.assertNotEqual(rc, 0, modo)
+            self.assertNotIn('Novo hyprlock em execução.', saida)
+        self.assertGreaterEqual(self.tempo, 8)
+        self.assertLess(self.tempo, 8.3)
 
     def test_registro(self):
         estado = self.p / 'estado'; estado.mkdir()

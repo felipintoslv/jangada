@@ -24,7 +24,7 @@ def pids():
         try:
             if proc.stat().st_uid == os.getuid() and (proc / 'comm').read_text().strip() == 'hyprlock':
                 encontrados.append(pid)
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             pass
     return encontrados
 
@@ -47,6 +47,16 @@ def bloqueada():
     if type(estado) is not bool:
         raise RuntimeError('estado do bloqueio inválido')
     return estado
+
+def informar_erro(erro):
+    print(f'jangada-bloqueio-renovar: {str(erro) or "interrompido"}', file=sys.stderr)
+    try:
+        estado = bloqueada() if instancia is not None else None
+    except Exception:
+        estado = None
+    print({True: 'A sessão segue bloqueada; pode repetir o comando.',
+           False: 'ATENÇÃO: a sessão NÃO está bloqueada!'}.get(
+               estado, 'Não foi possível confirmar o bloqueio da sessão.'), file=sys.stderr)
 
 anterior = None
 descritores = []
@@ -75,51 +85,58 @@ try:
     for pid in antigos:
         fd = os.pidfd_open(pid)
         descritores.append(fd)
-        if pid not in pids():
+        if pid not in pids() and not select.select([fd], [], [], 0)[0]:
             raise RuntimeError('o hyprlock mudou durante a conferência; repita o comando')
-    for s in (signal.SIGINT, signal.SIGTERM):
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(s, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     anterior = opcao()
     definir(1)
     # SIGKILL abandona o bloqueio no compositor, sem pedir o desbloqueio ao cliente.
     for fd in descritores:
-        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        try:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     for fd in descritores:
         if not select.select([fd], [], [], 3)[0]:
             raise RuntimeError('o hyprlock anterior não encerrou; nenhum novo foi aberto')
     if set(antigos) & set(pids()):
         raise RuntimeError('o hyprlock anterior ainda existe; nenhum novo foi aberto')
     ctl('dispatch', 'hl.dsp.exec_cmd("jangada-bloquear")')
-    time.sleep(2)
-    novos = set(pids()) - set(antigos)
-    if not novos:
-        raise RuntimeError('não apareceu um novo hyprlock vivo após dois segundos')
-    for pid in novos:
-        fd = os.pidfd_open(pid)
-        descritores.append(fd)
-        if select.select([fd], [], [], 0)[0]:
-            raise RuntimeError('o novo hyprlock encerrou antes da conferência')
-    if not bloqueada():
-        raise RuntimeError('o compositor não confirmou o novo bloqueio')
-    print('Novo hyprlock em execução.')
+    limite = time.monotonic() + 8
+    while time.monotonic() < limite:
+        novos = set(pids()) - set(antigos)
+        if novos:
+            pid_novo = next(iter(novos))
+            try:
+                novo = os.pidfd_open(pid_novo)
+                descritores.append(novo)
+                if not select.select([novo], [], [], 2)[0] and pid_novo in pids():
+                    break
+            except ProcessLookupError:
+                pass
+        time.sleep(0.2)
+    else:
+        raise RuntimeError('não apareceu um novo hyprlock estável no prazo de oito segundos')
     codigo = 0
 except (Exception, KeyboardInterrupt) as erro:
-    print(f'jangada-bloqueio-renovar: {erro or "interrompido"}', file=sys.stderr)
-    try:
-        estado = bloqueada() if instancia is not None else None
-    except Exception:
-        estado = None
-    print({True: 'A sessão segue bloqueada; pode repetir o comando.',
-           False: 'ATENÇÃO: a sessão NÃO está bloqueada!'}.get(
-               estado, 'Não foi possível confirmar o bloqueio da sessão.'), file=sys.stderr)
+    informar_erro(erro)
 finally:
     if anterior is not None:
-        for s in (signal.SIGINT, signal.SIGTERM):
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
             signal.signal(s, signal.SIG_IGN)
         try:
             definir(anterior)
         except Exception:
             print('ATENÇÃO: NÃO FOI POSSÍVEL RESTAURAR misc:allow_session_lock_restore!', file=sys.stderr)
+            codigo = 1
+    if codigo == 0:
+        try:
+            if not bloqueada() or pid_novo not in pids() or select.select([novo], [], [], 0)[0]:
+                raise RuntimeError('o novo hyprlock ou o bloqueio não se manteve após restaurar a opção')
+            print('Novo hyprlock em execução.')
+        except Exception as erro:
+            informar_erro(erro)
             codigo = 1
     for fd in descritores:
         os.close(fd)
