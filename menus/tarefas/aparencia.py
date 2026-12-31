@@ -434,6 +434,7 @@ class InspetorRolavel(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.viewport().installEventFilter(self)
 
     def setWidget(self, widget):
         super().setWidget(widget)
@@ -469,6 +470,8 @@ class InspetorRolavel(QScrollArea):
         if tipo == QEvent.Type.FocusIn and isinstance(objeto, QWidget):
             self.ensureWidgetVisible(objeto, 0, 12)
         elif objeto is self.widget() and tipo == QEvent.Type.LayoutRequest:
+            self.ajustar()
+        elif objeto is self.viewport() and tipo == QEvent.Type.Resize:
             self.ajustar()
         return super().eventFilter(objeto, evento)
 
