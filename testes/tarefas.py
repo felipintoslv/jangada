@@ -312,9 +312,11 @@ class Interface(unittest.TestCase):
         j = self.janela
         j.show()
         j.activateWindow()
+        self.assertFalse(j.encerrar.isVisible())
+        self.assertTrue(j.encerrar.isHidden())
         j.abrir.setFocus()
         APP.processEvents()
-        botao = j.encerrar
+        botao = j.mais_acoes
         sem_foco = botao.grab().toImage().pixelColor(botao.width() // 2, 0)
         botao.setFocus()
         APP.processEvents()
@@ -347,7 +349,7 @@ class Interface(unittest.TestCase):
         self.escolher_coordenador(coluna, 'horta--coordenador')
         self.janela.resize(1440, 900)
         self.janela.show()
-        self.janela.abas.setCurrentWidget(self.janela.rodadas)
+        self.janela.mostrar_rodadas()
         aguardar(lambda: not any(c.ocupada() for c in self.janela.rodadas.consultas))
         APP.processEvents()
         self.assertGreaterEqual(self.janela.rodadas.tabela.height(), 160)
@@ -942,7 +944,8 @@ class Interface(unittest.TestCase):
             central.show()
             APP.processEvents()
             self.assertIn('Central de tarefas', central.windowTitle())
-            self.assertEqual([central.abas.tabText(i) for i in range(central.abas.count())], ['Acompanhamento', 'Saída do agente', 'Detalhes', 'Rodadas', 'Entrega'])
+            self.assertEqual([central.abas.tabText(i) for i in range(central.abas.count())],
+                             ['Andamento', 'Entrega', 'Detalhes'])
             self.assertFalse(hasattr(central, 'resposta'))
             self.assertEqual(central.centrais.tabText(0), 'Tarefas (2)')
             self.assertEqual(central.lista.topLevelItem(0).text(0), 'Precisa da sua resposta · 1')
@@ -1122,18 +1125,26 @@ class Interface(unittest.TestCase):
                     self.assertLessEqual(j.status.geometry().right(), largura)
                     self.assertLess(j.faixa_cotas.geometry().right(), j.status.geometry().left())
                     if largura >= 940:
-                        for botao in (j.abrir, j.integrar, j.integrar_terminal, j.encerrar):
-                            self.assertTrue(j.painel_detalhes.viewport().rect().contains(
-                                botao.mapTo(j.painel_detalhes.viewport(), botao.rect().center())))
+                        self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+                        principal = j.integrar if j.integrar.isVisible() else j.abrir
+                        for botao in (principal, j.mais_acoes):
+                            caixa = botao.rect().translated(
+                                botao.mapTo(j.painel_detalhes.viewport(), botao.rect().topLeft()))
+                            self.assertTrue(j.painel_detalhes.viewport().rect().contains(caixa))
                     else:
+                        self.assertEqual(j.ver_detalhe.text(), 'Ver tarefa')
+                        self.assertEqual(j.voltar_lista.text(), 'Voltar às tarefas')
                         nome = j.selecionada()
                         j.ver_detalhe.click()
-                        APP.processEvents()
+                        assentar()
                         self.assertTrue(j.painel_lista.isHidden())
-                        j.encerrar.setFocus()
+                        self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+                        self.assertEqual(j.painel_detalhes.horizontalScrollBar().maximum(), 0)
+                        j.mais_acoes.setFocus()
                         APP.processEvents()
-                        self.assertTrue(j.painel_detalhes.viewport().rect().contains(
-                            j.encerrar.mapTo(j.painel_detalhes.viewport(), j.encerrar.rect().center())))
+                        caixa = j.mais_acoes.rect().translated(
+                            j.mais_acoes.mapTo(j.painel_detalhes.viewport(), j.mais_acoes.rect().topLeft()))
+                        self.assertTrue(j.painel_detalhes.viewport().rect().contains(caixa))
                         j.voltar_lista.click()
                         self.assertEqual(j.selecionada(), nome)
                         self.assertIs(APP.focusWidget(), j.lista)
@@ -1255,8 +1266,10 @@ class Interface(unittest.TestCase):
             self.janela.show()
             QTest.qWaitForWindowExposed(self.janela)
         self.janela.activateWindow()
-        QTest.keyClick(self.janela, Qt.Key.Key_4, Qt.KeyboardModifier.AltModifier)
-        self.assertIs(self.janela.abas.currentWidget(), rod)
+        QTest.keyClick(self.janela, Qt.Key.Key_3, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.aba_entrega)
+        self.janela.ver_rodadas.click()
+        self.assertTrue(rod.visivel())
         aguardar(lambda: not any(c.ocupada() for c in rod.consultas))
         return rod
 
@@ -1464,7 +1477,7 @@ class Interface(unittest.TestCase):
                                     tarefas=[self.tarefa_indicador('projeto--um', rodadas=7)]), espera=0.5)
         self.contexto_falso('projeto--dois', dict(rodada=1, origem='a.md', texto='parecer dois'))
         rod = self.janela.rodadas
-        self.janela.abas.setCurrentWidget(rod)
+        self.janela.mostrar_rodadas()
         self.assertTrue(rod.consulta_indicadores.ocupada())
         self.janela.lista.setCurrentItem(self.janela.itens['projeto--dois'])
         self.assertEqual(rod.alvo, 'projeto--dois')
@@ -1485,7 +1498,7 @@ class Interface(unittest.TestCase):
     def test_rodadas_simuladas_nao_consultam(self):
         simulada = Janela()
         try:
-            simulada.abas.setCurrentWidget(simulada.rodadas)
+            simulada.mostrar_rodadas()
             self.assertIn('Simulação', simulada.rodadas.status.text())
             self.assertFalse(simulada.rodadas.consulta_parecer.ocupada())
             self.assertFalse(simulada.rodadas.atualizar_botao.isEnabled())
@@ -2476,8 +2489,12 @@ while not (pasta / 'parar-clientes').exists():
         QTest.keyClick(self.janela, Qt.Key.Key_J, Qt.KeyboardModifier.AltModifier)
         aguardar(lambda: (self.raiz / 'acao.json').exists() and coluna.foco.state() == QProcess.ProcessState.NotRunning)
         self.assertEqual(json.loads((self.raiz / 'acao.json').read_text())[0], '--focar')
+        QTest.keyClick(self.janela, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.aba_andamento)
+        QTest.keyClick(self.janela, Qt.Key.Key_3, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.aba_entrega)
         QTest.keyClick(self.janela, Qt.Key.Key_4, Qt.KeyboardModifier.AltModifier)
-        self.assertIs(self.janela.abas.currentWidget(), self.janela.rodadas)
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.detalhes)
         self.assertIn('QLabel#coord_linha:focus', self.janela.styleSheet())
 
     def test_novo_coordenador_abre_ou_leva_ao_existente(self):
@@ -3510,7 +3527,9 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(saidas, [['--integracao-json', 'projeto--um']])
         self.assertFalse((self.raiz / 'gui.json').exists())
         self.assertFalse(self.janela.pasta_finalizacao('projeto--um').exists())
-        self.assertIs(self.janela.abas.currentWidget(), self.janela.entrega)
+        self.assertIs(self.janela.abas.currentWidget(), self.janela.aba_entrega)
+        self.assertIs(self.janela.pilha_entrega.currentWidget(), self.janela.entrega)
+        self.assertTrue(self.janela.ver_previa.isChecked())
         texto = self.janela.entrega.toPlainText()
         self.assertTrue(texto.startswith('Não houve revisão de outro provedor.\n'))
         self.assertIn('\nIndependência: Não\n', texto)
@@ -3544,7 +3563,10 @@ while not (pasta / 'parar-clientes').exists():
                 self.assertEqual('só mostra a entrega' in self.janela.motivos['integrar'].text(), na_lista)
                 self.assertEqual('só mostra a entrega' in self.janela.integrar.toolTip(), na_lista)
                 self.assertTrue(self.janela.integrar.isEnabled())
-                self.assertEqual(self.janela.integrar.shortcut(), QKeySequence('Alt+I'))
+                self.assertTrue(self.janela.integrar.shortcut().isEmpty())
+                self.assertTrue(any(a.key() == QKeySequence('Alt+I')
+                                    and a.context() == Qt.ShortcutContext.WidgetWithChildrenShortcut
+                                    for a in self.janela.findChildren(janela.QShortcut)))
                 self.entrega_falsa(**campos)
                 dialogo, saidas = self.integrar_ate_o_fim()
                 dialogo.assert_not_called()
@@ -3819,9 +3841,10 @@ while not (pasta / 'parar-clientes').exists():
                          [str(self.bin / 'jangada-agente-fim'), 'projeto--um'])
 
     def test_botoes_acionam_a_tarefa_selecionada(self):
-        self.assertEqual(self.janela.integrar.shortcut(), QKeySequence("Alt+I"))
-        self.assertTrue(any(a.key() == QKeySequence('Ctrl+Shift+E')
-                            for a in self.janela.findChildren(janela.QShortcut)))
+        self.assertTrue(self.janela.integrar.shortcut().isEmpty())
+        atalhos = {(a.key().toString(), a.context()) for a in self.janela.findChildren(janela.QShortcut)}
+        self.assertIn(('Alt+I', Qt.ShortcutContext.WidgetWithChildrenShortcut), atalhos)
+        self.assertIn(('Ctrl+Shift+E', Qt.ShortcutContext.WidgetWithChildrenShortcut), atalhos)
         self.janela.selecionar_nome('projeto--dois')
         with patch.object(self.janela, 'solicitar_previa'), patch.object(QProcess, 'startDetached', return_value=(True, 123)), patch.object(self.janela, 'preparar') as preparar:
             self.janela.integrar_terminal.click()
@@ -4559,6 +4582,199 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(j.centrais.height(), altura_centrais_antes)
         self.assertGreaterEqual(j.centrais.height(), 340)
         self.assertGreaterEqual(j.faixa_cotas.width(), 200)
+
+    def test_painel_direito_topo_caixa_destaque_e_estados(self):
+        from visual.fichas import ESTADOS, contraste
+        j = self.janela
+        j.show()
+        self.assertEqual(j.layout_detalhes.indexOf(j.nome), 0)
+        self.assertEqual(j.layout_detalhes.indexOf(j.situacao), 1)
+        self.assertEqual(j.layout_detalhes.indexOf(j.ultima_atividade), 2)
+        self.assertEqual(j.layout_detalhes.indexOf(j.abas), 3)
+        self.assertEqual(j.situacao.textFormat(), Qt.TextFormat.PlainText)
+        self.assertEqual(j.ultima_atividade.textFormat(), Qt.TextFormat.PlainText)
+        self.assertEqual(j.aviso_acoes.textFormat(), Qt.TextFormat.PlainText)
+        base = j.sessoes['projeto--um']
+        casos = (
+            ('aguardando', 'Precisa da sua resposta', 'Confira o pedido no terminal.', 'Responder no terminal', False),
+            ('interrompido', 'Interrompida', 'A tarefa pode ser retomada pelo terminal.', 'Retomar no terminal', False),
+            ('trabalhando', 'Em execução', 'Acompanhando a atividade do agente.', 'Abrir terminal', False),
+            ('concluido', 'Pronto para conferir', 'Confira o resultado na conversa; a tarefa pode continuar.', 'Abrir terminal', True),
+        )
+        for estado, rotulo, orientacao, texto_abrir, usa_integrar in casos:
+            with self.subTest(estado=estado):
+                j.mostrar({'t': janela.replace(base, nome='t', estado=estado, mensagem='', aviso='')})
+                j.selecionar_nome('t')
+                self.assertEqual(j.situacao.text(), f'{rotulo} · {idade(base.atualizado)}')
+                self.assertEqual(j.situacao.property('estado'), estado)
+                self.assertEqual(j.ultima_atividade.text(), orientacao)
+                self.assertEqual(j.ultima_atividade.property('estado'), estado)
+                self.assertEqual(j.abrir.text(), texto_abrir)
+                self.assertEqual(j.integrar.isVisible(), usa_integrar)
+                self.assertEqual(j.abrir.isVisible(), not usa_integrar)
+                self.assertEqual((j.integrar if usa_integrar else j.abrir).property('tipo'), 'principal')
+                self.assertTrue(j.aviso_acoes.isHidden())
+                j.mostrar({'t': janela.replace(base, nome='t', estado=estado, mensagem='<b>Mensagem do agente</b>', aviso='')})
+                self.assertEqual(j.ultima_atividade.text(), '<b>Mensagem do agente</b>')
+                for indice, modo in enumerate(('dark', 'light')):
+                    j.modo.setCurrentIndex(indice)
+                    ficha = j.fichas[modo]
+                    cor = ESTADOS[modo][janela.FICHA_SESSAO[estado]]
+                    self.assertIn(f'QLabel#situacao[estado="{estado}"] {{ color: {cor}; }}', j.styleSheet())
+                    self.assertIn(f'QLabel#ultima_atividade[estado="{estado}"] {{ border-left-color: {cor}; }}', j.styleSheet())
+                    self.assertGreaterEqual(contraste(cor, ficha['superficie']), 4.5)
+                    self.assertGreaterEqual(contraste(ficha['texto'], ficha['superficie_elevada']), 4.5)
+        j.mostrar({})
+        self.assertEqual(j.nome.text(), 'Selecione uma tarefa')
+        self.assertTrue(j.situacao.isHidden())
+        self.assertTrue(j.ultima_atividade.isHidden())
+        self.assertEqual(j.detalhes.toPlainText(), 'Nenhuma tarefa selecionada.')
+        self.assertFalse(j.aviso_acoes.isHidden())
+        self.assertEqual(j.aviso_acoes.text(), 'Selecione uma tarefa.')
+
+    def test_subabas_andamento_entrega_detalhes_e_alternadores(self):
+        from visual.fichas import contraste
+        j = self.janela
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        self.assertEqual([j.abas.tabText(i) for i in range(j.abas.count())], ['Andamento', 'Entrega', 'Detalhes'])
+        self.assertIs(j.abas.currentWidget(), j.aba_andamento)
+        self.assertIs(j.pilha_andamento.currentWidget(), j.linha_tempo)
+        self.assertTrue(j.ver_mudancas.isChecked())
+        self.assertFalse(j.aba_andamento.findChildren(janela.QScrollArea))
+        j.ver_saida.click()
+        self.assertIs(j.pilha_andamento.currentWidget(), j.atividade)
+        self.assertTrue(j.ver_saida.isChecked())
+        j.ver_mudancas.click()
+        self.assertIs(j.pilha_andamento.currentWidget(), j.linha_tempo)
+        # Entrega abre em Prévia por padrão e só consulta Rodadas ao alternar para Rodadas.
+        self.assertFalse(j.rodadas.visivel())
+        QTest.keyClick(j, Qt.Key.Key_3, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(j.abas.currentWidget(), j.aba_entrega)
+        self.assertIs(j.pilha_entrega.currentWidget(), j.entrega)
+        self.assertTrue(j.ver_previa.isChecked())
+        self.assertFalse(j.rodadas.visivel())
+        self.assertIsNone(j.rodadas.consultado)
+        j.ver_rodadas.click()
+        self.assertTrue(j.rodadas.visivel())
+        self.assertEqual(j.rodadas.consultado, 'projeto--um')
+        aguardar(lambda: not any(c.ocupada() for c in j.rodadas.consultas))
+        # confirmar_entrega e mostrar_entrega_unica abrem a aba Entrega em Prévia mesmo estando em Rodadas/Detalhes.
+        QTest.keyClick(j, Qt.Key.Key_4, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(j.abas.currentWidget(), j.detalhes)
+        dados = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='+1 -0 a.py',
+                     marca={'reviewer': 'claude', 'independent': True}, marca_atual=True,
+                     parecer='STATUS: APROVADO', validacao_local='ok')
+        with patch.object(janela.QMessageBox, 'exec', return_value=janela.QMessageBox.StandardButton.No):
+            j.confirmar_entrega(dados)
+        self.assertIs(j.abas.currentWidget(), j.aba_entrega)
+        self.assertIs(j.pilha_entrega.currentWidget(), j.entrega)
+        self.assertTrue(j.ver_previa.isChecked())
+        j.ver_rodadas.click()
+        self.assertIs(j.pilha_entrega.currentWidget(), j.rodadas)
+        j.integracao_nome = 'projeto--um'
+        j.mostrar_entrega_unica(dict(dados, provedor_unico=self.unico()))
+        self.assertIs(j.abas.currentWidget(), j.aba_entrega)
+        self.assertIs(j.pilha_entrega.currentWidget(), j.entrega)
+        self.assertTrue(j.ver_previa.isChecked())
+        QTest.keyClick(j, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier)
+        self.assertIs(j.abas.currentWidget(), j.aba_andamento)
+        for indice, modo in enumerate(('dark', 'light')):
+            j.modo.setCurrentIndex(indice)
+            ficha = j.fichas[modo]
+            interacao = aparencia.cores_interacao(ficha, modo)
+            self.assertGreaterEqual(contraste(ficha['texto_suave'], ficha['superficie']), 4.5)
+            self.assertGreaterEqual(contraste(ficha['texto'], ficha['superficie_elevada']), 4.5)
+            self.assertGreaterEqual(contraste(ficha['primaria'], interacao['selecionado']), 4.5)
+
+    def test_mais_acoes_menu_dinamico_escape_corrida_e_alt_i(self):
+        j = self.janela
+        j.show()
+        QTest.qWaitForWindowExposed(j)
+        j.activateWindow()
+        self.assertEqual(j.mais_acoes.objectName(), 'mais_acoes')
+        self.assertEqual(j.mais_acoes.text(), 'Mais ações ▾')
+        self.assertEqual(j.mais_acoes.accessibleName(), 'Mais ações da tarefa')
+        j.menu_acoes.aboutToShow.emit()
+        itens = j.menu_acoes.actions()
+        self.assertEqual(len(itens), 5)
+        self.assertTrue(itens[3].isSeparator())
+        self.assertEqual([a.text() for a in itens if not a.isSeparator()],
+                         ['Responder no terminal', 'Conferir e integrar', 'Integrar pelo terminal', 'Encerrar sem integrar'])
+        self.assertTrue(all(a.isEnabled() for a in itens if not a.isSeparator()))
+        # Corrida: se o botão desabilita com o menu aberto, acionar a QAction não dispara nada.
+        j.encerrar.setEnabled(False)
+        with patch.object(j, 'finalizar') as finalizar:
+            itens[4].trigger()
+            finalizar.assert_not_called()
+        j.encerrar.setEnabled(True)
+        # Escape de & no texto dinâmico e HTML na dica.
+        j.abrir.setText('Abrir & responder')
+        j.abrir.setToolTip('<b>Dica & teste</b>\nsegunda linha')
+        j.menu_acoes.aboutToShow.emit()
+        acao_abrir = j.menu_acoes.actions()[0]
+        self.assertEqual(acao_abrir.text(), 'Abrir && responder')
+        self.assertIn('&lt;b&gt;Dica &amp; teste&lt;/b&gt;<br>segunda linha', acao_abrir.toolTip())
+        self.assertTrue(acao_abrir.toolTip().startswith('<qt>'))
+        # Alt+I funciona na aba Tarefas quando habilitado, respeita desabilitado e não dispara em outra aba.
+        j.selecionar()
+        j.abas.setCurrentWidget(j.detalhes)
+        j.detalhes.setFocus()
+        APP.processEvents()
+        with patch.object(j, 'integrar_interface') as integrar:
+            QTest.keyClick(j.detalhes, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+            integrar.assert_called_once()
+            j.integrar.setEnabled(False)
+            QTest.keyClick(j.detalhes, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+            integrar.assert_called_once()
+            j.integrar.setEnabled(True)
+            j.centrais.setCurrentWidget(j.operacional)
+            j.operacional.lista.setFocus()
+            APP.processEvents()
+            QTest.keyClick(j.operacional.lista, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+            integrar.assert_called_once()
+
+    def test_inspetor_rolavel_altura_natural_e_aviso_em_700x460(self):
+        j = self.janela
+        j.resize(700, 460)
+        j.show()
+        j.exibir_detalhe(True)
+        assentar()
+        # Sem QScrollArea intermediária no painel direito (além da rolagem interna de Rodadas).
+        rolagens = j.painel_detalhes.widget().findChildren(janela.QScrollArea)
+        self.assertEqual(len(rolagens), 1)
+        self.assertTrue(j.rodadas.isAncestorOf(rolagens[0]))
+        self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+        self.assertEqual(j.painel_detalhes.horizontalScrollBar().maximum(), 0)
+        largura_abrir = j.abrir.width()
+        largura_mais = j.mais_acoes.width()
+        # Com aviso de provedor único e mensagem extensa: altura natural (não trava em 600 px), sem espremer botões.
+        s = j.sessoes['projeto--um']
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(
+            s, mensagem='Atividade longa para conferir rolagem natural. ' * 8,
+            aviso='provedor único (agy) até 31/12/2026 23:59')}))
+        assentar()
+        self.assertFalse(j.aviso_acoes.isHidden())
+        self.assertIn('só mostra a entrega', j.aviso_acoes.text())
+        self.assertEqual(j.abrir.width(), largura_abrir)
+        self.assertEqual(j.mais_acoes.width(), largura_mais)
+        altura_media = j.painel_detalhes.widget().height()
+        self.assertGreater(altura_media, j.painel_detalhes.viewport().height())
+        self.assertLess(altura_media, 600)
+        j.mais_acoes.setFocus()
+        assentar()
+        caixa = j.mais_acoes.rect().translated(
+            j.mais_acoes.mapTo(j.painel_detalhes.viewport(), j.mais_acoes.rect().topLeft()))
+        self.assertTrue(j.painel_detalhes.viewport().rect().contains(caixa))
+        # Mensagem ainda maior cresce além de 600 px sem cortar nem encolher os botões.
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(
+            s, mensagem='Atividade longa para conferir rolagem natural. ' * 25,
+            aviso='provedor único (agy) até 31/12/2026 23:59')}))
+        assentar()
+        self.assertGreater(j.painel_detalhes.widget().height(), 600)
+        self.assertEqual(j.abrir.width(), largura_abrir)
+        self.assertEqual(j.mais_acoes.width(), largura_mais)
 
     def test_json_invalido_versao_tipos_e_campos_ausentes(self):
         original = json.loads(self.lista.read_text())
@@ -6842,7 +7058,7 @@ class RaizDoCore(unittest.TestCase):
                             self.assertEqual(nomes, [nomes[0], 'Projetos', 'Coordenadores'])
                             self.assertNotIn('Indicadores', nomes)
                             self.assertEqual([aberta.abas.tabText(i) for i in range(aberta.abas.count())],
-                                             ['Acompanhamento', 'Saída do agente', 'Detalhes', 'Rodadas', 'Entrega'])
+                                             ['Andamento', 'Entrega', 'Detalhes'])
                             for i in range(aberta.centrais.count()):
                                 aberta.centrais.setCurrentIndex(i)
                                 self.assertEqual(aberta.centrais.currentIndex(), i)
