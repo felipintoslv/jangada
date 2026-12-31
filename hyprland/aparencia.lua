@@ -53,6 +53,10 @@ hl.config({
     preserve_split = true,
   },
 
+  scrolling = {
+    column_width = 0.49,
+  },
+
   misc = {
     force_default_wallpaper = 0,
     disable_hyprland_logo = true,

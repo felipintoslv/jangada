@@ -35,8 +35,13 @@ j.atalho(SUPER .. " + CTRL + B", "Mover a barra para a próxima borda", j.cmd("j
 j.atalho(SUPER .. " + W", "Fechar janela", hl.dsp.window.close())
 j.atalho(SUPER .. " + F", "Tela cheia", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 j.atalho(SUPER .. " + ALT + F", "Largura total", hl.dsp.window.fullscreen({ mode = "maximized" }))
+local function aspas_sh(s)
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
 j.atalho(SUPER .. " + T", "Alternar flutuante", hl.dsp.window.float({ action = "toggle" }))
 j.atalho(SUPER .. " + J", "Alternar divisão", hl.dsp.layout("togglesplit"))
+j.atalho(SUPER .. " + L", "Alternar layout entre dwindle e scrolling", aspas_sh(j.bin .. "/jangada-layout"))
 
 local direcoes = {
   { tecla = "LEFT", d = "l", nome = "à esquerda" },
