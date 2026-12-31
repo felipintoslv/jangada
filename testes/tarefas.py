@@ -4776,6 +4776,75 @@ while not (pasta / 'parar-clientes').exists():
         self.assertEqual(j.abrir.width(), largura_abrir)
         self.assertEqual(j.mais_acoes.width(), largura_mais)
 
+    def test_nome_longo_corta_em_duas_linhas_sem_empurrar_acoes(self):
+        j = self.janela
+        s = j.sessoes['projeto--um']
+        longo = ('<b>Pedido & extenso</b> ' + 'paragrafo sem quebra de linha para testar corte em duas linhas ' * 17).strip()
+        self.assertGreaterEqual(len(longo), 1000)
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(s, tarefa=longo, mensagem='Curta', aviso='')}))
+        j.show()
+        for largura, altura in ((1200, 780), (700, 460)):
+            with self.subTest(largura=largura, altura=altura):
+                j.resize(largura, altura)
+                if largura < 940:
+                    j.exibir_detalhe(True)
+                assentar()
+                self.assertEqual(j.nome.text(), longo)
+                self.assertEqual(j.nome.accessibleDescription(), longo)
+                self.assertIn('&lt;b&gt;Pedido &amp; extenso&lt;/b&gt;', j.nome.toolTip())
+                documento = QTextDocument()
+                documento.setHtml(j.nome.toolTip())
+                self.assertEqual(documento.toPlainText(), longo)
+                visivel = j.nome.texto_visivel()
+                linhas = visivel.splitlines()
+                self.assertEqual(len(linhas), 2)
+                self.assertTrue(visivel.endswith('…'))
+                largura_util = j.nome.contentsRect().width()
+                for linha in linhas:
+                    self.assertLessEqual(j.nome.fontMetrics().horizontalAdvance(linha), largura_util)
+                self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+                principal = j.integrar if j.integrar.isVisible() else j.abrir
+                vp = j.painel_detalhes.viewport().rect()
+                for botao in (principal, j.mais_acoes):
+                    caixa = botao.rect().translated(
+                        botao.mapTo(j.painel_detalhes.viewport(), botao.rect().topLeft()))
+                    self.assertTrue(vp.contains(caixa))
+        # Também corta token sem espaços em até 2 linhas.
+        sem_espaco = 'x' * 1000
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(s, tarefa=sem_espaco, mensagem='Curta', aviso='')}))
+        assentar()
+        visivel = j.nome.texto_visivel()
+        self.assertEqual(len(visivel.splitlines()), 2)
+        self.assertTrue(visivel.endswith('…'))
+
+    def test_mostrar_entrega_nao_consulta_rodadas_da_nova_tarefa(self):
+        j = self.janela
+        dados = dict(base_sha='a' * 40, candidate_sha='b' * 40, arquivos='+1 -0 a.py',
+                     marca={'reviewer': 'claude', 'independent': True}, marca_atual=True,
+                     parecer='STATUS: APROVADO', validacao_local='ok')
+        for caso, acao in (
+                ('confirmar_entrega', lambda: j.confirmar_entrega(dados)),
+                ('mostrar_entrega_unica', lambda: j.mostrar_entrega_unica(dict(dados, provedor_unico=self.unico())))):
+            with self.subTest(caso=caso):
+                j.selecionar_nome('projeto--um')
+                rod = self.abrir_rodadas()
+                self.assertEqual(rod.consultado, 'projeto--um')
+                QTest.keyClick(j, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier)
+                self.assertIs(j.abas.currentWidget(), j.aba_andamento)
+                j.selecionar_nome('projeto--dois')
+                self.assertEqual(rod.alvo, 'projeto--dois')
+                self.assertIsNone(rod.consultado)
+                j.integracao_nome = 'projeto--dois'
+                with patch.object(rod, 'atualizar') as atualizar, \
+                     patch.object(janela.QMessageBox, 'exec', return_value=janela.QMessageBox.StandardButton.No):
+                    acao()
+                    atualizar.assert_not_called()
+                self.assertIs(j.abas.currentWidget(), j.aba_entrega)
+                self.assertIs(j.pilha_entrega.currentWidget(), j.entrega)
+                self.assertTrue(j.ver_previa.isChecked())
+                self.assertIsNone(rod.consultado)
+                self.assertFalse(any(c.ocupada() for c in rod.consultas))
+
     def test_json_invalido_versao_tipos_e_campos_ausentes(self):
         original = json.loads(self.lista.read_text())
         for dados in ('não é JSON', dict(versao=2, sessoes=[]), dict(versao=True, sessoes=[]),
