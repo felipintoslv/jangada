@@ -1,0 +1,33 @@
+{
+  "versao": 1,
+  "nome": "tokyo-night",
+  "padrao": "dark",
+  "dark": {
+    "surface": "#13141c",
+    "surface_container": "#24283b",
+    "on_surface": "#a9b1d6",
+    "on_surface_variant": "#909cc8",
+    "primary": "#7aa2f7",
+    "on_primary": "#0e0e14",
+    "primary_container": "#292e42",
+    "on_primary_container": "#c0caf5",
+    "tertiary": "#e0af68",
+    "error": "#f7768e",
+    "outline_variant": "#414868",
+    "shadow": "#0e0e14"
+  },
+  "light": {
+    "surface": "#f2f3f8",
+    "surface_container": "#e4e6f0",
+    "on_surface": "#1a1b26",
+    "on_surface_variant": "#414868",
+    "primary": "#2e58b8",
+    "on_primary": "#ffffff",
+    "primary_container": "#d5dff8",
+    "on_primary_container": "#13141c",
+    "tertiary": "#7a5200",
+    "error": "#a62643",
+    "outline_variant": "#9aa0b8",
+    "shadow": "#000000"
+  }
+}

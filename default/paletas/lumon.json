@@ -1,0 +1,33 @@
+{
+  "versao": 1,
+  "nome": "lumon",
+  "padrao": "dark",
+  "dark": {
+    "surface": "#101b21",
+    "surface_container": "#1b2d40",
+    "on_surface": "#d6e2ee",
+    "on_surface_variant": "#93b3c9",
+    "primary": "#8bc9eb",
+    "on_primary": "#0b1216",
+    "primary_container": "#243d56",
+    "on_primary_container": "#f2fcff",
+    "tertiary": "#ffc857",
+    "error": "#ff7168",
+    "outline_variant": "#304860",
+    "shadow": "#0b1216"
+  },
+  "light": {
+    "surface": "#f2f7fa",
+    "surface_container": "#e2edf4",
+    "on_surface": "#101b21",
+    "on_surface_variant": "#304860",
+    "primary": "#1b5e82",
+    "on_primary": "#ffffff",
+    "primary_container": "#c7e5f5",
+    "on_primary_container": "#0b1216",
+    "tertiary": "#7a5400",
+    "error": "#a12d2b",
+    "outline_variant": "#9ab5c7",
+    "shadow": "#000000"
+  }
+}
