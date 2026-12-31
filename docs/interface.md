@@ -47,12 +47,22 @@ com até 300 entradas; dados indisponíveis aparecem como `null`.
 
 `jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
 
-`jangada-tema paleta crepusculo` aplica a paleta fixa, sem alterar o papel de
-parede em uso nem sua preferência gravada. Usa o Matugen com contexto JSON
-adaptado, comprovado na versão 4.2.0. O modo de `default` vem de `padrao` no
-arquivo da paleta. Para voltar às cores por imagem, use `jangada-tema imagem`,
-como antes. Uma imagem chamada `paleta` continua aceita como argumento único;
-`jangada-tema ./paleta` também explicita esse caminho.
+`jangada-tema paleta NOME` aplica uma paleta fixa, sem alterar o papel de
+parede em uso nem sua preferência gravada. O repositório traz quatro paletas
+em `default/paletas/`:
+
+| Paleta | Comando | Visual |
+|---|---|---|
+| `turquesa` | `jangada-tema paleta turquesa` | fundo verde escuro com acento menta (`#84ffe1`) e versão clara |
+| `crepusculo` | `jangada-tema paleta crepusculo` | fundo berinjela com acento rosado (`#E08AA8`) e versão clara |
+| `lumon` | `jangada-tema paleta lumon` | fundo azul ardósia escuro com acento azul claro (`#8bc9eb`) e versão clara |
+| `tokyo-night` | `jangada-tema paleta tokyo-night` | fundo azul noturno com acento azul (`#7aa2f7`) e versão clara |
+
+O comando usa o Matugen com contexto JSON adaptado, comprovado na versão 4.2.0.
+O modo de `default` vem de `padrao` no arquivo da paleta. Para voltar às cores
+por imagem, use `jangada-tema imagem`, como antes. Uma imagem chamada `paleta`
+continua aceita como argumento único; `jangada-tema ./paleta` também explicita
+esse caminho.
 
 A paleta gera os nove arquivos numa pasta exclusiva em
 `$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação
