@@ -204,6 +204,56 @@ class Fichas(unittest.TestCase):
         self.conferir(entradas)
         self.assertEqual(validar(entradas), esperadas)
 
+    def test_lumon_e_tokyo_night_preservam_sete_fichas_nos_dois_modos(self):
+        papeis = {'superficie': 'surface', 'superficie_elevada': 'surface_container',
+                  'texto': 'on_surface', 'texto_suave': 'on_surface_variant',
+                  'primaria': 'primary', 'texto_primario': 'on_primary', 'atencao': 'tertiary'}
+        extras = {'primary_container', 'on_primary_container', 'error', 'outline_variant', 'shadow'}
+        esperadas_por_paleta = {
+            'lumon': {
+                'dark': {'superficie': '#101b21', 'superficie_elevada': '#1b2d40',
+                         'texto': '#d6e2ee', 'texto_suave': '#93b3c9', 'primaria': '#8bc9eb',
+                         'texto_primario': '#0b1216', 'atencao': '#ffc857'},
+                'light': {'superficie': '#f2f7fa', 'superficie_elevada': '#e2edf4',
+                          'texto': '#101b21', 'texto_suave': '#304860', 'primaria': '#1b5e82',
+                          'texto_primario': '#ffffff', 'atencao': '#7a5400'},
+            },
+            'tokyo-night': {
+                'dark': {'superficie': '#13141c', 'superficie_elevada': '#24283b',
+                         'texto': '#a9b1d6', 'texto_suave': '#909cc8', 'primaria': '#7aa2f7',
+                         'texto_primario': '#0e0e14', 'atencao': '#e0af68'},
+                'light': {'superficie': '#f2f3f8', 'superficie_elevada': '#e4e6f0',
+                          'texto': '#1a1b26', 'texto_suave': '#414868', 'primaria': '#2e58b8',
+                          'texto_primario': '#ffffff', 'atencao': '#7a5200'},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for nome, esperadas in esperadas_por_paleta.items():
+                with self.subTest(paleta=nome):
+                    paleta = json.loads((RAIZ / f'default/paletas/{nome}.json').read_text())
+                    self.assertEqual(set(paleta), {'versao', 'nome', 'padrao', 'dark', 'light'})
+                    self.assertEqual(paleta['versao'], 1)
+                    self.assertEqual(paleta['nome'], nome)
+                    self.assertEqual(paleta['padrao'], 'dark')
+                    entradas = {}
+                    for modo in ('dark', 'light'):
+                        self.assertEqual(set(paleta[modo]), set(papeis.values()) | extras)
+                        entradas[modo] = {ficha: paleta[modo][papel] for ficha, papel in papeis.items()}
+                        self.assertEqual(entradas[modo], esperadas[modo])
+                        self.assertNotEqual(esperadas[modo], PADRAO[modo])
+                        self.assertGreaterEqual(
+                            contraste(paleta[modo]['on_primary_container'], paleta[modo]['primary_container']), 4.5)
+                        for fundo in ('surface', 'surface_container'):
+                            self.assertGreaterEqual(contraste(paleta[modo]['error'], paleta[modo][fundo]), 4.5)
+                    self.conferir(entradas)
+                    self.assertEqual(validar(entradas), esperadas)
+                    self.assertEqual(diagnosticar_modos(entradas), {'dark': None, 'light': None})
+                    arquivo = Path(tmp) / f'{nome}.json'
+                    arquivo.write_text(json.dumps(entradas))
+                    cores, diagnostico = carregar_com_diagnostico(arquivo)
+                    self.assertEqual(cores, esperadas)
+                    self.assertEqual(diagnostico, {'dark': None, 'light': None})
+
     def test_crepusculo_original_rejeitada_por_contraste(self):
         original = {'superficie': '#300A24', 'superficie_elevada': '#442035',
                     'texto': '#EADBC9', 'texto_suave': '#7F849C', 'primaria': '#C65C82',

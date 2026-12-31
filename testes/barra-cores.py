@@ -95,7 +95,7 @@ class Cores(unittest.TestCase):
     def test_contraste_de_cada_texto(self):
         textos = [nome for nomes, propriedades in REGRAS if 'color' in propriedades for nome in nomes]
         self.assertGreater(len(textos), 20)
-        for paleta in ('turquesa', 'crepusculo'):
+        for paleta in ('turquesa', 'crepusculo', 'lumon', 'tokyo-night'):
             cores = cores_da_paleta(paleta)
             for alfa, papel in ((1, '#ffffff'), (0.88, '#ffffff'), (0.88, '#000000')):
                 ilha = misturar(cores['superficie'], papel, alfa)

@@ -248,6 +248,81 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         self.assertEqual(aviso('jangada', 'critical'), ('#FF7168', '0'))
         self.assertEqual(aviso('jangada', 'normal'), ('#84FFE1', '6000'))
 
+    def test_lumon_e_tokyo_night_geram_nove_saidas_sem_reserva(self):
+        sys.path.insert(0, str(RAIZ / 'default'))
+        from visual.fichas import PADRAO, carregar_com_diagnostico
+        casos = {
+            'lumon': ('#101b21', '#8bc9eb', '#1b5e82', '#ffc857', '#ff7168'),
+            'tokyo-night': ('#13141c', '#7aa2f7', '#2e58b8', '#e0af68', '#f7768e'),
+        }
+        modelos_cfg = tomllib.loads((self.repo / 'default/matugen/config.toml').read_text())['templates']
+        for nome, (superficie, primaria_dark, primaria_light, terciaria, erro) in casos.items():
+            with self.subTest(paleta=nome):
+                shutil.rmtree(self.config)
+                recargas = self.raiz / 'recargas'
+                if recargas.exists():
+                    recargas.unlink()
+                self.inicializar()
+                antes = self.arvore(self.config)
+                r = self.executar('paleta', nome)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('jangada-sddm aplicar', r.stdout)
+                paleta = json.loads((self.repo / f'default/paletas/{nome}.json').read_text())
+                for relativo in DESTINOS:
+                    arquivo = self.config / relativo
+                    self.assertNotIn(b'{{', arquivo.read_bytes())
+                    self.assertNotIn(b'}}', arquivo.read_bytes())
+                    self.assertNotEqual(arquivo.read_bytes(), antes[relativo][1])
+                    modelo = next(v for v in modelos_cfg.values() if v['output_path'].endswith('/' + relativo))
+                    original = (self.repo / 'default/matugen' / modelo['input_path']).read_text()
+                    def substituir(m):
+                        papel, modo, formato = m.groups()
+                        cor = paleta[paleta['padrao'] if modo == 'default' else modo][papel]
+                        return cor[1:] if formato == 'hex_stripped' else cor
+                    esperado = re.sub(r'{{colors\.(\w+)\.(dark|light|default)\.(hex|hex_stripped)}}',
+                                      substituir, original).replace('{{image}}', str(self.raiz / 'paleta'))
+                    self.assertEqual(arquivo.read_text().lower(), esperado.lower())
+                    self.assertEqual(Path(str(arquivo) + '.jangada-20261129-120000.bak').read_bytes(),
+                                     antes[relativo][1])
+                for relativo in ('jangada.conf', 'hyprlock/papeis.conf'):
+                    self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+                fichas, diagnostico = carregar_com_diagnostico(self.config / 'fichas.json')
+                self.assertEqual(diagnostico, {'dark': None, 'light': None})
+                self.assertNotEqual(fichas['dark'], PADRAO['dark'])
+                self.assertNotEqual(fichas['light'], PADRAO['light'])
+                self.assertEqual(fichas['dark']['superficie'].lower(), superficie)
+                self.assertEqual(fichas['dark']['primaria'].lower(), primaria_dark)
+                self.assertEqual(fichas['light']['primaria'].lower(), primaria_light)
+                self.assertIn(f'@define-color superficie {superficie};',
+                              (self.config / 'waybar/cores.css').read_text().lower())
+                lua = (self.config / 'hypr/cores.lua').read_text().lower()
+                self.assertIn(f'borda_ativa = "rgba({primaria_dark[1:]}ee)"', lua)
+                self.assertIn('borda_agente = "rgba(b9a8ffee)"', lua)
+                mako = (self.config / 'mako/config').read_text().lower()
+                self.assertIn(f'border-color={erro}', mako)
+                self.assertIn(f'border-color={terciaria}', mako)
+                self.assertEqual((self.raiz / 'recargas').read_text().splitlines(),
+                                 ['sinal waybar USR2', 'mako', 'hyprctl reload'])
+                self.conferir_limpeza()
+
+    def test_alternar_quatro_paletas_mantem_turquesa_e_crepusculo_identicos(self):
+        referencias = {}
+        for nome in ('turquesa', 'crepusculo'):
+            r = self.executar('paleta', nome)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            referencias[nome] = {relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}
+        for nome in ('lumon', 'tokyo-night'):
+            r = self.executar('paleta', nome)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotEqual((self.config / 'fichas.json').read_bytes(), referencias['turquesa']['fichas.json'])
+            self.assertNotEqual((self.config / 'fichas.json').read_bytes(), referencias['crepusculo']['fichas.json'])
+        for nome in ('turquesa', 'crepusculo'):
+            r = self.executar('paleta', nome)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            atual = {relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}
+            self.assertEqual(atual, referencias[nome])
+        self.conferir_limpeza()
+
     def test_recusas_preservam_todos_destinos(self):
         for falha, mensagem in [('contraste', 'fichas.json: dark: texto_suave'),
                                 ('marcador', 'ghostty/cores: papel não resolvido: {{colors.ausente'),
