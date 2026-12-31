@@ -430,19 +430,48 @@ class LinhaTempo(QTextBrowser):
 
 
 class InspetorRolavel(QScrollArea):
-    """Mantém ações visíveis no desktop e permite percorrê-las na janela baixa."""
+    """Mantém o painel na altura natural da área visível e só rola quando o conteúdo mínimo não cabe."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
     def setWidget(self, widget):
         super().setWidget(widget)
-        for controle in widget.findChildren(QWidget):
-            controle.installEventFilter(self)
+        if widget is not None:
+            widget.installEventFilter(self)
+            for controle in widget.findChildren(QWidget):
+                controle.installEventFilter(self)
+            self.ajustar()
+
+    def ajustar(self):
+        widget = self.widget()
+        if widget is None:
+            return
+        largura = self.viewport().width()
+        altura = self.viewport().height()
+        if largura <= 0 or altura <= 0:
+            return
+        layout = widget.layout()
+        if layout is not None and layout.hasHeightForWidth():
+            margem = widget.frameWidth() * 2 if isinstance(widget, QFrame) else 0
+            minima = layout.minimumHeightForWidth(max(1, largura - margem))
+            if minima < 0:
+                minima = layout.heightForWidth(max(1, largura - margem))
+            minima += margem
+        else:
+            minima = widget.minimumSizeHint().height()
+        alvo = max(altura, minima)
+        if widget.width() != largura or widget.height() != alvo:
+            widget.resize(largura, alvo)
 
     def eventFilter(self, objeto, evento):
-        if evento.type() == QEvent.Type.FocusIn and isinstance(objeto, QWidget):
+        tipo = evento.type()
+        if tipo == QEvent.Type.FocusIn and isinstance(objeto, QWidget):
             self.ensureWidgetVisible(objeto, 0, 12)
+        elif objeto is self.widget() and tipo == QEvent.Type.LayoutRequest:
+            self.ajustar()
         return super().eventFilter(objeto, evento)
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
-        if self.widget():
-            altura = self.viewport().height()
-            self.widget().resize(self.viewport().width(), max(altura, 600 if altura < 400 else 0))
+        self.ajustar()

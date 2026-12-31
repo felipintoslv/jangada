@@ -281,7 +281,8 @@ class Rodadas(QWidget):
             self.avisar(self.status, 'Abra esta aba para consultar as rodadas.')
 
     def visivel(self):
-        return self.janela.abas.currentWidget() is self
+        return (self.janela.abas.currentWidget() is self.janela.aba_entrega
+                and self.janela.pilha_entrega.currentWidget() is self)
 
     def definir(self, nome):
         """Troca a sessão mostrada; consulta só quando a aba está aberta."""

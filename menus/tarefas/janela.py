@@ -14,7 +14,7 @@ import uuid
 
 from PyQt6.QtCore import QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment, QRect, QSize, QTimer, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
                             QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabBar, QTabWidget,
                             QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
@@ -741,73 +741,114 @@ class Janela(QMainWindow):
         vazio_layout.addStretch()
         self.conteudo_lista.addWidget(self.vazio)
         lista_layout.addWidget(self.conteudo_lista, 1)
-        self.ver_detalhe = QPushButton('Ver acompanhamento da seleção')
+        self.ver_detalhe = QPushButton('Ver tarefa')
         self.ver_detalhe.clicked.connect(lambda: self.exibir_detalhe(True))
         self.ver_detalhe.hide()
         lista_layout.addWidget(self.ver_detalhe)
         divisor.addWidget(self.painel_lista)
         detalhes = QWidget()
-        direito = QVBoxLayout(detalhes)
-        direito.setContentsMargins(16, 16, 16, 0)
-        direito.setSpacing(8)
-        self.nome = QLabel('Selecione uma sessão')
+        self.layout_detalhes = QVBoxLayout(detalhes)
+        self.layout_detalhes.setContentsMargins(16, 12, 16, 8)
+        self.layout_detalhes.setSpacing(8)
+        self.nome = QLabel('Selecione uma tarefa')
         self.nome.setTextFormat(Qt.TextFormat.PlainText)
         self.nome.setWordWrap(True)
         self.nome.setProperty('papel', 'subtitulo')
-        direito.addWidget(self.nome)
+        self.layout_detalhes.addWidget(self.nome)
         self.situacao = QLabel()
         self.situacao.setTextFormat(Qt.TextFormat.PlainText)
         self.situacao.setWordWrap(True)
         self.situacao.setObjectName('situacao')
-        direito.addWidget(self.situacao)
-        self.detalhes = QPlainTextEdit()
-        self.detalhes.setReadOnly(True)
+        self.situacao.hide()
+        self.layout_detalhes.addWidget(self.situacao)
+        self.ultima_atividade = QLabel()
+        self.ultima_atividade.setObjectName('ultima_atividade')
+        self.ultima_atividade.setTextFormat(Qt.TextFormat.PlainText)
+        self.ultima_atividade.setWordWrap(True)
+        self.ultima_atividade.hide()
+        self.layout_detalhes.addWidget(self.ultima_atividade)
         self.abas = QTabWidget()
         self.abas.setUsesScrollButtons(True)
         self.abas.setElideMode(Qt.TextElideMode.ElideNone)
+        self.aba_andamento = QWidget()
+        andamento_layout = QVBoxLayout(self.aba_andamento)
+        andamento_layout.setContentsMargins(0, 8, 0, 0)
+        andamento_layout.setSpacing(6)
+        barra_andamento = QHBoxLayout()
+        barra_andamento.setContentsMargins(0, 0, 0, 0)
+        barra_andamento.setSpacing(6)
+        self.ver_mudancas = QPushButton('Mudanças acompanhadas')
+        self.ver_saida = QPushButton('Saída do agente')
+        self.grupo_andamento = QButtonGroup(self.aba_andamento)
+        self.grupo_andamento.setExclusive(True)
+        for botao in (self.ver_mudancas, self.ver_saida):
+            botao.setCheckable(True)
+            botao.setProperty('alternador', True)
+            self.grupo_andamento.addButton(botao)
+            barra_andamento.addWidget(botao)
+        barra_andamento.addStretch(1)
+        andamento_layout.addLayout(barra_andamento)
+        self.pilha_andamento = QStackedWidget()
+        self.linha_tempo = LinhaTempo()
         self.atividade = QPlainTextEdit()
         self.atividade.setReadOnly(True)
-        acompanhamento = QWidget()
-        acompanhamento_layout = QVBoxLayout(acompanhamento)
-        acompanhamento_layout.setContentsMargins(0, 12, 0, 0)
-        acompanhamento_layout.setSpacing(8)
-        for texto_secao in ('Última atividade recebida', 'Mudanças acompanhadas nesta janela'):
-            secao = QLabel(texto_secao)
-            secao.setProperty('papel', 'secao')
-            acompanhamento_layout.addWidget(secao)
-            if texto_secao.startswith('Última'):
-                self.ultima_atividade = QLabel()
-                self.ultima_atividade.setObjectName('ultima_atividade')
-                self.ultima_atividade.setTextFormat(Qt.TextFormat.PlainText)
-                self.ultima_atividade.setWordWrap(True)
-                acompanhamento_layout.addWidget(self.ultima_atividade)
-        self.linha_tempo = LinhaTempo()
-        acompanhamento_layout.addWidget(self.linha_tempo, 1)
-        self.abas.addTab(acompanhamento, 'Acompanhamento')
-        self.abas.addTab(self.atividade, 'Saída do agente')
-        self.abas.addTab(self.detalhes, 'Detalhes')
-        self.rodadas = Rodadas(self)
-        self.abas.addTab(self.rodadas, 'Rodadas')
-        self.abas.currentChanged.connect(self.trocar_aba)
+        self.pilha_andamento.addWidget(self.linha_tempo)
+        self.pilha_andamento.addWidget(self.atividade)
+        andamento_layout.addWidget(self.pilha_andamento, 1)
+        self.ver_mudancas.setChecked(True)
+        self.ver_mudancas.toggled.connect(
+            lambda ativo: self.pilha_andamento.setCurrentWidget(self.linha_tempo) if ativo else None)
+        self.ver_saida.toggled.connect(
+            lambda ativo: self.pilha_andamento.setCurrentWidget(self.atividade) if ativo else None)
+        self.abas.addTab(self.aba_andamento, 'Andamento')
+        self.aba_entrega = QWidget()
+        entrega_layout = QVBoxLayout(self.aba_entrega)
+        entrega_layout.setContentsMargins(0, 8, 0, 0)
+        entrega_layout.setSpacing(6)
+        barra_entrega = QHBoxLayout()
+        barra_entrega.setContentsMargins(0, 0, 0, 0)
+        barra_entrega.setSpacing(6)
+        self.ver_previa = QPushButton('Prévia')
+        self.ver_rodadas = QPushButton('Rodadas')
+        self.grupo_entrega = QButtonGroup(self.aba_entrega)
+        self.grupo_entrega.setExclusive(True)
+        for botao in (self.ver_previa, self.ver_rodadas):
+            botao.setCheckable(True)
+            botao.setProperty('alternador', True)
+            self.grupo_entrega.addButton(botao)
+            barra_entrega.addWidget(botao)
+        barra_entrega.addStretch(1)
+        entrega_layout.addLayout(barra_entrega)
+        self.pilha_entrega = QStackedWidget()
         self.entrega = QPlainTextEdit()
         self.entrega.setReadOnly(True)
         self.escrever_entrega(ENTREGA_INICIAL)
-        self.abas.addTab(self.entrega, 'Entrega')
-        direito.addWidget(self.abas)
+        self.rodadas = Rodadas(self)
+        self.pilha_entrega.addWidget(self.entrega)
+        self.pilha_entrega.addWidget(self.rodadas)
+        entrega_layout.addWidget(self.pilha_entrega, 1)
+        self.ver_previa.setChecked(True)
+        self.ver_previa.toggled.connect(
+            lambda ativo: self.pilha_entrega.setCurrentWidget(self.entrega) if ativo else None)
+        self.ver_rodadas.toggled.connect(
+            lambda ativo: self.pilha_entrega.setCurrentWidget(self.rodadas) if ativo else None)
+        self.pilha_entrega.currentChanged.connect(self.trocar_aba)
+        self.abas.addTab(self.aba_entrega, 'Entrega')
+        self.detalhes = QPlainTextEdit()
+        self.detalhes.setReadOnly(True)
+        self.abas.addTab(self.detalhes, 'Detalhes')
+        self.abas.currentChanged.connect(self.trocar_aba)
+        self.layout_detalhes.addWidget(self.abas, 1)
         painel_detalhes = Cartao()
         direito = QVBoxLayout(painel_detalhes)
         direito.setContentsMargins(0, 0, 0, 0)
         direito.setSpacing(0)
-        self.voltar_lista = QPushButton('Voltar às sessões')
+        self.voltar_lista = QPushButton('Voltar às tarefas')
         self.voltar_lista.clicked.connect(lambda: self.exibir_detalhe(False))
         self.voltar_lista.hide()
         direito.addWidget(self.voltar_lista)
-        rolagem = QScrollArea()
-        rolagem.setWidgetResizable(True)
-        rolagem.setFrameShape(QScrollArea.Shape.NoFrame)
-        rolagem.setWidget(detalhes)
-        direito.addWidget(rolagem, 1)
-        self.abrir = QPushButton('Abrir sessão')
+        direito.addWidget(detalhes, 1)
+        self.abrir = QPushButton('Abrir terminal')
         self.abrir.setEnabled(False)
         self.abrir.clicked.connect(self.focar)
         self.integrar = QPushButton('Conferir e integrar')
@@ -815,39 +856,60 @@ class Janela(QMainWindow):
         self.integrar.setObjectName('integrar')
         self.encerrar.setObjectName('encerrar')
         self.integrar.setToolTip(DICA_INTEGRAR)
-        self.integrar.setShortcut(QKeySequence('Alt+I'))
         self.encerrar.setToolTip('Pede confirmação antes de encerrar sem integrar. Atalho: Ctrl+Shift+E.')
         self.integrar.setEnabled(False)
         self.encerrar.setEnabled(False)
         self.integrar.clicked.connect(self.integrar_interface)
         self.integrar_terminal = QPushButton('Integrar pelo terminal')
+        self.integrar_terminal.setToolTip('Executa jangada-agente-fim --integrar no terminal.')
+        self.integrar_terminal.setEnabled(False)
         self.integrar_terminal.clicked.connect(lambda: self.finalizar(True))
         self.encerrar.clicked.connect(lambda: self.finalizar(False))
+        # Mantidos vivos e sincronizados para testes, dicas e acessibilidade; o menu Mais ações os aciona.
         self.celulas = {chave: BotaoComMotivo(getattr(self, chave))
                         for chave in ('abrir', 'integrar_terminal', 'integrar', 'encerrar')}
+        for celula in self.celulas.values():
+            celula.setParent(self)
+            celula.hide()
+        self.integrar_terminal.hide()
+        self.encerrar.hide()
         self.motivos = {chave: celula.motivo for chave, celula in self.celulas.items()}
         bloco = QWidget()
-        acoes = QVBoxLayout(bloco)
-        acoes.setContentsMargins(16, 12, 16, 12)
-        acoes.setSpacing(8)
-        for chave in ('abrir', 'integrar_terminal', 'integrar'):
-            acoes.addWidget(self.celulas[chave])
-        acoes.addWidget(separador())
-        fecho = QHBoxLayout()
-        fecho.setSpacing(8)
-        explicacao = QLabel('Conferir e integrar mostra a entrega e pede confirmação. Pronto para conferir não confirma conclusão.')
-        explicacao.setObjectName('motivo_acao')
-        explicacao.setWordWrap(True)
-        fecho.addWidget(explicacao, 1)
-        fecho.addWidget(self.celulas['encerrar'], 1)
-        acoes.addLayout(fecho)
+        self.layout_acoes = QVBoxLayout(bloco)
+        self.layout_acoes.setContentsMargins(16, 10, 16, 10)
+        self.layout_acoes.setSpacing(6)
+        self.aviso_acoes = QLabel()
+        self.aviso_acoes.setObjectName('motivo_acao')
+        self.aviso_acoes.setTextFormat(Qt.TextFormat.PlainText)
+        self.aviso_acoes.setWordWrap(True)
+        self.aviso_acoes.hide()
+        self.layout_acoes.addWidget(self.aviso_acoes)
+        linha_acoes = QHBoxLayout()
+        linha_acoes.setContentsMargins(0, 0, 0, 0)
+        linha_acoes.setSpacing(8)
+        self.mais_acoes = QToolButton()
+        self.mais_acoes.setObjectName('mais_acoes')
+        self.mais_acoes.setText('Mais ações ▾')
+        self.mais_acoes.setAccessibleName('Mais ações da tarefa')
+        self.mais_acoes.setToolTip('Abrir terminal, conferir e integrar, integrar pelo terminal e encerrar sem integrar.')
+        self.mais_acoes.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.mais_acoes.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.menu_acoes = QMenu(self.mais_acoes)
+        self.menu_acoes.setToolTipsVisible(True)
+        self.menu_acoes.aboutToShow.connect(self.montar_mais_acoes)
+        self.mais_acoes.setMenu(self.menu_acoes)
+        linha_acoes.addWidget(self.abrir)
+        linha_acoes.addWidget(self.integrar)
+        self.integrar.hide()
+        linha_acoes.addStretch(1)
+        linha_acoes.addWidget(self.mais_acoes)
+        self.layout_acoes.addLayout(linha_acoes)
         direito.addWidget(separador())
         direito.addWidget(bloco)
         self.abas.setMinimumHeight(250)
         self.painel_detalhes = InspetorRolavel()
         self.painel_detalhes.setFrameShape(QScrollArea.Shape.NoFrame)
         self.painel_detalhes.setWidget(painel_detalhes)
-        painel_detalhes.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
         self.painel_detalhes.setMinimumWidth(0)
         self.painel_lista.setMinimumWidth(0)
         divisor.addWidget(self.painel_detalhes)
@@ -859,6 +921,9 @@ class Janela(QMainWindow):
         sessoes_layout.addWidget(self.coordenadores.faixa_ultimo)
         sessoes_layout.addWidget(divisor, 1)
         self.centrais.addTab(sessoes, 'Tarefas')
+        atalho_integrar = QShortcut(QKeySequence('Alt+I'), sessoes)
+        atalho_integrar.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        atalho_integrar.activated.connect(lambda: self.integrar_interface() if self.integrar.isEnabled() else None)
         atalho_encerrar = QShortcut(QKeySequence('Ctrl+Shift+E'), sessoes)
         atalho_encerrar.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         atalho_encerrar.activated.connect(lambda: self.finalizar(False) if self.encerrar.isEnabled() else None)
@@ -874,10 +939,10 @@ class Janela(QMainWindow):
         self.status = StatusRodape()
         self.rodape.addWidget(self.status, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(self.rodape)
-        # Alt+1 é da coluna de coordenadores; Alt+2 em diante, das abas de detalhe.
-        for numero in range(2, self.abas.count() + 1):
+        # Alt+1 é da coluna de coordenadores; Alt+2 a Alt+4, das sub-abas do detalhe.
+        for numero in range(2, self.abas.count() + 2):
             atalho = QShortcut(QKeySequence(f'Alt+{numero}'), self)
-            atalho.activated.connect(lambda i=numero - 1: self.ir_para_aba(i))
+            atalho.activated.connect(lambda i=numero - 2: self.ir_para_aba(i))
         self.aplicar_tema()
         self.integracao = QProcess(self)
         self.integracao.finished.connect(self.integracao_fim)
@@ -981,6 +1046,15 @@ class Janela(QMainWindow):
                 controle.style().unpolish(controle)
                 controle.style().polish(controle)
                 controle.updateGeometry()
+        self.layout_detalhes.setContentsMargins(*(12, 6, 12, 4) if baixo else (16, 12, 16, 8))
+        self.layout_detalhes.setSpacing(4 if baixo else 8)
+        self.layout_acoes.setContentsMargins(*(12, 6, 12, 6) if baixo else (16, 10, 16, 10))
+        for controle in (self.ultima_atividade, self.mais_acoes, self.voltar_lista, self.abrir, self.integrar):
+            if controle.property('compacto') != baixo:
+                controle.setProperty('compacto', baixo)
+                controle.style().unpolish(controle)
+                controle.style().polish(controle)
+                controle.updateGeometry()
         self.coordenadores.definir_baixo(baixo)
         self.ajustar_sessoes()
         self.relayout_lista_se_aviso()
@@ -1007,6 +1081,25 @@ class Janela(QMainWindow):
         acao_modo = self.menu_comandos.addAction(f'Modo {proximo.lower()}')
         acao_modo.setToolTip(f'Alterna o modo de cor para {proximo}.')
         acao_modo.triggered.connect(lambda _=False: self.modo.setCurrentIndex(1 - self.modo.currentIndex()))
+
+    def montar_mais_acoes(self):
+        """Refeito a cada abertura: reflete o estado atual das ações da tarefa selecionada."""
+        self.menu_acoes.clear()
+        itens = (('abrir', self.abrir), ('integrar', self.integrar),
+                 ('integrar_terminal', self.integrar_terminal), None, ('encerrar', self.encerrar))
+        for item in itens:
+            if item is None:
+                self.menu_acoes.addSeparator()
+                continue
+            chave, botao = item
+            acao = self.menu_acoes.addAction(botao.text().replace('&', '&&'))
+            acao.setEnabled(botao.isEnabled())
+            dica = botao.toolTip()
+            motivo = self.motivos[chave].text()
+            if motivo and motivo not in dica:
+                dica = f'{dica}\n{motivo}' if dica else motivo
+            acao.setToolTip('<qt>' + html.escape(dica).replace('\n', '<br>') + '</qt>' if dica else '')
+            acao.triggered.connect(lambda _=False, b=botao: b.click())
 
     def ajustar_sessoes(self):
         compacta = self.width() < 940
@@ -1256,9 +1349,27 @@ class Janela(QMainWindow):
         self.abas.setCurrentIndex(indice)
         self.abas.tabBar().setFocus()
 
-    def trocar_aba(self, _):
-        if self.abas.currentWidget() is self.rodadas:
+    def mostrar_entrega(self):
+        self.abas.setCurrentWidget(self.aba_entrega)
+        self.ver_previa.setChecked(True)
+        self.pilha_entrega.setCurrentWidget(self.entrega)
+
+    def mostrar_rodadas(self):
+        self.abas.setCurrentWidget(self.aba_entrega)
+        self.ver_rodadas.setChecked(True)
+        self.pilha_entrega.setCurrentWidget(self.rodadas)
+        self.trocar_aba()
+
+    def trocar_aba(self, _=None):
+        if self.rodadas.visivel():
             self.rodadas.aberta()
+
+    @staticmethod
+    def _definir_estado(widget, valor):
+        if widget.property('estado') != valor:
+            widget.setProperty('estado', valor)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
 
     def selecionar(self, *_):
         s = self.sessoes.get(self.selecionada())
@@ -1272,31 +1383,61 @@ class Janela(QMainWindow):
         motivo = ('Atualize a consulta para liberar as ações.' if not self.dados_validos else
                   'Uma ação está em andamento. Aguarde o resultado.' if ocupada else
                   'Finalização pendente. Confira o terminal.' if pendente else
-                  'Selecione uma sessão.' if not s else '')
+                  'Selecione uma tarefa.' if not s else '')
         for celula in self.celulas.values():
             celula.explicar(motivo)
         self.integrar.setToolTip(SO_MOSTRA + ' Atalho: Alt+I.' if s and s.aviso else DICA_INTEGRAR)
         if s and s.aviso and not motivo:
             self.celulas['integrar'].explicar(SO_MOSTRA)
-        concluido = bool(s and estado_exibido(s) == 'concluido')
+        aviso_barra = motivo or (SO_MOSTRA if s and s.aviso else '')
+        self.aviso_acoes.setText(aviso_barra)
+        self.aviso_acoes.setVisible(bool(aviso_barra))
+        self.mais_acoes.setAccessibleDescription(aviso_barra)
+        estado = estado_exibido(s) if s else ''
+        concluido = bool(s and estado == 'concluido')
+        foco_principal = self.abrir.hasFocus() or self.integrar.hasFocus()
+        self.abrir.setVisible(not concluido)
+        self.integrar.setVisible(concluido)
+        if foco_principal:
+            (self.integrar if concluido else self.abrir).setFocus()
         definir_tipo(self.abrir, 'secundario' if concluido or not s else 'principal')
         definir_tipo(self.integrar, 'principal' if concluido else 'secundario')
         self.rodadas.definir(s.nome if s else None)
         if not s:
+            self.abrir.setText('Abrir terminal')
+            self.abrir.setToolTip('Abre ou foca a janela do terminal desta tarefa.')
             self.nome.setText('Selecione uma tarefa')
             self.situacao.clear()
+            self.situacao.hide()
+            self._definir_estado(self.situacao, '')
             self.ultima_atividade.clear()
+            self.ultima_atividade.hide()
+            self._definir_estado(self.ultima_atividade, '')
             self.linha_tempo.clear()
-            self.detalhes.setPlainText('Nenhuma sessão selecionada.')
-            self.exibir_atividade('Selecione uma sessão para acompanhar a atividade.', None)
+            self.detalhes.setPlainText('Nenhuma tarefa selecionada.')
+            self.exibir_atividade('Selecione uma tarefa para acompanhar a atividade.', None)
             return
         self.nome.setText(s.tarefa.splitlines()[0] if s.tarefa else s.nome)
-        estado = estado_exibido(s)
-        pendencia = 'Confira o pedido no terminal.' if estado == 'aguardando' else 'A sessão pode ser retomada pelo terminal.' if estado == 'interrompido' else 'Confira o resultado na conversa; a tarefa pode continuar.' if estado == 'concluido' else 'Acompanhando a atividade do agente.'
-        self.situacao.setText(f'{ROTULOS.get(estado, estado)} · {idade(s.atualizado)}\n{pendencia}' + (f'\n{s.aviso}' if s.aviso else ''))
-        self.ultima_atividade.setText(s.mensagem or 'Nenhuma mensagem de atividade publicada pelo agente.')
+        pendencia = ('Confira o pedido no terminal.' if estado == 'aguardando' else
+                     'A tarefa pode ser retomada pelo terminal.' if estado == 'interrompido' else
+                     'Confira o resultado na conversa; a tarefa pode continuar.' if estado == 'concluido' else
+                     'Acompanhando a atividade do agente.')
+        self.situacao.setText(f'{ROTULOS.get(estado, estado)} · {idade(s.atualizado)}' + (f'\n{s.aviso}' if s.aviso else ''))
+        self._definir_estado(self.situacao, estado)
+        self.situacao.show()
+        self.ultima_atividade.setText(s.mensagem or pendencia)
+        self._definir_estado(self.ultima_atividade, estado)
+        self.ultima_atividade.show()
         self.linha_tempo.mostrar(self.eventos.get(s.nome, []), self.fichas['light' if self.modo.currentIndex() else 'dark'])
-        self.abrir.setText('Retomar no terminal' if s.estado == 'interrompido' else 'Abrir terminal')
+        if estado == 'aguardando':
+            self.abrir.setText('Responder no terminal')
+            self.abrir.setToolTip('Abre o terminal para responder ao pedido do agente.')
+        elif estado == 'interrompido':
+            self.abrir.setText('Retomar no terminal')
+            self.abrir.setToolTip('Retoma a tarefa no terminal.')
+        else:
+            self.abrir.setText('Abrir terminal')
+            self.abrir.setToolTip('Abre ou foca a janela do terminal desta tarefa.')
         linha_aviso = f'Aviso: {s.aviso}\n' if s.aviso else ''
         self.detalhes.setPlainText(f"Estado: {ROTULOS.get(estado, estado)}\nCoordenador: {s.coordenador}\nAutor: {s.agente}\nRevisor: {s.revisor}\n{linha_aviso}Projeto: {s.projeto}\n\nSessão\n{s.nome}\n\nTarefa\n{s.tarefa or 'Não informada'}\n\nRamo\n{s.ramo or 'Não informado'}\n\nDiretório\n{s.dir or 'Não informado'}\n\nÚltima atualização\n{s.atualizado or 'Não informada'}\n\nMensagem da sessão\n{s.mensagem or 'Sem mensagem'}")
         if not self.real:
@@ -1357,6 +1498,10 @@ class Janela(QMainWindow):
         self.cor_texto_suave = c['texto_suave']
         self.cor_primaria = c['primaria']
         self.cores_estado = {estado: ESTADOS[modo][ficha] for estado, ficha in FICHA_SESSAO.items()}
+        regras_estado = '\n'.join(
+            f'QLabel#situacao[estado="{estado}"] {{ color: {cor}; }}\n'
+            f'QLabel#ultima_atividade[estado="{estado}"] {{ border-left-color: {cor}; }}'
+            for estado, cor in self.cores_estado.items())
         self.setStyleSheet(folha_de_estilo(c, modo) + f"""
             QFrame#cabecalho_central {{ border: none; border-bottom: 1px solid {interacao['linha']}; }}
             QTabWidget#centrais::pane {{ border: none; }}
@@ -1367,9 +1512,20 @@ class Janela(QMainWindow):
                 border-bottom: 2px solid {c['primaria']}; font-weight: 600; }}
             QTabBar#barra_centrais::tab:focus {{ border: 1px dashed {c['primaria']};
                 border-bottom: 2px solid {c['primaria']}; }}
-            QLabel#situacao {{ background: {c['superficie_elevada']}; padding: 8px 12px; border-radius: 8px;
-                font-size: 13px; }}
-            QLabel#ultima_atividade {{ border-left: 2px solid {c['primaria']}; padding-left: 12px; }}
+            QLabel#situacao {{ background: transparent; color: {c['texto_suave']}; padding: 0;
+                font-size: 13px; font-weight: 600; }}
+            QLabel#ultima_atividade {{ background: {c['superficie_elevada']}; color: {c['texto']};
+                border-left: 3px solid {c['primaria']}; border-radius: 8px; padding: 8px 12px; }}
+            QLabel#ultima_atividade[compacto="true"] {{ padding: 4px 10px; }}
+            QPushButton[compacto="true"] {{ padding: 4px 10px; }}
+            {regras_estado}
+            QPushButton[alternador="true"] {{ background: transparent; color: {c['texto_suave']};
+                border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; font-size: 13px; }}
+            QPushButton[alternador="true"]:hover {{ background: {c['superficie_elevada']}; color: {c['texto']}; }}
+            QPushButton[alternador="true"]:checked {{ background: {interacao['selecionado']}; color: {c['primaria']};
+                border: 1px solid {c['primaria']}; font-weight: 600; }}
+            QPushButton[alternador="true"]:focus {{ border: 2px solid {c['primaria']}; }}
+            QPushButton[alternador="true"]:checked:focus {{ border: 2px dashed {c['primaria']}; }}
             QWidget#comandos QPushButton {{ padding: 8px 12px; }}
             QWidget#comandos QPushButton[compacto="true"] {{ padding: 4px 8px; }}
             QWidget#vazio {{ border: 1px dashed {c['texto_suave']}; border-radius: 8px; }}
@@ -1390,19 +1546,21 @@ class Janela(QMainWindow):
             QLabel#coord_meta {{ font-size: 13px; color: {c['texto_suave']}; }}
             QLabel#coord_linha {{ font-family: {FONTE_MONO}; font-size: 13px; background: {c['superficie_elevada']};
                 border: 1px solid {c['texto_suave']}; border-radius: 8px; padding: 1px 6px; }}
-            QToolButton#coord_mais, QToolButton#coord_detalhes, QToolButton#comandos_mais {{
+            QToolButton#coord_mais, QToolButton#coord_detalhes, QToolButton#comandos_mais,
+            QToolButton#mais_acoes {{
                 background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']};
                 border-radius: 8px; padding: 5px 12px; }}
-            QToolButton#comandos_mais {{ padding: 8px 12px; }}
+            QToolButton#comandos_mais, QToolButton#mais_acoes {{ padding: 8px 12px; }}
             QToolButton#comandos_mais[compacto="true"] {{ padding: 4px 8px; }}
+            QToolButton#mais_acoes[compacto="true"] {{ padding: 4px 10px; }}
             QToolButton#coord_detalhes:checked {{ border: 1px solid {c['primaria']}; }}
             QPushButton[acao_coordenador="true"] {{ padding: 5px 12px; }}
             QToolButton#coord_mais:hover, QToolButton#coord_detalhes:hover,
-            QToolButton#comandos_mais:hover {{ border: 1px solid {c['texto_suave']}; }}
+            QToolButton#comandos_mais:hover, QToolButton#mais_acoes:hover {{ border: 1px solid {c['texto_suave']}; }}
             QToolButton#coord_mais:focus, QToolButton#coord_detalhes:focus,
-            QToolButton#comandos_mais:focus {{ border: 2px solid {c['primaria']}; }}
-            QToolButton#coord_mais::menu-indicator,
-            QToolButton#comandos_mais::menu-indicator {{ image: none; width: 0; }}
+            QToolButton#comandos_mais:focus, QToolButton#mais_acoes:focus {{ border: 2px solid {c['primaria']}; }}
+            QToolButton#coord_mais::menu-indicator, QToolButton#comandos_mais::menu-indicator,
+            QToolButton#mais_acoes::menu-indicator {{ image: none; width: 0; }}
             QMenu {{ background: {c['superficie_elevada']}; border: 1px solid {interacao['contorno']}; padding: 4px; }}
             QMenu::item {{ padding: 6px 16px; border-radius: 4px; }}
             QMenu::item:selected {{ background: {interacao['selecionado']}; color: {c['primaria']}; }}
@@ -1734,7 +1892,7 @@ class Janela(QMainWindow):
                  f"Candidato aprovado: {marca.get('candidate_sha', 'Sem marca')}\n\n"
                  f"Parecer\n{dados['parecer'] or 'Sem parecer externo'}")
         self.escrever_entrega(texto, 'comum', self.integracao_nome)
-        self.abas.setCurrentWidget(self.entrega)
+        self.mostrar_entrega()
         pergunta = QMessageBox(self)
         pergunta.setWindowTitle('Confirmar integração')
         pergunta.setTextFormat(Qt.TextFormat.PlainText)
@@ -1776,7 +1934,7 @@ class Janela(QMainWindow):
             f"jangada-agente-fim --integrar {nome}\n\n"
             f"Arquivos e linhas (+/-)\n{limpar(dados['arquivos'])}\n\n"
             f"Parecer do próprio provedor\n{limpar(dados['parecer']) or 'Sem parecer'}", 'modo', nome)
-        self.abas.setCurrentWidget(self.entrega)
+        self.mostrar_entrega()
         self.status.setText('Sessão de provedor único: a entrega está na aba Entrega e nada foi integrado.'
                             if self.entrega_tipo == 'modo' else
                             f'Sessão de provedor único: nada foi integrado. Escolha {nome} para conferir a entrega.')
