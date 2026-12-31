@@ -4747,6 +4747,7 @@ while not (pasta / 'parar-clientes').exists():
         self.assertTrue(j.rodadas.isAncestorOf(rolagens[0]))
         self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
         self.assertEqual(j.painel_detalhes.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(j.painel_detalhes.widget().width(), j.painel_detalhes.viewport().width())
         largura_abrir = j.abrir.width()
         largura_mais = j.mais_acoes.width()
         # Com aviso de provedor único e mensagem extensa: altura natural (não trava em 600 px), sem espremer botões.
@@ -4762,6 +4763,8 @@ while not (pasta / 'parar-clientes').exists():
         altura_media = j.painel_detalhes.widget().height()
         self.assertGreater(altura_media, j.painel_detalhes.viewport().height())
         self.assertLess(altura_media, 600)
+        self.assertGreater(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+        self.assertEqual(j.painel_detalhes.widget().width(), j.painel_detalhes.viewport().width())
         j.mais_acoes.setFocus()
         assentar()
         caixa = j.mais_acoes.rect().translated(
@@ -4773,8 +4776,14 @@ while not (pasta / 'parar-clientes').exists():
             aviso='provedor único (agy) até 31/12/2026 23:59')}))
         assentar()
         self.assertGreater(j.painel_detalhes.widget().height(), 600)
+        self.assertEqual(j.painel_detalhes.widget().width(), j.painel_detalhes.viewport().width())
         self.assertEqual(j.abrir.width(), largura_abrir)
         self.assertEqual(j.mais_acoes.width(), largura_mais)
+        # Ao voltar para mensagem curta, a barra vertical some e o conteúdo acompanha a viewport.
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(s, mensagem='Curta', aviso='')}))
+        assentar()
+        self.assertEqual(j.painel_detalhes.verticalScrollBar().maximum(), 0)
+        self.assertEqual(j.painel_detalhes.widget().width(), j.painel_detalhes.viewport().width())
 
     def test_nome_longo_corta_em_duas_linhas_sem_empurrar_acoes(self):
         j = self.janela
