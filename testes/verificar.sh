@@ -101,6 +101,7 @@ testes/aninhado.sh || falha "testes/aninhado.sh"
 testes/barra.sh || falha "testes/barra.sh"
 testes/barra-comandos-core.sh || falha "testes/barra-comandos-core.sh"
 testes/interface.sh || falha "testes/interface.sh"
+testes/layout.sh || falha "testes/layout.sh"
 testes/terminal.sh || falha "testes/terminal.sh"
 
 passo "testes de interface: tarefas (Qt)"
