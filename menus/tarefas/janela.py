@@ -13,7 +13,7 @@ import time
 import uuid
 
 from PyQt6.QtCore import QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment, QRect, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QShortcut, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
                             QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabBar, QTabWidget,
@@ -426,16 +426,23 @@ class AbasCentrais(QTabWidget):
 
 
 class StatusRodape(QLabel):
-    """Status do rodapé em uma linha com reticências à direita; text() e a dica mantêm o texto inteiro."""
+    """Texto em até N linhas com reticências à direita; text(), dica e descrição mantêm o texto inteiro."""
 
-    def __init__(self):
+    def __init__(self, texto='', linhas=1):
         super().__init__()
-        self.setObjectName('status_rodape')
+        self.linhas = max(1, int(linhas))
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(False)
-        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        if self.linhas == 1:
+            self.setObjectName('status_rodape')
+            self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        else:
+            self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.completo = ''
+        if texto:
+            self.setText(texto)
 
     def _uma_linha(self):
         return ' '.join(self.completo.split())
@@ -446,8 +453,8 @@ class StatusRodape(QLabel):
                 if self.completo else '')
         self.setToolTip(dica)
         self.setAccessibleDescription(self.completo)
-        self.updateGeometry()
         self.ajustar()
+        self.updateGeometry()
 
     def text(self):
         return self.completo
@@ -459,14 +466,43 @@ class StatusRodape(QLabel):
         margens = self.contentsMargins()
         return margens.left() + margens.right(), margens.top() + margens.bottom()
 
+    def _quebrar(self, uma_linha, largura):
+        if not uma_linha or largura <= 0:
+            return uma_linha
+        metrica = self.fontMetrics()
+        if self.linhas == 1:
+            return metrica.elidedText(uma_linha, Qt.TextElideMode.ElideRight, largura)
+        opcao = QTextOption()
+        opcao.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout = QTextLayout(uma_linha, self.font())
+        layout.setTextOption(opcao)
+        layout.beginLayout()
+        partes = []
+        while len(partes) < self.linhas:
+            linha = layout.createLine()
+            if not linha.isValid():
+                break
+            linha.setLineWidth(largura)
+            inicio = linha.textStart()
+            tamanho = linha.textLength()
+            if len(partes) == self.linhas - 1:
+                resto = uma_linha[inicio:].strip()
+                partes.append(metrica.elidedText(resto, Qt.TextElideMode.ElideRight, largura))
+            else:
+                partes.append(uma_linha[inicio:inicio + tamanho].rstrip())
+        layout.endLayout()
+        return '\n'.join(partes)
+
     def sizeHint(self):
-        # Mede pelo texto completo limitado a maximumWidth, evitando encolhimento progressivo pelo elide.
+        # Mede pelo texto completo limitado a maximumWidth no modo de 1 linha, evitando encolhimento pelo elide.
         uma_linha = self._uma_linha()
         dx, _ = self._margens()
-        largura = self.fontMetrics().horizontalAdvance(uma_linha) + dx + 2 if uma_linha else 0
-        if self.maximumWidth() < 16777215:
-            largura = min(largura, self.maximumWidth())
-        return QSize(largura, super().sizeHint().height())
+        if self.linhas == 1:
+            largura = self.fontMetrics().horizontalAdvance(uma_linha) + dx + 2 if uma_linha else 0
+            if self.maximumWidth() < 16777215:
+                largura = min(largura, self.maximumWidth())
+            return QSize(largura, super().sizeHint().height())
+        return QSize(0, super().sizeHint().height())
 
     def minimumSizeHint(self):
         return QSize(0, super().sizeHint().height())
@@ -474,16 +510,19 @@ class StatusRodape(QLabel):
     def ajustar(self):
         uma_linha = self._uma_linha()
         largura = self.contentsRect().width()
-        if not uma_linha or largura <= 0:
-            visivel = uma_linha
-        else:
-            visivel = self.fontMetrics().elidedText(uma_linha, Qt.TextElideMode.ElideRight, largura)
+        visivel = self._quebrar(uma_linha, largura)
         if super().text() != visivel:
             super().setText(visivel)
+            self.updateGeometry()
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
         self.ajustar()
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.ajustar()
 
 
 class ItemTarefa(QStyledItemDelegate):
@@ -750,9 +789,7 @@ class Janela(QMainWindow):
         self.layout_detalhes = QVBoxLayout(detalhes)
         self.layout_detalhes.setContentsMargins(16, 12, 16, 8)
         self.layout_detalhes.setSpacing(8)
-        self.nome = QLabel('Selecione uma tarefa')
-        self.nome.setTextFormat(Qt.TextFormat.PlainText)
-        self.nome.setWordWrap(True)
+        self.nome = StatusRodape('Selecione uma tarefa', linhas=2)
         self.nome.setProperty('papel', 'subtitulo')
         self.layout_detalhes.addWidget(self.nome)
         self.situacao = QLabel()
@@ -916,10 +953,10 @@ class Janela(QMainWindow):
         divisor.setSizes([400, 700])
         self.centrais = AbasCentrais(self.barra_abas)
         sessoes = QWidget()
-        sessoes_layout = QVBoxLayout(sessoes)
-        sessoes_layout.setContentsMargins(0, 8, 0, 0)
-        sessoes_layout.addWidget(self.coordenadores.faixa_ultimo)
-        sessoes_layout.addWidget(divisor, 1)
+        self.sessoes_layout = QVBoxLayout(sessoes)
+        self.sessoes_layout.setContentsMargins(0, 8, 0, 0)
+        self.sessoes_layout.addWidget(self.coordenadores.faixa_ultimo)
+        self.sessoes_layout.addWidget(divisor, 1)
         self.centrais.addTab(sessoes, 'Tarefas')
         atalho_integrar = QShortcut(QKeySequence('Alt+I'), sessoes)
         atalho_integrar.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1046,10 +1083,11 @@ class Janela(QMainWindow):
                 controle.style().unpolish(controle)
                 controle.style().polish(controle)
                 controle.updateGeometry()
-        self.layout_detalhes.setContentsMargins(*(12, 6, 12, 4) if baixo else (16, 12, 16, 8))
+        self.sessoes_layout.setContentsMargins(0, 4 if baixo else 8, 0, 0)
+        self.layout_detalhes.setContentsMargins(*(12, 4, 12, 2) if baixo else (16, 12, 16, 8))
         self.layout_detalhes.setSpacing(4 if baixo else 8)
-        self.layout_acoes.setContentsMargins(*(12, 6, 12, 6) if baixo else (16, 10, 16, 10))
-        for controle in (self.ultima_atividade, self.mais_acoes, self.voltar_lista, self.abrir, self.integrar):
+        self.layout_acoes.setContentsMargins(*(12, 4, 12, 4) if baixo else (16, 10, 16, 10))
+        for controle in (self.nome, self.ultima_atividade, self.mais_acoes, self.voltar_lista, self.abrir, self.integrar):
             if controle.property('compacto') != baixo:
                 controle.setProperty('compacto', baixo)
                 controle.style().unpolish(controle)
@@ -1350,9 +1388,9 @@ class Janela(QMainWindow):
         self.abas.tabBar().setFocus()
 
     def mostrar_entrega(self):
-        self.abas.setCurrentWidget(self.aba_entrega)
         self.ver_previa.setChecked(True)
         self.pilha_entrega.setCurrentWidget(self.entrega)
+        self.abas.setCurrentWidget(self.aba_entrega)
 
     def mostrar_rodadas(self):
         self.abas.setCurrentWidget(self.aba_entrega)
@@ -1512,6 +1550,7 @@ class Janela(QMainWindow):
                 border-bottom: 2px solid {c['primaria']}; font-weight: 600; }}
             QTabBar#barra_centrais::tab:focus {{ border: 1px dashed {c['primaria']};
                 border-bottom: 2px solid {c['primaria']}; }}
+            QLabel[papel="subtitulo"][compacto="true"] {{ font-size: 16px; }}
             QLabel#situacao {{ background: transparent; color: {c['texto_suave']}; padding: 0;
                 font-size: 13px; font-weight: 600; }}
             QLabel#ultima_atividade {{ background: {c['superficie_elevada']}; color: {c['texto']};

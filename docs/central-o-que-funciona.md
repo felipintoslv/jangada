@@ -253,7 +253,7 @@ tarefas e a área compacta ficam atrás do botão **Detalhes ▸**, que começa
 recolhido e mantém o estado entre consultas até o modo mudar; o mínimo do "Onde
 parou" cai para 3 linhas. Com o exemplo da prévia em 700×460, a área das abas
 fica acima de 250 pixels e a aba Coordenadores mostra ações, "Onde parou" e a
-caixa sem rolar. Os widgets são os mesmos, então foco, seleção e filtro passam
+caixa sem rolar. Os widgets são os mesmos, então foco e seleção passam
 pela troca; de 640 para cima o espaçamento volta ao padrão.
 
 No rodapé, a faixa de cotas divide a linha com `StatusRodape`, limitado a uma
