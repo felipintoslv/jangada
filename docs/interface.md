@@ -45,7 +45,7 @@ com até 300 entradas; dados indisponíveis aparecem como `null`.
 
 ## Cores e papel de parede
 
-`jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
+`jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal, Yazi e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
 
 `jangada-tema paleta NOME` aplica uma paleta fixa, sem alterar o papel de
 parede em uso nem sua preferência gravada. O repositório traz quatro paletas
@@ -64,10 +64,10 @@ por imagem, use `jangada-tema imagem`, como antes. Uma imagem chamada `paleta`
 continua aceita como argumento único; `jangada-tema ./paleta` também explicita
 esse caminho.
 
-A paleta gera os nove arquivos numa pasta exclusiva em
+A paleta gera os dez arquivos numa pasta exclusiva em
 `$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação
 contém somente os modelos e seus destinos temporários, sem ganchos, cache ou
-comando de papel de parede. Antes de publicar, confere as nove saídas,
+comando de papel de parede. Antes de publicar, confere as dez saídas,
 marcadores de modelo e contraste das fichas. Falhas de contraste mostram
 par, cores e razão, sem aplicar a reserva. Destinos com links simbólicos ou
 tipos incompatíveis são recusados antes da geração e conferidos novamente
@@ -77,7 +77,7 @@ exclusivo no mesmo diretório e publicada por ligação física, sem sobrescreve
 Uma cópia regular anterior fica intacta; a nova recebe nome exclusivo. Links
 ou diretórios no nome convencional de cópia são recusados.
 
-A troca é atômica por arquivo, sem transação dos nove arquivos. A publicação
+A troca é atômica por arquivo, sem transação dos dez arquivos. A publicação
 preserva os bits de permissão dos arquivos existentes com `chmod --reference`.
 Usa `mv -T`, recusando um destino que tenha se tornado diretório. Uma falha de
 publicação depois dessas verificações pode deixar aplicação parcial; as
@@ -89,7 +89,7 @@ Na interface `componentes`, os fundos de Mako e Fuzzel recebem o alfa de
 conferência final e das cópias. A semântica é a de `jangada-vidro`: vidro `0`
 usa `ff`; vidro `1` usa `round(alfa * 255)`, com alfa entre 0 e 1.
 Preferências inválidas ou fundos não reconhecidos recusam a aplicação.
-O estilo pessoal da Waybar é preservado; a paleta publica só as nove saídas.
+O estilo pessoal da Waybar é preservado; a paleta publica só as dez saídas.
 
 A recarga da paleta usa os mesmos procedimentos para Waybar, mako e Hyprland.
 Não executa o gancho por imagem. A tela de login exige que o dono rode
@@ -134,9 +134,11 @@ O papel de parede aparece inteiro em todas as telas. Numa tela de proporção di
 
 ### Terminal
 
-O `jangada-terminal` abre o terminal de `JANGADA_TERMINAL` (SUPER + Enter, yazi, termusic e janelas de agente). O Ghostty lê as cores de `~/.config/jangada/ghostty/cores`. O Alacritty recebe `--config-file` com `default/alacritty/jangada.toml`: JetBrainsMono Nerd Font 12, margem 14 x 12 distribuída por igual, cursor em bloco, mouse oculto ao digitar e as cores de `~/.config/jangada/alacritty/cores.toml`, gerado pelo `jangada-tema` (modelo `default/matugen/modelos/alacritty.toml`). Nada é gravado em `~/.config/alacritty`.
+O `jangada-terminal` abre o terminal de `JANGADA_TERMINAL` (SUPER + Enter, yazi, termusic e janelas de agente). O Ghostty lê as cores de `~/.config/jangada/ghostty/cores`. O Alacritty recebe `--config-file` com `default/alacritty/jangada.toml`: `TERM=xterm-256color`, `osc52 = "OnlyCopy"` (permite copiar sem abrir leitura da área de transferência do host), JetBrainsMono Nerd Font 12 (Regular, Bold e Italic), margem 14 x 14 distribuída por igual, janela sem decoração (`decorations = "None"`), cursor em bloco, mouse oculto ao digitar, atalhos de teclado (`Shift+Insert`, `Control+Insert`, `Shift+Return` e `Alt+Shift+Return`) e as cores de `~/.config/jangada/alacritty/cores.toml`, gerado pelo `jangada-tema` (modelo `default/matugen/modelos/alacritty.toml`). Nada é gravado em `~/.config/alacritty`.
 
-Nos dois emuladores, fundo, texto, cursor e seleção vêm do tema, e as 16 cores ANSI são fixas. No Alacritty, a cor 8 (sugestão do zsh e comentários) é `#7f849c`, com contraste de pelo menos 4,5:1 sobre o fundo do tema e sobre `#300A24`. O Alacritty acompanha a configuração e as importações com `live_config_reload`, ligado por padrão; se uma janela aberta não trocar de cor depois do `jangada-tema`, o próximo terminal já abre com a cor nova.
+Nos dois emuladores, fundo, texto, cursor e seleção vêm do tema, e as 16 cores ANSI são fixas. No Alacritty, o modelo também define cursor do modo vi, busca e barra de rodapé com contraste de pelo menos 4,5:1, e a cor 8 (sugestão do zsh e comentários) é `#7f849c`, com contraste de pelo menos 4,5:1 sobre o fundo do tema e sobre `#300A24`. O Alacritty acompanha a configuração e as importações com `live_config_reload`, ligado por padrão; se uma janela aberta não trocar de cor depois do `jangada-tema`, o próximo terminal já abre com a cor nova.
+
+O Yazi recebe o tema gerado pelo `jangada-tema` em `~/.config/jangada/yazi/theme.toml` (modelo `default/matugen/modelos/yazi.toml`, compatível com o Yazi 26.9.1 e contraste de pelo menos 4,5:1 nos pares definidos). Na sessão jangada (`hyprland/ambiente.lua`) e nos comandos que carregam `jangada-shell-config`, `YAZI_CONFIG_HOME` aponta para `$JANGADA_CONFIG/yazi` quando ausente ou vazia, preservando um valor já definido pelo usuário. Nada é gravado nem vinculado em `~/.config/yazi`, e sessões fora do jangada permanecem intactas.
 
 | Chave | Efeito |
 |---|---|
