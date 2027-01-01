@@ -40,7 +40,7 @@ else
     "on-click-right": "\$JANGADA_PATH/bin/jangada-painel --parar"
   },
   "custom/menu": {
-    "on-click": "setsid -f \$JANGADA_PATH/bin/jangada-menu"
+    "on-click": "setsid -f \$JANGADA_PATH/bin/jangada-energia"
   },
   "custom/atualizacoes": {
 $antiga
@@ -71,8 +71,8 @@ esperadas="$(grep -cE '\$JANGADA_PATH/bin/jangada-(painel|agentes)' "$entrada")"
 esperadas=$((esperadas + 1))
 conferir "caso 3: diff só tem as $esperadas linhas trocadas (achou $trocadas)" test "$trocadas" -eq "$esperadas"
 printf '      linhas trocadas na cópia testada: %s\n' "$trocadas"
-conferir "caso 3: comando do Shell (jangada-menu) intacto" \
-  bash -c 'a=$(grep -cF "\$JANGADA_PATH/bin/jangada-menu" "$1"); b=$(grep -cF "\$JANGADA_PATH/bin/jangada-menu" "$2"); [[ $a == $b ]]' _ "$entrada" "$tmp/resultado.jsonc"
+conferir "caso 3: comando do Shell (jangada-energia) intacto" \
+  bash -c 'a=$(grep -cF "\$JANGADA_PATH/bin/jangada-energia" "$1"); b=$(grep -cF "\$JANGADA_PATH/bin/jangada-energia" "$2"); [[ $a == $b ]]' _ "$entrada" "$tmp/resultado.jsonc"
 conferir "caso 3: módulo próprio (proprio) intacto" \
   bash -c '[[ "$(grep -F proprio "$1")" == "$(grep -F proprio "$2")" ]]' _ "$entrada" "$tmp/resultado.jsonc"
 conferir "caso 3: cópia de segurança criada" bash -c 'ls "$1"/*.bak >/dev/null 2>&1' _ "$tmp/cfg/jangada/waybar"
