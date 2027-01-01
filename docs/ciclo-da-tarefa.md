@@ -168,7 +168,7 @@ observadas ficam em memória durante a janela. Perguntas e permissões
 continuam no terminal. Na tarefa selecionada, `Alt+I` abre a integração,
 que mantém a sessão; `Ctrl+X` abre o encerramento sem integração. Ambos usam
 `jangada-agente-fim`, preservando suas conferências e confirmações.
-Veja [instalação e reversão](interface.md#central-de-tarefas-v01).
+Veja [instalação e reversão](central-de-tarefas.md#instalação-e-atualização).
 
 Os números de consumo, revisão e delegações saem no comando
 `jangada-indicadores` do Core.

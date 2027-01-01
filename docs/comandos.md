@@ -44,10 +44,10 @@
 | `jangada-rede`, `jangada-bluetooth`, `jangada-audio`, `jangada-energia` | menus no fuzzel para Wi-Fi e cabo, dispositivos Bluetooth, saída e entrada de áudio, e perfil de energia e bateria (abertos pela barra). O `jangada-energia` também bloqueia, suspende, reinicia, desliga e sai da sessão (`SUPER + Esc`) |
 | `jangada-calendario [add\|listar\|importar\|sincronizar]` | abre o calendário com eventos locais e agenda externa (`SUPER + C`); `sincronizar` baixa somente leitura a URL `.ics` em `~/.config/jangada/calendario.url` para `~/.local/state/jangada/calendario-cache.json`, sem alterar `eventos.json` |
 | `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
-| `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
-| `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](interface.md#indicador-na-barra); com argumento, comanda a música que ele mostra |
-| `jangada-qobine` | abre o qobine ou traz de volta a janela dele, sem iniciar um segundo; é o que a [entrada do lançador](interface.md#miniplayer) chama |
-| `jangada-som-taxas` | libera no PipeWire as taxas de 44,1 a 192 kHz, se a lista for a de fábrica; roda no início da sessão. `JANGADA_SOM_TAXAS_NATIVAS=0` desliga. Veja [taxas de som](interface.md#taxas-de-som) |
+| `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](miniplayer.md) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
+| `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](miniplayer.md#indicador-na-barra); com argumento, comanda a música que ele mostra |
+| `jangada-qobine` | abre o qobine ou traz de volta a janela dele, sem iniciar um segundo; é o que a [entrada do lançador](miniplayer.md) chama |
+| `jangada-som-taxas` | libera no PipeWire as taxas de 44,1 a 192 kHz, se a lista for a de fábrica; roda no início da sessão. `JANGADA_SOM_TAXAS_NATIVAS=0` desliga. Veja [taxas de som](miniplayer.md#taxas-de-som) |
 | `jangada-area-transferencia` | histórico da área de transferência no fuzzel; copia de novo o item escolhido (`SUPER + V`) |
 | `jangada-bloqueio-renovar` | substitui uma tela de bloqueio presa, sem destravar a sessão; execute com seu usuário em outro terminal (`Ctrl+Alt+F3`), sem opções |
 | `jangada-retomada` | observa cada retomada aos 3, 15 e 60 segundos e guarda até 300 entradas em `~/.local/state/jangada/retomadas.jsonl`; chamado pelo hypridle, sem opções |

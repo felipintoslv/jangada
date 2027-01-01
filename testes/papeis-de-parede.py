@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confere os papéis de parede: Crepúsculo (PNG contra o README, fontes SVG em lista fechada) e Vento (JPEG)."""
+"""Confere os papéis de parede: Crepúsculo (PNG contra o documento, fontes SVG em lista fechada) e Vento (JPEG)."""
 import hashlib
 from pathlib import Path
 import re
@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[1]
 PASTA = REPO / 'temas/papeis-de-parede/crepusculo'
-README = REPO / 'docs/crepusculo/README.md'
+DOCUMENTO = REPO / 'docs/papeis-de-parede.md'
 DESENHOS = ('estratos', 'horizonte-mineral', 'prisma-noturno')
 PNGS = {f'{nome}{sufixo}.png': dimensoes
         for nome in (*DESENHOS, 'mare-lunar')
@@ -71,11 +71,11 @@ def erros_svg(caminho):
     return erros
 
 
-def somas_do_readme(texto):
+def somas_do_documento(texto):
     """Devolve {arquivo: [SHA-256, ...]} das linhas da tabela de imagens."""
     somas = {}
     linha = (r'^\| [^|]+ \| \[([^\]]+\.png)\]'
-             r'\(\.\./\.\./temas/papeis-de-parede/crepusculo/\1\) \| `([0-9a-f]{64})` \|$')
+             r'\(\.\./temas/papeis-de-parede/crepusculo/\1\) \| `([0-9a-f]{64})` \|$')
     for nome, soma in re.findall(linha, texto, re.MULTILINE):
         somas.setdefault(nome, []).append(soma)
     return somas
@@ -92,7 +92,7 @@ def erros_png(caminho, dimensoes, somas):
     if (bits, cor) != (8, 2):
         erros.append(f'não é RGB de 8 bits sem transparência: bits {bits}, tipo {cor}')
     if somas != [hashlib.sha256(dados).hexdigest()]:
-        erros.append('SHA-256 diferente do README, ausente ou repetido')
+        erros.append('SHA-256 diferente do documento, ausente ou repetido')
     return erros
 
 
@@ -126,7 +126,7 @@ def arquivos_comuns(pasta):
 class Entregues(unittest.TestCase):
     def test_pngs(self):
         self.assertEqual(arquivos_comuns(PASTA), {*PNGS, 'fontes (não é arquivo comum)'})
-        somas = somas_do_readme(README.read_text(encoding='utf-8'))
+        somas = somas_do_documento(DOCUMENTO.read_text(encoding='utf-8'))
         self.assertEqual(set(somas), set(PNGS))
         for nome, dimensoes in PNGS.items():
             with self.subTest(nome):
@@ -248,10 +248,10 @@ class Recusas(unittest.TestCase):
         caminho.write_bytes(b'GIF89a')
         self.assertEqual(erros_png(caminho, (3840, 2160), []), ['cabeçalho PNG inválido'])
 
-    def test_tabela_do_readme(self):
-        linha = ('| A | [a.png](../../temas/papeis-de-parede/crepusculo/{}.png) | `' + '0' * 64 + '` |')
-        self.assertEqual(somas_do_readme(linha.format('a')), {'a.png': ['0' * 64]})
-        self.assertEqual(somas_do_readme(linha.format('b')), {})
+    def test_tabela_do_documento(self):
+        linha = ('| A | [a.png](../temas/papeis-de-parede/crepusculo/{}.png) | `' + '0' * 64 + '` |')
+        self.assertEqual(somas_do_documento(linha.format('a')), {'a.png': ['0' * 64]})
+        self.assertEqual(somas_do_documento(linha.format('b')), {})
 
 
 if __name__ == '__main__':

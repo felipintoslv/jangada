@@ -5,6 +5,9 @@ com referências aos arquivos e funções. A Central tem dois modos. Com `--real
 (`menus/tarefas/central.py:102`) ela consulta o Core e executa as ações. Sem
 `--real` ela roda em simulação: mostra tarefas fictícias e não executa nada.
 
+O uso, os prazos e as regras de cada ação estão em
+[Central de tarefas](central-de-tarefas.md).
+
 Legenda:
 
 - **Real**: com `--real`, chama um comando do Core ou do Shell.
