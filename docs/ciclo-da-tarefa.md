@@ -163,10 +163,10 @@ Os estados do ciclo são:
 
 Na Central de Tarefas v0.1, `concluido` aparece como **Pronto para conferir**,
 sem afirmar que a tarefa foi concluída. Cada sessão representa uma tarefa.
-A central acompanha estados e mensagens a cada dois segundos; mudanças
+A central observa os arquivos de estado e consulta a cada 30 segundos como reserva; mudanças
 observadas ficam em memória durante a janela. Perguntas e permissões
 continuam no terminal. Na tarefa selecionada, `Alt+I` abre a integração,
-que mantém a sessão; `Ctrl+X` abre o encerramento sem integração. Ambos usam
+que mantém a sessão; `Ctrl+Shift+E` abre o encerramento sem integração. Ambos usam
 `jangada-agente-fim`, preservando suas conferências e confirmações.
 Veja [instalação e reversão](central-de-tarefas.md#instalação-e-atualização).
 
@@ -349,7 +349,7 @@ avanço, os arquivos da cópia principal não conferem com o espelho, a base
 fica avançada, o comando sai com erro e pede conferência manual. Não há `merge --no-ff`, `reset --hard`, `git clean` nem outro
 comando de descarte. O comando não envia ao remoto, não assina, não roda o
 `jangada-update` e mantém sessão, ramo e worktree. O encerramento é outro
-gesto: `Ctrl+X` ou `jangada-agente-fim SESSAO`.
+gesto: `Ctrl+Shift+E` na Central ou `jangada-agente-fim SESSAO`.
 
 Sem `--integrar`, o encerramento conserva a conferência de alterações
 pendentes e a confirmação humana antes de remover a worktree. O ramo fica.

@@ -233,8 +233,8 @@ rolagem dupla: em 700×460 normal, topo, sub-abas e barra de ações em uma linh
 cabem sem barra externa; quando mensagens ou avisos extensos excedem a área
 visível, rola apenas o necessário e o foco traz a ação para a área visível.
 A visão Rodadas rola internamente sem comprimir tabela nem parecer.
-Encerrar sem integrar fica separado no menu **Mais ações ▾** e `Ctrl+X`
-permanece disponível para recortar texto nos campos editáveis.
+Encerrar sem integrar fica separado no menu **Mais ações ▾**, com o atalho
+`Ctrl+Shift+E`; `Ctrl+X` só recorta texto nos campos editáveis.
 
 Quando o próprio widget dos coordenadores tem menos de 900 pixels de largura,
 ele vira coluna única: um seletor de coordenador no topo, com os grupos como

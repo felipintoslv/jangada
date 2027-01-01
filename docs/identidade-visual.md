@@ -64,7 +64,7 @@ usam o desenho de `jangada-symbolic.svg` e a primária da paleta turquesa:
 | Ficha | Papel |
 | --- | --- |
 | `superficie` | Fundo da janela, das listas e dos campos. |
-| `superficie_elevada` | Cartão cheio, faixa de resumo, cabeçalho de colunas e botão secundário. |
+| `superficie_elevada` | Cartão cheio, título de grupo da lista, cabeçalho de colunas e botão secundário. |
 | `texto` | Texto comum. |
 | `texto_suave` | Rótulo de apoio, motivo de botão indisponível, aba não escolhida. |
 | `primaria` | Botão principal, aba escolhida, linha selecionada, foco e logo. |
@@ -142,7 +142,7 @@ Fixos, iguais nos dois modos:
 - dados e saída de terminal em 13 px, com JetBrains Mono, JetBrainsMono Nerd
   Font ou a fonte monoespaçada do sistema, nessa ordem;
 - título da janela 24 px, peso 600; subtítulo 18 px, peso 600;
-- número da faixa de resumo 20 px, peso 500;
+- número do componente `FaixaResumo` 20 px, peso 500;
 - espaços em múltiplos de 4 px (4, 8, 12, 16, 20, 24);
 - raio de 8 px em botões, campos, cartões e faixas.
 
@@ -170,6 +170,9 @@ linha seguinte. Componente: `Cabecalho`.
 
 ## Faixa de resumo
 
+Nenhuma janela usa este componente hoje: a Central mostra as contagens no título
+de cada grupo da lista e na aba Tarefas. Ele continua disponível para outras janelas.
+
 Uma caixa elevada com os contadores lado a lado, separados por linhas. Cada
 contador mostra número, símbolo na cor do estado e nome. Na janela alta, a
 faixa ocupa cerca de 50 px. Clicar filtra; o
@@ -193,7 +196,7 @@ O foco nunca depende só de cor de fundo.
 ## Terminal
 
 O terminal pessoal e o de agente usam a mesma base: JetBrainsMono Nerd Font
-12, margem de 14 x 12 e as cores do tema no fundo, texto, cursor e seleção.
+12, margem de 14 x 14 e as cores do tema no fundo, texto, cursor e seleção.
 As cores ANSI são fixas e têm significado (1 é erro, 2 é sucesso). O fundo
 berinjela `#300A24` é opcional, por `JANGADA_TERMINAL_FUNDO`, e a logo no
 terminal aberto pelo SUPER + Enter, por `JANGADA_TERMINAL_SAUDACAO=1`. Detalhes
