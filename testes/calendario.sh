@@ -163,4 +163,595 @@ cal add 2026-08-08 "x" >/dev/null 2>&1
 conferir "trava apontada por link simbólico não cria o alvo" test ! -e "$tmp/alvo"
 rm -f "$pasta/.eventos.json.trava"
 
+# 5. Sem calendario.url, add/listar/importar/módulo preservam saída e não criam cache.
+estado_dir="$XDG_STATE_HOME/jangada"
+cache_arq="$estado_dir/calendario-cache.json"
+url_arq="$pasta/calendario.url"
+rm -rf "$pasta" "$estado_dir"
+mkdir -p "$pasta"
+
+saida_vazio="$(cal listar)"
+conferir "sem calendario.url, listar vazio preserva saída da base" \
+    test "$saida_vazio" = "Nenhum evento registrado no calendário."
+conferir "sem calendario.url, listar não cria calendario-cache.json" \
+    test ! -e "$cache_arq"
+
+cal add 2026-09-10 "Reunião local" >"$tmp/add.out"
+conferir "sem calendario.url, add preserva saída da base" \
+    grep -qxF "✔ Compromisso adicionado em 10/09/2026: Reunião local" "$tmp/add.out"
+cal listar >"$tmp/listar.out"
+conferir "sem calendario.url, listar mostra evento local sem sufixo externo" \
+    grep -qxF "    • Reunião local" "$tmp/listar.out"
+conferir "sem calendario.url, listar não mostra marcador externo" \
+    bash -c '! grep -q "somente leitura" "$1"' _ "$tmp/listar.out"
+conferir "sem calendario.url, add/listar não criam cache" \
+    test ! -e "$cache_arq"
+
+cal --ajuda >"$tmp/ajuda.out"
+conferir "ajuda documenta subcomando sincronizar" grep -q "sincronizar" "$tmp/ajuda.out"
+conferir "ajuda não contém travessões" bash -c '! grep -q "[—–]" "$1"' _ "$tmp/ajuda.out"
+
+for sinonimo in sincronizar sync --sincronizar; do
+    cal "$sinonimo" >"$tmp/sync.out" 2>"$tmp/sync.err"; rc=$?
+    conferir "$sinonimo sem calendario.url falha com aviso" test "$rc" -ne 0
+    conferir "$sinonimo sem calendario.url não cria cache" test ! -e "$cache_arq"
+done
+
+# 6. Abertura segura de calendario.url (symlink, FIFO, tamanho, permissão, comentários).
+rm -f "$url_arq"
+printf 'https://agenda.exemplo.invalid/segredo-nao-ler.ics\n' >"$tmp/url_real"
+ln -s "$tmp/url_real" "$url_arq"
+cal sincronizar >"$tmp/sym.out" 2>"$tmp/sym.err"; rc=$?
+conferir "calendario.url symlink é recusado" test "$rc" -ne 0
+conferir "calendario.url symlink não vaza URL" \
+    bash -c '! grep -q "segredo-nao-ler" "$1" "$2"' _ "$tmp/sym.out" "$tmp/sym.err"
+rm -f "$url_arq"
+
+mkfifo "$url_arq"
+timeout 5 "$repo/bin/jangada-calendario" sincronizar >"$tmp/fifo.out" 2>"$tmp/fifo.err"; rc=$?
+conferir "calendario.url FIFO é recusado sem travar" test "$rc" -ne 0 -a "$rc" -ne 124
+rm -f "$url_arq"
+
+# eventos.json symlink também é recusado via O_NOFOLLOW.
+rm -f "$arq"
+printf '{"2026-09-11": ["alvo"]}\n' >"$tmp/ev_alvo.json"
+ln -s "$tmp/ev_alvo.json" "$arq"
+cal listar >/dev/null 2>"$tmp/ev_sym.err"; rc=$?
+conferir "eventos.json symlink é recusado" test "$rc" -ne 0
+rm -f "$arq"
+
+# 7. Validação SSRF, esquemas, userinfo, IPs bloqueados, redirecionamentos,
+# transporte simulado offline, parser RFC 5545, sanitização, sigilo e cache 0600.
+rm -rf "$pasta" "$estado_dir"
+mkdir -p "$pasta"
+conferir "SSRF, redirecionamentos, RFC 5545, sanitização, sigilo e cache 0600" \
+    python3 - "$tmp" "$repo" <<'PY'
+import contextlib
+import email.message
+import importlib.util
+import io
+import json
+import os
+import socket
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+os.environ["TZ"] = "America/Sao_Paulo"
+if hasattr(time, "tzset"):
+    time.tzset()
+
+tmp, repo = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("cal", f"{tmp}/calendario_mod.py")
+cal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cal)
+
+SEGREDO = "TOKEN_PRIVADO_ICS_987654321"
+URL_SECRETA = f"https://agenda.exemplo.test/calendar/ical/privado-{SEGREDO}/basic.ics?chave={SEGREDO}"
+
+def resolver_publico(host, port, type=0):
+    mapa = {
+        "agenda.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))],
+        "redir1.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", port))],
+        "redir2.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.36", port))],
+        "redir3.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.37", port))],
+        "redir4.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.38", port))],
+        "loop4.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))],
+        "loop6.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0))],
+        "mapped.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::ffff:127.0.0.1", port, 0, 0))],
+        "nat64meta.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::169.254.169.254", port, 0, 0))],
+        "nat64priv.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::10.0.0.1", port, 0, 0))],
+        "nat64local.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b:1::10.0.0.1", port, 0, 0))],
+        "v6global.exemplo.test": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2607:f8b0:4005:80b::200e", port, 0, 0))],
+        "meta.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))],
+        "priv.exemplo.test": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", port))],
+        "misto.exemplo.test": [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", port)),
+        ],
+    }
+    if host not in mapa:
+        raise socket.gaierror(f"host desconhecido: {host}")
+    return mapa[host]
+
+# 7a. Validação de URL: esquemas inválidos, credenciais, controles, não-ASCII,
+# IPv6 malformado e IPs bloqueados (incluindo NAT64 e IPv6 fora de 2000::/3).
+urls_recusadas = [
+    f"http://agenda.exemplo.test/{SEGREDO}.ics",
+    f"file:///etc/passwd?{SEGREDO}",
+    f"ftp://agenda.exemplo.test/{SEGREDO}.ics",
+    f"https://usuario:senha@agenda.exemplo.test/{SEGREDO}.ics",
+    f"https://@agenda.exemplo.test/{SEGREDO}.ics",
+    f"https://agenda.exemplo.test/com espaco/{SEGREDO}.ics",
+    f"https://agenda.exemplo.test/ctrl\x07/{SEGREDO}.ics",
+    f"https://agenda.exemplo.test/reunião/{SEGREDO}.ics",
+    f"https://exèmplo.test/{SEGREDO}.ics",
+    f"https://[invalido/{SEGREDO}.ics",
+    "https://[invalido",
+    f"https://127.0.0.1/{SEGREDO}.ics",
+    f"https://[::1]/{SEGREDO}.ics",
+    f"https://[::ffff:127.0.0.1]/{SEGREDO}.ics",
+    f"https://[64:ff9b::169.254.169.254]/{SEGREDO}.ics",
+    f"https://[64:ff9b::10.0.0.1]/{SEGREDO}.ics",
+    f"https://[64:ff9b:1::10.0.0.1]/{SEGREDO}.ics",
+    f"https://[100::1]/{SEGREDO}.ics",
+    f"https://169.254.169.254/latest/meta-data/{SEGREDO}",
+    f"https://10.0.0.1/{SEGREDO}.ics",
+    f"https://loop4.exemplo.test/{SEGREDO}.ics",
+    f"https://loop6.exemplo.test/{SEGREDO}.ics",
+    f"https://mapped.exemplo.test/{SEGREDO}.ics",
+    f"https://nat64meta.exemplo.test/{SEGREDO}.ics",
+    f"https://nat64priv.exemplo.test/{SEGREDO}.ics",
+    f"https://nat64local.exemplo.test/{SEGREDO}.ics",
+    f"https://meta.exemplo.test/{SEGREDO}.ics",
+    f"https://priv.exemplo.test/{SEGREDO}.ics",
+    f"https://misto.exemplo.test/{SEGREDO}.ics",
+]
+for ruim in urls_recusadas:
+    try:
+        cal.validar_url_ics(ruim, resolver=resolver_publico)
+    except cal.ErroSincronizacao as e:
+        msg = str(e)
+        assert SEGREDO not in msg, f"segredo vazou no erro: {msg}"
+        assert "userinfo" not in msg.lower(), f"estrangeirismo na mensagem: {msg}"
+    else:
+        raise AssertionError(f"URL deveria ter sido recusada: {ruim}")
+
+# IPv6 unicast global (2000::/3) continua permitido.
+_, ips_v6 = cal.validar_url_ics("https://v6global.exemplo.test/feed.ics", resolver=resolver_publico)
+assert ips_v6 == ["2607:f8b0:4005:80b::200e"], ips_v6
+
+# 7b. Transporte simulado para testar redirecionamentos e erros sanitizados.
+class RespostaSimulada:
+    def __init__(self, url, status=200, headers=None, corpo=b""):
+        self.url = url
+        self.code = status
+        self.status = status
+        self.msg = "OK" if status == 200 else "Redirect"
+        msg_hdr = email.message.Message()
+        for k, v in (headers or {}).items():
+            msg_hdr[k] = v
+        self.headers = msg_hdr
+        self._buf = io.BytesIO(corpo)
+
+    def info(self):
+        return self.headers
+
+    def geturl(self):
+        return self.url
+
+    def getcode(self):
+        return self.code
+
+    def read(self, n=-1):
+        return self._buf.read(n)
+
+    def close(self):
+        self._buf.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+class HandlerSimulado(urllib.request.HTTPSHandler):
+    def __init__(self, respostas):
+        super().__init__()
+        self._respostas = respostas
+        self.chamadas = []
+
+    def https_open(self, req):
+        self.chamadas.append(req.full_url)
+        acao = self._respostas[req.full_url]
+        if callable(acao):
+            return acao(req)
+        status, headers, corpo = acao
+        return RespostaSimulada(req.full_url, status=status, headers=headers, corpo=corpo)
+
+# Redirecionamentos proibidos devem ser bloqueados antes de abrir o destino.
+alvos_redir_ruins = [
+    "http://agenda.exemplo.test/inseguro.ics",
+    "file:///etc/passwd",
+    "https://127.0.0.1/interno.ics",
+    "https://[::1]/interno.ics",
+    "https://[::ffff:127.0.0.1]/interno.ics",
+    "https://[64:ff9b::169.254.169.254]/meta",
+    "https://[64:ff9b::10.0.0.1]/interno.ics",
+    "https://[invalido",
+    "https://agenda.exemplo.test/reunião.ics",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://10.0.0.1/interno.ics",
+    "https://user:pass@redir1.exemplo.test/cred.ics",
+    "https://priv.exemplo.test/dns-interno.ics",
+    "https://mapped.exemplo.test/dns-mapped.ics",
+    "https://nat64meta.exemplo.test/dns-nat64.ics",
+]
+for destino in alvos_redir_ruins:
+    h = HandlerSimulado({
+        URL_SECRETA: (302, {"Location": destino}, b""),
+        destino: (200, {}, b"NAO DEVERIA ABRIR"),
+    })
+    try:
+        cal.baixar_ics(URL_SECRETA, resolver=resolver_publico, https_handler=h)
+    except cal.ErroSincronizacao as e:
+        assert SEGREDO not in str(e), f"segredo vazou: {e}"
+        assert h.chamadas == [URL_SECRETA], f"abriu destino bloqueado: {h.chamadas}"
+    else:
+        raise AssertionError(f"redirecionamento deveria ter falhado: {destino}")
+
+# Mais de 3 redirecionamentos devem ser recusados.
+h_loop = HandlerSimulado({
+    URL_SECRETA: (302, {"Location": "https://redir1.exemplo.test/1.ics"}, b""),
+    "https://redir1.exemplo.test/1.ics": (302, {"Location": "https://redir2.exemplo.test/2.ics"}, b""),
+    "https://redir2.exemplo.test/2.ics": (302, {"Location": "https://redir3.exemplo.test/3.ics"}, b""),
+    "https://redir3.exemplo.test/3.ics": (302, {"Location": "https://redir4.exemplo.test/4.ics"}, b""),
+    "https://redir4.exemplo.test/4.ics": (200, {}, b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"),
+})
+try:
+    cal.baixar_ics(URL_SECRETA, resolver=resolver_publico, https_handler=h_loop)
+except cal.ErroSincronizacao as e:
+    assert SEGREDO not in str(e)
+    assert "https://redir4.exemplo.test/4.ics" not in h_loop.chamadas
+else:
+    raise AssertionError("4º redirecionamento deveria ter sido recusado")
+
+# Erros HTTP e URLError contendo a URL secreta nunca vazam o segredo.
+for erro in [
+    urllib.error.HTTPError(URL_SECRETA, 403, f"Forbidden {URL_SECRETA}", {}, None),
+    urllib.error.URLError(f"falha conectando em {URL_SECRETA}"),
+]:
+    def lancar(_req, err=erro):
+        raise err
+    h_err = HandlerSimulado({URL_SECRETA: lancar})
+    try:
+        cal.baixar_ics(URL_SECRETA, resolver=resolver_publico, https_handler=h_err)
+    except cal.ErroSincronizacao as e:
+        msg = str(e)
+        assert SEGREDO not in msg and "agenda.exemplo.test" not in msg, f"vazou URL: {msg}"
+    else:
+        raise AssertionError("erro simulado deveria ter falhado")
+
+# Teto de bytes (5 MiB + 1) é recusado.
+h_grande = HandlerSimulado({URL_SECRETA: (200, {}, b"A" * 1025)})
+try:
+    cal.baixar_ics(URL_SECRETA, max_bytes=1024, resolver=resolver_publico, https_handler=h_grande)
+except cal.ErroSincronizacao:
+    pass
+else:
+    raise AssertionError("resposta acima do limite deveria falhar")
+
+# 7c. calendario.url com permissão 0644 é RECUSADO pedindo chmod 600.
+os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
+os.environ.pop("JANGADA_ISOLAR_OCULTAR", None)
+with open(cal.URL_FILE, "w", encoding="utf-8") as f:
+    f.write("\n# URL privada do Google Agenda\n\n  " + URL_SECRETA + "  \n")
+os.chmod(cal.URL_FILE, 0o644)
+try:
+    cal.ler_url_ics()
+except cal.ErroSincronizacao as e:
+    assert "chmod 600" in str(e), str(e)
+    assert SEGREDO not in str(e), str(e)
+else:
+    raise AssertionError("calendario.url 0644 deveria ter sido recusado")
+
+# Em 0600, mas sem ocultar em JANGADA_ISOLAR_OCULTAR_EXTRA, lê a URL e emite aviso em stderr.
+os.chmod(cal.URL_FILE, 0o600)
+stderr_aviso = io.StringIO()
+with contextlib.redirect_stderr(stderr_aviso):
+    url_lida = cal.ler_url_ics()
+assert url_lida == URL_SECRETA
+assert "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url" in stderr_aviso.getvalue(), stderr_aviso.getvalue()
+assert SEGREDO not in stderr_aviso.getvalue()
+
+# Com JANGADA_ISOLAR_OCULTAR_EXTRA no jangada.conf, não emite aviso de exposição.
+conf_arq = os.path.join(cal.CONFIG_DIR, "jangada.conf")
+with open(conf_arq, "w", encoding="utf-8") as f:
+    f.write("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n")
+avisos_oculto = []
+assert cal.ler_url_ics(ao_avisar=avisos_oculto.append) == URL_SECRETA
+assert not avisos_oculto, avisos_oculto
+os.unlink(conf_arq)
+
+# carregar_cores() recusa symlink em waybar/cores.css e mantém a paleta padrão.
+waybar_dir = os.path.join(cal.CONFIG_DIR, "waybar")
+os.makedirs(waybar_dir, exist_ok=True)
+cores_alvo = os.path.join(tmp, "cores_fora.css")
+with open(cores_alvo, "w", encoding="utf-8") as f:
+    f.write("@define-color primaria #ff0000;\n")
+os.symlink(cores_alvo, cal.CORES_FILE)
+cores_carregadas = cal.carregar_cores()
+assert cores_carregadas["primaria"] == "#95cdf7", cores_carregadas
+os.unlink(cal.CORES_FILE)
+
+# Evento local existente não pode ser modificado pela sincronização.
+cal.alterar_eventos(lambda e: e.setdefault("2026-05-10", []).append("Compromisso local"))
+eventos_antes = json.loads(open(cal.EVENTOS_FILE, encoding="utf-8").read())
+
+# ICS com desdobramento RFC 5545 (\r\n , \r\n\t, \n , \n\t), Z -> local (inclusive virada de dia),
+# escapes \n \, \; \\, VALARM interno com SUMMARY falso, ANSI/OSC/CSI, C0, DEL, C1, Bidi e HTML.
+ics_bytes = (
+    "BEGIN:VCALENDAR\r\n"
+    "VERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\n"
+    "DTSTART:20260511T013000Z\r\n"
+    "SUMMARY:Reunião\\, pauta\\;\r\n"
+    "  barra\\\\fim\\n\r\n"
+    "\t\x1b[31mVermelho\x1b[0m\x1b]0;janela\x07\x9b32mC1\x9b0m\x7f\x01\u202eBidi\u2066<b>HTML</b>\r\n"
+    "BEGIN:VALARM\r\n"
+    "ACTION:DISPLAY\r\n"
+    "SUMMARY:Lembrete falso do VALARM\r\n"
+    "END:VALARM\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "DTSTART;VALUE=DATE:20260512\n"
+    "SUMMARY;LANGUAGE=pt-BR:Dia todo\n"
+    "  dobrado\n"
+    "\tLF\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+).encode("utf-8")
+
+# HTTPS_PROXY malicioso no ambiente deve ser ignorado (ProxyHandler({})).
+os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+h_ok = HandlerSimulado({
+    URL_SECRETA: (302, {"Location": "https://redir1.exemplo.test/final.ics"}, b""),
+    "https://redir1.exemplo.test/final.ics": (200, {}, ics_bytes),
+})
+avisos = []
+stdout_cap = io.StringIO()
+stderr_cap = io.StringIO()
+with contextlib.redirect_stdout(stdout_cap), contextlib.redirect_stderr(stderr_cap):
+    ext, total = cal.sincronizar_ics(
+        resolver=resolver_publico,
+        https_handler=h_ok,
+        ao_avisar=avisos.append,
+    )
+
+assert total == 2, (total, ext)
+assert any("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url" in a for a in avisos), avisos
+assert SEGREDO not in " ".join(avisos)
+assert SEGREDO not in stdout_cap.getvalue()
+assert SEGREDO not in stderr_cap.getvalue()
+
+# 2026-05-11T01:30:00Z em America/Sao_Paulo (UTC-3) vira 2026-05-10 22:30.
+assert "2026-05-10" in ext, ext
+titulo1 = ext["2026-05-10"][0]
+assert titulo1.startswith("22:30 "), titulo1
+assert "Reunião, pauta; barra\\fim" in titulo1, titulo1
+assert "Lembrete falso" not in titulo1, titulo1
+assert "VermelhoC1Bidi<b>HTML</b>" in titulo1, titulo1
+for proibido in ["\x1b", "\x07", "\x9b", "\x7f", "\x01", "\u202e", "\u2066", "[31m", "janela"]:
+    assert proibido not in titulo1, (proibido, titulo1)
+
+assert ext.get("2026-05-12") == ["Dia todo dobradoLF"], ext
+
+# Permissões 0600 no cache e separação intacta de eventos.json.
+st_cache = os.stat(cal.CACHE_FILE)
+assert stat.S_IMODE(st_cache.st_mode) == 0o600, oct(stat.S_IMODE(st_cache.st_mode))
+assert json.loads(open(cal.EVENTOS_FILE, encoding="utf-8").read()) == eventos_antes
+assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
+
+# Falha atômica ao gravar cache preserva cache anterior sem deixar .tmp.
+dump_orig = cal.json.dump
+def dump_falho(obj, f, **kw):
+    f.write('{"2026-05-10": ["quebr')
+    f.flush()
+    raise OSError(28, "No space left on device")
+cal.json.dump = dump_falho
+try:
+    cal.salvar_cache({"2026-01-01": ["novo"]})
+except cal.ErroEventos:
+    pass
+else:
+    raise AssertionError("salvar_cache deveria ter levantado ErroEventos")
+finally:
+    cal.json.dump = dump_orig
+assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
+assert not [n for n in os.listdir(cal.ESTADO_DIR) if n.endswith(".tmp")]
+
+# Teto de eventos e teto de tamanho por título no parser.
+ics_muitos = "BEGIN:VCALENDAR\r\n" + "".join(
+    f"BEGIN:VEVENT\r\nDTSTART:20260515\r\nSUMMARY:E{i}_{'x'*300}\r\nEND:VEVENT\r\n"
+    for i in range(10)
+) + "END:VCALENDAR\r\n"
+limitados = cal.parsear_ics(ics_muitos, max_eventos=3, max_titulo=40)
+assert len(limitados) == 3, len(limitados)
+assert all(len(t) <= 40 for _, t in limitados), limitados
+
+# CLI listar combina locais e externos, marcando externos como somente leitura.
+res_listar = subprocess.run(
+    [f"{repo}/bin/jangada-calendario", "listar"],
+    check=True,
+    capture_output=True,
+    text=True,
+)
+assert "Compromisso local" in res_listar.stdout, res_listar.stdout
+assert "[agenda, somente leitura]" in res_listar.stdout, res_listar.stdout
+assert SEGREDO not in res_listar.stdout and SEGREDO not in res_listar.stderr
+
+# Trava do cache e cache como symlink são recusados.
+os.unlink(cal.CACHE_FILE)
+os.symlink(f"{tmp}/alvo_cache", cal.CACHE_FILE)
+try:
+    cal.carregar_cache()
+except cal.ErroEventos:
+    pass
+else:
+    raise AssertionError("calendario-cache.json symlink deveria ter sido recusado")
+os.unlink(cal.CACHE_FILE)
+
+if os.path.lexists(cal.CACHE_TRAVA_FILE):
+    os.unlink(cal.CACHE_TRAVA_FILE)
+os.symlink(f"{tmp}/alvo_trava_cache", cal.CACHE_TRAVA_FILE)
+try:
+    cal.salvar_cache({"2026-05-10": ["x"]})
+except cal.ErroEventos:
+    pass
+else:
+    raise AssertionError("trava do cache como symlink deveria ter sido recusada")
+assert not os.path.exists(f"{tmp}/alvo_trava_cache")
+os.unlink(cal.CACHE_TRAVA_FILE)
+
+# calendario.url maior que 4 KiB ou com mais de uma URL é recusado.
+with open(cal.URL_FILE, "w", encoding="utf-8") as f:
+    f.write("https://agenda.exemplo.test/" + ("a" * 5000))
+os.chmod(cal.URL_FILE, 0o600)
+try:
+    cal.ler_url_ics()
+except cal.ErroSincronizacao:
+    pass
+else:
+    raise AssertionError("calendario.url > 4 KiB deveria ter sido recusado")
+
+with open(cal.URL_FILE, "w", encoding="utf-8") as f:
+    f.write(f"{URL_SECRETA}\nhttps://agenda.exemplo.test/outra.ics\n")
+os.chmod(cal.URL_FILE, 0o600)
+try:
+    cal.ler_url_ics()
+except cal.ErroSincronizacao as e:
+    assert SEGREDO not in str(e)
+else:
+    raise AssertionError("calendario.url com 2 URLs deveria ter sido recusado")
+
+# Janela Qt (offscreen): PlainText em lbl_proximos e lbl_data_selecionada,
+# botão Sincronizar sem disparos concorrentes e bloqueio de remoção em evento externo.
+if cal.TEM_QT:
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    cal.salvar_cache({
+        "2026-05-10": ["<b>Externo HTML</b>"],
+        (cal.datetime.date.today() + cal.datetime.timedelta(days=1)).strftime("%Y-%m-%d"): [
+            "<a href='http://x'>Próximo HTML</a>"
+        ],
+    })
+    app = cal.QApplication.instance() or cal.QApplication([])
+    win = cal.CalendarioJangada()
+    assert win.lbl_proximos.textFormat() == cal.Qt.TextFormat.PlainText
+    assert win.lbl_data_selecionada.textFormat() == cal.Qt.TextFormat.PlainText
+    assert "<a href='http://x'>Próximo HTML</a>" in win.lbl_proximos.text()
+    assert win.btn_sincronizar.text() == "Sincronizar"
+    win.selecionar_dia(cal.datetime.date(2026, 5, 10))
+    # Item 0: local ("Compromisso local"), Item 1: externo ("<b>Externo HTML</b>").
+    assert win.lista_eventos.count() == 2
+    win.lista_eventos.setCurrentRow(1)
+    assert not win.btn_remover_evento.isEnabled()
+    win.remover_evento_selecionado()
+    assert cal.carregar_eventos()["2026-05-10"] == ["Compromisso local"]
+    # Simula sincronização em curso: segundo clique não dispara outra thread.
+    win._sincronizando = True
+    win.iniciar_sincronizacao()
+    assert win._thread_sync is None
+    win._sincronizando = False
+    win.close()
+PY
+
+# 8. Hardening de cli_importar: recusa symlink/FIFO e sanitiza ANSI/C1/Bidi.
+rm -rf "$pasta" "$estado_dir"
+mkdir -p "$pasta"
+cat >"$tmp/real.ics" <<'ICS'
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20261020
+SUMMARY:Importado
+END:VEVENT
+END:VCALENDAR
+ICS
+ln -s "$tmp/real.ics" "$tmp/link.ics"
+cal importar "$tmp/link.ics" >/dev/null 2>"$tmp/imp_sym.err"; rc=$?
+conferir "importar recusa arquivo .ics symlink" test "$rc" -ne 0
+
+mkfifo "$tmp/fifo.ics"
+timeout 5 "$repo/bin/jangada-calendario" importar "$tmp/fifo.ics" >/dev/null 2>"$tmp/imp_fifo.err"; rc=$?
+conferir "importar recusa arquivo .ics FIFO sem travar" test "$rc" -ne 0 -a "$rc" -ne 124
+rm -f "$tmp/fifo.ics"
+
+python3 - "$tmp/sujo.ics" <<'PY'
+import sys
+conteudo = (
+    "BEGIN:VCALENDAR\r\n"
+    "BEGIN:VEVENT\r\n"
+    "DTSTART:20261021\r\n"
+    "SUMMARY:\x1b[31mLimpo\x1b[0m\x9b1mC1\x9b0m\x7f\u202eSeguro\\,\r\n"
+    "  ok\r\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+open(sys.argv[1], "wb").write(conteudo.encode("utf-8"))
+PY
+cal importar "$tmp/sujo.ics" >/dev/null 2>"$tmp/imp_ok.err"; rc=$?
+conferir "importar sanitizado termina bem" test "$rc" -eq 0
+conferir "importar sanitiza ANSI/C1/Bidi e desdobra RFC 5545" python3 - "$arq" <<'PY'
+import json, sys
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados.get("2026-10-21") == ["LimpoC1Seguro, ok"], dados
+PY
+conferir "importar não cria calendario-cache.json" test ! -e "$cache_arq"
+
+# 9. Atalho SUPER + C carrega na simulação do Hyprland.
+lua_bin="$(command -v lua5.4 || command -v lua || true)"
+if [ -n "$lua_bin" ]; then
+    conferir "simular-hypr.lua carrega com SUPER + C" \
+        bash -c '"$1" "$2" "$3" >/dev/null' _ "$lua_bin" "$repo/testes/simular-hypr.lua" "$repo"
+    conferir "hyprland/atalhos.lua registra SUPER + C para jangada-calendario" \
+        "$lua_bin" - "$repo" <<'LUA'
+local raiz = arg[1]
+local achou = false
+local function imitacao(nome)
+  return setmetatable({}, {
+    __index = function(_, k) return imitacao(nome .. "." .. k) end,
+    __call = function(_, ...) return { dispatcher = nome, args = { ... } } end,
+  })
+end
+hl = {
+  dsp = imitacao("hl.dsp"),
+  config = function() end,
+  env = function() end,
+  bind = function(teclas, acao)
+    if teclas == "SUPER + C" and type(acao) == "table" and acao.args and tostring(acao.args[1]):find("jangada-calendario", 1, true) then
+      achou = true
+    end
+  end,
+  unbind = function() end,
+  window_rule = function() end,
+  layer_rule = function() end,
+  get_windows = function() return {} end,
+  get_config = function() return true end,
+  curve = function() end,
+  animation = function() end,
+  gesture = function() end,
+  monitor = function() end,
+  exec_cmd = function() end,
+  on = function(_, f) f() end,
+}
+package.path = package.path .. ";" .. raiz .. "/config/hypr/?.lua"
+local orig = os.getenv
+os.getenv = function(k) if k == "JANGADA_PATH" then return raiz end return orig(k) end
+dofile(raiz .. "/config/hypr/hyprland.lua")
+assert(achou, "atalho SUPER + C para jangada-calendario não foi registrado")
+LUA
+fi
+
 if [ "$falhas" -eq 0 ]; then echo "calendario: tudo certo"; else echo "calendario: $falhas falha(s)"; exit 1; fi
