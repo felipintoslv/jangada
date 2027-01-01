@@ -1994,6 +1994,8 @@ class Janela(QMainWindow):
         self.integracao_nome = nome
         self.integracao_unica = bool(self.sessoes[nome].aviso)
         self.integracao_etapa = 'previa'
+        if self.painel_detalhes.isHidden():
+            self.exibir_detalhe(True)
         # A aba guarda o texto da consulta anterior, que pode ser de outra sessão.
         self.escrever_entrega(f'Consultando a entrega da sessão {nome}.', nome=nome)
         self.preparar(self.integracao, ['--integracao-json', nome])
