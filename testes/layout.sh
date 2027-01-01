@@ -40,16 +40,17 @@ EOF
 
 chmod +x "$tmp/bin/hyprctl" "$tmp/bin/notify-send"
 
-lua_bin="$(command -v lua5.4 || command -v lua)"
+lua_bin="$(command -v lua5.4 || command -v lua || true)"
+if [[ -n "$lua_bin" ]]; then
+  # 1. Carregamento Lua sem estado salvo: mantém dwindle, adiciona scrolling e SUPER + L.
+  saida_sem_estado="$("$lua_bin" testes/simular-hypr.lua "$repo" "$tmp/cfg" "$tmp/state_vazio")"
+  conferir "simular-hypr sem estado salvo passa com 0 regras de workspace" \
+    grep -q '0 regras de workspace' <<<"$saida_sem_estado"
 
-# 1. Carregamento Lua sem estado salvo: mantém dwindle, adiciona scrolling e SUPER + L.
-saida_sem_estado="$("$lua_bin" testes/simular-hypr.lua "$repo" "$tmp/cfg" "$tmp/state_vazio")"
-conferir "simular-hypr sem estado salvo passa com 0 regras de workspace" \
-  grep -q '0 regras de workspace' <<<"$saida_sem_estado"
-
-cat >"$tmp/inspecionar.lua" <<'LUA'
-local raiz, cfg, state, arq_bind = arg[1], arg[2], arg[3], arg[4]
+  cat >"$tmp/inspecionar.lua" <<'LUA'
+local raiz, cfg, state, arq_bind, arq_popen = arg[1], arg[2], arg[3], arg[4], arg[5]
 local configs, binds, ws_rules = {}, {}, {}
+local chamadas_popen = 0
 
 local function imitacao(nome)
   return setmetatable({}, {
@@ -83,6 +84,11 @@ package.path = package.path .. ";" .. raiz .. "/config/hypr/?.lua"
 local getenv_orig = os.getenv
 local env_f = { JANGADA_PATH = raiz, XDG_CONFIG_HOME = cfg, XDG_STATE_HOME = state }
 os.getenv = function(k) return env_f[k] or getenv_orig(k) end
+local popen_orig = io.popen
+io.popen = function(...)
+  chamadas_popen = chamadas_popen + 1
+  return popen_orig(...)
+end
 dofile(raiz .. "/config/hypr/hyprland.lua")
 
 local layout_padrao, col_width
@@ -108,76 +114,91 @@ if arq_bind and arq_bind ~= "" then
   f:close()
 end
 
+if arq_popen and arq_popen ~= "" then
+  local f = assert(io.open(arq_popen, "w"))
+  f:write(tostring(chamadas_popen))
+  f:close()
+end
+
 for _, r in ipairs(ws_rules) do
   print(r.workspace .. " " .. r.layout)
 end
 LUA
 
-regras_vazio="$(XDG_STATE_HOME="$tmp/state_vazio" JANGADA_PATH="$repo" \
-  "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_vazio")"
-conferir "base sem estado mantém general.layout=dwindle, scrolling.column_width=0.49, SUPER+L, SUPER+CTRL+L, SUPER+T e 0 workspace_rule" \
-  [ -z "$regras_vazio" ]
+  regras_vazio="$(XDG_STATE_HOME="$tmp/state_vazio" JANGADA_PATH="$repo" \
+    "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_vazio" "" "$tmp/popen_vazio")"
+  conferir "base sem estado mantém general.layout=dwindle, scrolling.column_width=0.49, SUPER+L, SUPER+CTRL+L, SUPER+T e 0 workspace_rule" \
+    [ -z "$regras_vazio" ]
+  conferir "sem estado salvo, layouts.lua faz 0 chamadas a io.popen" \
+    [ "$(cat "$tmp/popen_vazio")" = "0" ]
 
-# 2. Carregamento Lua com scrolling salvo e arquivos maliciosos ignorados sem executar.
-printf 'scrolling\n' >"$tmp/state_salvo/jangada/layouts/2"
-printf 'dwindle\n' >"$tmp/state_salvo/jangada/layouts/5"
-printf 'os.execute("touch %s/pwned")\n' "$tmp" >"$tmp/state_salvo/jangada/layouts/9"
-printf 'os.execute("touch %s/pwned2")\n' "$tmp" >"$tmp/state_salvo/jangada/layouts/mal.lua"
-printf 'scrolling\n' >"$tmp/state_salvo/jangada/layouts/0"
+  # 2. Carregamento Lua com scrolling salvo e arquivos maliciosos ignorados sem executar.
+  printf 'scrolling\n' >"$tmp/state_salvo/jangada/layouts/2"
+  printf 'dwindle\n' >"$tmp/state_salvo/jangada/layouts/5"
+  printf 'os.execute("touch %s/pwned")\n' "$tmp" >"$tmp/state_salvo/jangada/layouts/9"
+  printf 'os.execute("touch %s/pwned2")\n' "$tmp" >"$tmp/state_salvo/jangada/layouts/mal.lua"
+  printf 'scrolling\n' >"$tmp/state_salvo/jangada/layouts/0"
 
-saida_com_estado="$("$lua_bin" testes/simular-hypr.lua "$repo" "$tmp/cfg" "$tmp/state_salvo" 2>/dev/null)"
-conferir "simular-hypr com estado salvo aplica 2 regras de workspace" \
-  grep -q '2 regras de workspace' <<<"$saida_com_estado"
+  saida_com_estado="$("$lua_bin" testes/simular-hypr.lua "$repo" "$tmp/cfg" "$tmp/state_salvo" 2>/dev/null)"
+  conferir "simular-hypr com estado salvo aplica 2 regras de workspace" \
+    grep -q '2 regras de workspace' <<<"$saida_com_estado"
 
-regras_salvo="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$repo" \
-  "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_salvo" 2>/dev/null)"
-conferir "layouts.lua aplica exatamente workspaces 2 (scrolling) e 5 (dwindle)" \
-  [ "$regras_salvo" = $'2 scrolling\n5 dwindle' ]
-conferir "arquivos maliciosos em layouts/ nunca são executados" \
-  [ ! -e "$tmp/pwned" -a ! -e "$tmp/pwned2" ]
+  regras_salvo="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$repo" \
+    "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_salvo" "" "$tmp/popen_salvo" 2>/dev/null)"
+  conferir "layouts.lua aplica exatamente workspaces 2 (scrolling) e 5 (dwindle)" \
+    [ "$regras_salvo" = $'2 scrolling\n5 dwindle' ]
+  conferir "com estado salvo, layouts.lua faz exatamente 1 chamada a io.popen" \
+    [ "$(cat "$tmp/popen_salvo")" = "1" ]
+  conferir "arquivos maliciosos em layouts/ nunca são executados" \
+    [ ! -e "$tmp/pwned" -a ! -e "$tmp/pwned2" ]
 
-# 2a. hyprland/layouts.lua com layouts/ sendo FIFO ou link simbólico não trava nem gera regra.
-mkdir -p "$tmp/state_fifo_lua/jangada"
-mkfifo "$tmp/state_fifo_lua/jangada/layouts"
-regras_fifo="$(timeout 5 env XDG_STATE_HOME="$tmp/state_fifo_lua" JANGADA_PATH="$repo" \
-  "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_fifo_lua" 2>"$tmp/err")"
-rc_fifo=$?
-conferir "layouts.lua com layouts/ sendo FIFO termina sem travar" [ "$rc_fifo" -eq 0 ]
-conferir "layouts.lua com layouts/ sendo FIFO não gera regra" [ -z "$regras_fifo" ]
+  # 2a. hyprland/layouts.lua com layouts/ sendo FIFO ou link simbólico não trava nem gera regra.
+  mkdir -p "$tmp/state_fifo_lua/jangada"
+  mkfifo "$tmp/state_fifo_lua/jangada/layouts"
+  regras_fifo="$(timeout 5 env XDG_STATE_HOME="$tmp/state_fifo_lua" JANGADA_PATH="$repo" \
+    "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_fifo_lua" "" "$tmp/popen_fifo" 2>"$tmp/err")"
+  rc_fifo=$?
+  conferir "layouts.lua com layouts/ sendo FIFO termina sem travar" [ "$rc_fifo" -eq 0 ]
+  conferir "layouts.lua com layouts/ sendo FIFO não gera regra" [ -z "$regras_fifo" ]
+  conferir "layouts.lua com layouts/ sendo FIFO faz 0 chamadas a io.popen" \
+    [ "$(cat "$tmp/popen_fifo")" = "0" ]
 
-mkdir -p "$tmp/externo_lua" "$tmp/state_link_lua/jangada"
-printf 'scrolling\n' >"$tmp/externo_lua/1"
-ln -s "$tmp/externo_lua" "$tmp/state_link_lua/jangada/layouts"
-regras_link_lua="$(timeout 5 env XDG_STATE_HOME="$tmp/state_link_lua" JANGADA_PATH="$repo" \
-  "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_link_lua" 2>"$tmp/err")"
-rc_link_lua=$?
-conferir "layouts.lua com layouts/ sendo link simbólico termina sem erro" [ "$rc_link_lua" -eq 0 ]
-conferir "layouts.lua com layouts/ sendo link simbólico não gera regra" [ -z "$regras_link_lua" ]
+  mkdir -p "$tmp/externo_lua" "$tmp/state_link_lua/jangada"
+  printf 'scrolling\n' >"$tmp/externo_lua/1"
+  ln -s "$tmp/externo_lua" "$tmp/state_link_lua/jangada/layouts"
+  regras_link_lua="$(timeout 5 env XDG_STATE_HOME="$tmp/state_link_lua" JANGADA_PATH="$repo" \
+    "$lua_bin" "$tmp/inspecionar.lua" "$repo" "$tmp/cfg" "$tmp/state_link_lua" 2>"$tmp/err")"
+  rc_link_lua=$?
+  conferir "layouts.lua com layouts/ sendo link simbólico termina sem erro" [ "$rc_link_lua" -eq 0 ]
+  conferir "layouts.lua com layouts/ sendo link simbólico não gera regra" [ -z "$regras_link_lua" ]
 
-# 2b. JANGADA_PATH contendo $, crase e espaço em layouts.lua e atalhos.lua não executa injeção.
-# shellcheck disable=SC2016
-dir_inj="$tmp/repo \$(touch $tmp/pwn_dolar) \`touch $tmp/pwn_crase\` espaco"
-mkdir -p "$dir_inj/bin" "$dir_inj/default" "$dir_inj/install"
-cp -a "$repo/config" "$dir_inj/config"
-cp -a "$repo/hyprland" "$dir_inj/hyprland"
-ln -s ../hyprland "$dir_inj/default/hypr"
-cp -a "$repo/bin/jangada-layout" "$repo/bin/jangada-shell-config" "$dir_inj/bin/"
-cp -a "$repo/install/lib.sh" "$dir_inj/install/lib.sh"
+  # 2b. JANGADA_PATH contendo $, crase e espaço em layouts.lua e atalhos.lua não executa injeção.
+  # shellcheck disable=SC2016
+  dir_inj="$tmp/repo \$(touch $tmp/pwn_dolar) \`touch $tmp/pwn_crase\` espaco"
+  mkdir -p "$dir_inj/bin" "$dir_inj/default" "$dir_inj/install"
+  cp -a "$repo/config" "$dir_inj/config"
+  cp -a "$repo/hyprland" "$dir_inj/hyprland"
+  ln -s ../hyprland "$dir_inj/default/hypr"
+  cp -a "$repo/bin/jangada-layout" "$repo/bin/jangada-shell-config" "$dir_inj/bin/"
+  cp -a "$repo/install/lib.sh" "$dir_inj/install/lib.sh"
 
-regras_inj="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$dir_inj" \
-  "$lua_bin" "$tmp/inspecionar.lua" "$dir_inj" "$tmp/cfg" "$tmp/state_salvo" "$tmp/bind_layout" 2>/dev/null)"
-conferir "layouts.lua funciona com JANGADA_PATH contendo \$, crase e espaço" \
-  [ "$regras_inj" = $'2 scrolling\n5 dwindle' ]
-conferir "layouts.lua não expande \$() nem crase em JANGADA_PATH" \
-  [ ! -e "$tmp/pwn_dolar" -a ! -e "$tmp/pwn_crase" ]
+  regras_inj="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$dir_inj" \
+    "$lua_bin" "$tmp/inspecionar.lua" "$dir_inj" "$tmp/cfg" "$tmp/state_salvo" "$tmp/bind_layout" 2>/dev/null)"
+  conferir "layouts.lua funciona com JANGADA_PATH contendo \$, crase e espaço" \
+    [ "$regras_inj" = $'2 scrolling\n5 dwindle' ]
+  conferir "layouts.lua não expande \$() nem crase em JANGADA_PATH" \
+    [ ! -e "$tmp/pwn_dolar" -a ! -e "$tmp/pwn_crase" ]
 
-cmd_bind="$(cat "$tmp/bind_layout")"
-saida_bind="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$dir_inj" \
-  sh -c "$cmd_bind --listar" 2>/dev/null)"
-conferir "atalho SUPER + L em atalhos.lua executa com \$, crase e espaço em JANGADA_PATH" \
-  [ "$saida_bind" = $'2 scrolling\n5 dwindle' ]
-conferir "atalho SUPER + L não expande \$() nem crase ao rodar no shell" \
-  [ ! -e "$tmp/pwn_dolar" -a ! -e "$tmp/pwn_crase" ]
+  cmd_bind="$(cat "$tmp/bind_layout")"
+  saida_bind="$(XDG_STATE_HOME="$tmp/state_salvo" JANGADA_PATH="$dir_inj" \
+    sh -c "$cmd_bind --listar" 2>/dev/null)"
+  conferir "atalho SUPER + L em atalhos.lua executa com \$, crase e espaço em JANGADA_PATH" \
+    [ "$saida_bind" = $'2 scrolling\n5 dwindle' ]
+  conferir "atalho SUPER + L não expande \$() nem crase ao rodar no shell" \
+    [ ! -e "$tmp/pwn_dolar" -a ! -e "$tmp/pwn_crase" ]
+else
+  echo "aviso: lua ausente; testes de carregamento Lua ignorados"
+fi
 
 # Helper para rodar bin/jangada-layout isolado.
 rodar_layout() {
