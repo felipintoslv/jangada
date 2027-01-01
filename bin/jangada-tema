@@ -243,7 +243,7 @@ if (( modo_paleta )); then
   plano="$(python3 "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
     "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
   if simulando; then
-    info "[simulação] jangada-tema paleta $2: prepararia e conferiria nove arquivos com Matugen em $JANGADA_ESTADO/tema"
+    info "[simulação] jangada-tema paleta $2: prepararia e conferiria dez arquivos com Matugen em $JANGADA_ESTADO/tema"
     while IFS= read -r arquivo; do
       info "[simulação] faria cópia do existente e substituiria $JANGADA_CONFIG/$arquivo"
     done <<<"$plano"
@@ -304,7 +304,7 @@ if (( modo_paleta )); then
     fi
   done <<<"$plano"
   recarregar
-  info "paleta $2 aplicada nos nove arquivos; papel de parede preservado"
+  info "paleta $2 aplicada nos dez arquivos; papel de parede preservado"
   info "SDDM: o dono precisa executar jangada-sddm aplicar"
   exit 0
 fi

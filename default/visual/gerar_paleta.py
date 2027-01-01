@@ -1,4 +1,4 @@
-"""Prepara os nove modelos do Matugen, sem publicar nem recarregar a interface."""
+"""Prepara os dez modelos do Matugen, sem publicar nem recarregar a interface."""
 import json
 import os
 from pathlib import Path
@@ -19,7 +19,7 @@ DESTINOS = {
     'hypr': 'hypr/cores.lua', 'waybar': 'waybar/cores.css', 'mako': 'mako/config',
     'fuzzel': 'fuzzel/fuzzel.ini', 'hyprlock': 'hyprlock/hyprlock.conf',
     'ghostty': 'ghostty/cores', 'alacritty': 'alacritty/cores.toml',
-    'sddm': 'sddm/theme.conf.user', 'fichas': 'fichas.json',
+    'yazi': 'yazi/theme.toml', 'sddm': 'sddm/theme.conf.user', 'fichas': 'fichas.json',
 }
 PAPEIS = {'surface', 'surface_container', 'on_surface', 'on_surface_variant', 'primary',
           'on_primary', 'primary_container', 'on_primary_container', 'tertiary', 'error',
@@ -49,7 +49,7 @@ def modelos():
     cfg = RAIZ / 'default/matugen/config.toml'
     entradas = tomllib.loads(cfg.read_text())['templates']
     if set(entradas) != set(DESTINOS):
-        raise ValueError(f'{cfg}: esperados os nove modelos do Jangada')
+        raise ValueError(f'{cfg}: esperados os dez modelos do Jangada')
     resultado = {}
     for nome, relativo in DESTINOS.items():
         entrada = entradas[nome]

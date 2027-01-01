@@ -88,6 +88,9 @@ export JANGADA_PATH JANGADA_CONFIG JANGADA_ESTADO JANGADA_SESSOES JANGADA_INTERF
   JANGADA_PAPEL_BLOQUEIO JANGADA_PAPEL_AJUSTE JANGADA_TEMA_ESQUEMA JANGADA_BARRA_POSICAO JANGADA_GPU \
   JANGADA_REPO JANGADA_CANAL JANGADA_LOCAL_MODELO JANGADA_LOCAL_CTX JANGADA_LOCAL_VRAM_MIN \
   JANGADA_OLLAMA_URL
+# Mantém o tema do Yazi sob $JANGADA_CONFIG sem sobrescrever valor já definido.
+YAZI_CONFIG_HOME="${YAZI_CONFIG_HOME:-$JANGADA_CONFIG/yazi}"
+export YAZI_CONFIG_HOME
 
 # Dispositivos DRM com saída de vídeo conectada, um por linha, em caminho
 # estável (/dev/dri/by-path, porque a numeração de /dev/dri/cardN muda entre

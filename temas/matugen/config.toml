@@ -35,6 +35,10 @@ output_path = "~/.config/jangada/ghostty/cores"
 input_path = "./modelos/alacritty.toml"
 output_path = "~/.config/jangada/alacritty/cores.toml"
 
+[templates.yazi]
+input_path = "./modelos/yazi.toml"
+output_path = "~/.config/jangada/yazi/theme.toml"
+
 [templates.sddm]
 input_path = "./modelos/sddm.conf"
 output_path = "~/.config/jangada/sddm/theme.conf.user"

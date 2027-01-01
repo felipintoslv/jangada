@@ -2,6 +2,10 @@
 
 hl.env("JANGADA_PATH", j.path)
 hl.env("JANGADA_CONFIG", j.config)
+local yazi_config_home = os.getenv("YAZI_CONFIG_HOME")
+if not yazi_config_home or yazi_config_home == "" then
+  hl.env("YAZI_CONFIG_HOME", j.config .. "/yazi")
+end
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 
