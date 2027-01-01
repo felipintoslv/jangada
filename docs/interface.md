@@ -18,9 +18,14 @@ barra, a atualização tira o botão quando a definição é a que o jangada ou
 o próprio Catamarã punham; uma definição pessoal diferente fica, com aviso.
 Os números de consumo e revisão saem no comando `jangada-indicadores` do Core.
 
+O menu central e o botão dele na barra foram retirados. `SUPER + Esc` abre o
+menu de energia e `SUPER + V`, o histórico da área de transferência. Na cópia
+pessoal da barra, a atualização tira o botão só quando a definição é a padrão;
+uma definição pessoal fica, com aviso.
+
 Sem uso, a sessão bloqueia aos 5 minutos, apaga a tela aos 10 e suspende aos
 30 só na bateria; na tomada ou em máquina sem bateria, a suspensão fica
-disponível no menu (`SUPER + Esc`).
+disponível no menu de energia (`SUPER + Esc`).
 
 O `jangada-bloquear` só considera a tela já bloqueada se o compositor confirmar
 e houver hyprlock vivo do usuário no mesmo espaço de montagem; na dúvida, abre outro.
@@ -154,7 +159,7 @@ o desfoque; vídeos embutidos numa página não são detectados automaticamente.
 
 `jangada-sddm aplicar` instala o tema `jangada` em `/usr/share/sddm/themes/jangada` e faz o SDDM ler as sessões de `/usr/local/share/jangada/sessoes`, que só contém o jangada. Os arquivos de sessão dos outros pacotes (Hyprland, niri, Plasma) não são movidos nem apagados; `jangada-sddm restaurar` remove `/etc/sddm.conf.d/zz-jangada.conf` e todas voltam a aparecer. O prefixo `zz-` faz o arquivo ser lido depois do `kde_settings.conf`, que de outro modo imporia o tema escolhido no Plasma.
 
-O tema imita o menu do `SUPER + Esc`: caixa centralizada com as mesmas medidas do fuzzel, linhas `usuário >` e `senha >` e a lista **Entrar**, **Suspender**, **Reiniciar** e **Desligar**. Setas escolhem a ação e Enter executa; digitar a senha volta a seleção para Entrar. As cores vêm de um modelo próprio do matugen (`default/matugen/modelos/sddm.conf`, gerado em `~/.config/jangada/sddm/theme.conf.user`), com os mesmos papéis de cor do fuzzel, e o fundo é o papel de parede atual, copiados no momento do `aplicar`. O SDDM fica numa pasta do sistema, então o `jangada-tema` não consegue atualizá-lo sozinho: quando as cores ou o papel de parede mudam, ele avisa que é preciso rodar `jangada-sddm aplicar` de novo. `jangada-sddm testar` abre o tema numa janela, sem alterar o sistema.
+O tema imita o menu de energia (`SUPER + Esc`): caixa centralizada com as mesmas medidas do fuzzel, linhas `usuário >` e `senha >` e a lista **Entrar**, **Suspender**, **Reiniciar** e **Desligar**. Setas escolhem a ação e Enter executa; digitar a senha volta a seleção para Entrar. As cores vêm de um modelo próprio do matugen (`default/matugen/modelos/sddm.conf`, gerado em `~/.config/jangada/sddm/theme.conf.user`), com os mesmos papéis de cor do fuzzel, e o fundo é o papel de parede atual, copiados no momento do `aplicar`. O SDDM fica numa pasta do sistema, então o `jangada-tema` não consegue atualizá-lo sozinho: quando as cores ou o papel de parede mudam, ele avisa que é preciso rodar `jangada-sddm aplicar` de novo. `jangada-sddm testar` abre o tema numa janela, sem alterar o sistema.
 
 A instalação pergunta se deve aplicar a exclusividade; a resposta padrão é não.
 
@@ -198,7 +203,8 @@ repositório, se ele faltar). As sessões `hyprland` e `hyprland-uwsm` não rece
 | `SUPER + CTRL + A` | painel de agentes (workspace especial) |
 | `SUPER + N` | próximo agente que espera resposta; repetir percorre a fila |
 | `SUPER + SHIFT + N` | volta ao agente focado antes do atual |
-| `SUPER + Esc` | menu jangada |
+| `SUPER + Esc` | menu de energia: perfil, bateria, bloquear, suspender, sair, reiniciar e desligar |
+| `SUPER + V` | histórico da área de transferência |
 | `SUPER + SHIFT + M` | mostra ou esconde o [miniplayer](#miniplayer) |
 | `SUPER + CTRL + R` | recarregar e mostrar erros de configuração |
 | `SUPER + /` | mostra todos os atalhos ativos, pesquisáveis |
@@ -474,7 +480,7 @@ JANGADA_PATH="$PWD" bin/jangada-tarefas --simular
 
 ### Central única
 
-`SUPER+A` e **Nova tarefa** no menu abrem o formulário da central de tarefas.
+`SUPER+A` e o botão **Nova tarefa** da Central abrem o formulário de tarefas.
 Os atalhos de acompanhamento e os cliques da barra usam essa mesma central.
 O formulário oferece Claude e Codex como agentes principais e os perfis
 configurados: `claude-codex`, `codex-claude` e os pessoais. A escolha do perfil preserva

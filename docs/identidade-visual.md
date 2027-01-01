@@ -48,7 +48,7 @@ Os três arquivos de `default/logo/` são a logo oficial e não mudam.
 
 | Arquivo | Uso |
 | --- | --- |
-| `jangada-symbolic.svg` | Cabeçalho das janelas, com 40 x 40 px e recolorido com a primária. A barra usa o mesmo arquivo. |
+| `jangada-symbolic.svg` | Cabeçalho das janelas, com 40 x 40 px e recolorido com a primária. |
 | `jangada.png` | Onde só cabe imagem fixa, como documentação. A cor é a do arquivo. |
 | `jangada.txt` | Terminal, pelo `jangada-logo`. |
 
@@ -103,7 +103,7 @@ fixas em todos os temas; as outras seguem o tema.
 
 | Cor | Origem | Função |
 | --- | --- | --- |
-| Primária | tema | Marca, área de trabalho ativa, passagem do mouse nas áreas, borda da janela ativa e das notificações comuns. |
+| Primária | tema | Área de trabalho ativa, passagem do mouse nas áreas, borda da janela ativa e das notificações comuns. |
 | `atividade` `#B9A8FF` | fixa | Agente trabalhando, borda das janelas de agente e aviso de agente. |
 | `atencao` | tema (`tertiary`) | Agente aguardando resposta, área urgente, avisos de bateria e disco, microfone mudo, privacidade, atualização pendente e inibidor. |
 | `falha` `#FF7168` | fixa | Agente com erro ou interrompido, temperatura, bateria e disco críticos e serviço com falha. |
