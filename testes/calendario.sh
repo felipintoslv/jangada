@@ -507,16 +507,20 @@ except cal.ErroSincronizacao as e:
 else:
     raise AssertionError("calendario.url 0644 deveria ter sido recusado")
 
-# Em 0600, mas sem ocultar em JANGADA_ISOLAR_OCULTAR_EXTRA, lê a URL e emite aviso em stderr.
+# Em 0600, lê a URL e avisa em toda leitura que ela segue visível a agentes isolados.
+AVISO_EXPOSTA = "calendario.url continua visível a agentes isolados"
 os.chmod(cal.URL_FILE, 0o600)
-stderr_aviso = io.StringIO()
-with contextlib.redirect_stderr(stderr_aviso):
-    url_lida = cal.ler_url_ics()
-assert url_lida == URL_SECRETA
-assert "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url" in stderr_aviso.getvalue(), stderr_aviso.getvalue()
-assert SEGREDO not in stderr_aviso.getvalue()
+for _ in range(2):
+    stdout_aviso = io.StringIO()
+    stderr_aviso = io.StringIO()
+    with contextlib.redirect_stdout(stdout_aviso), contextlib.redirect_stderr(stderr_aviso):
+        url_lida = cal.ler_url_ics()
+    assert url_lida == URL_SECRETA
+    assert AVISO_EXPOSTA in stderr_aviso.getvalue(), stderr_aviso.getvalue()
+    assert SEGREDO not in stderr_aviso.getvalue()
+    assert SEGREDO not in stdout_aviso.getvalue()
 
-# Comportamento de _ocultar_url_configurado alinhado ao jangada-config e jangada-isolar.
+# Nenhum valor de OCULTAR(_EXTRA), no ambiente ou no jangada.conf, suprime o aviso.
 casa_ocultar = os.path.join(tmp, "casa_ocultar")
 cfg_ocultar = os.path.join(casa_ocultar, ".config", "jangada")
 os.makedirs(cfg_ocultar, exist_ok=True)
@@ -532,66 +536,37 @@ orig_url_file = cal.URL_FILE
 os.environ["HOME"] = casa_ocultar
 cal.CONFIG_DIR = cfg_ocultar
 cal.URL_FILE = url_ocultar
-try:
-    # Casos que DEVEM emitir aviso (falsos positivos rejeitados).
-    casos_exigem_aviso = [
-        'JANGADA_ISOLAR_OCULTAR_EXTRA=".config/jangada/calendario.url"\n',
-        "JANGADA_ISOLAR_OCULTAR_EXTRA='.config/jangada/calendario.url'\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url # agenda\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo .config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:~/.config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:$HOME/.config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA =.config/jangada/calendario.url\n",
-        " JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada2\n",
-    ]
-    for conteudo_conf in casos_exigem_aviso:
-        os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
-        os.environ.pop("JANGADA_ISOLAR_OCULTAR", None)
-        with open(conf_ocultar, "w", encoding="utf-8") as f:
-            f.write(conteudo_conf)
-        avisos_caso = []
+
+def conferir_aviso(caso):
+    avisos_caso = []
+    saida = io.StringIO()
+    erro = io.StringIO()
+    with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erro):
         assert cal.ler_url_ics(ao_avisar=avisos_caso.append) == URL_SECRETA
-        assert any("JANGADA_ISOLAR_OCULTAR_EXTRA" in a for a in avisos_caso), (conteudo_conf, avisos_caso)
+    assert len(avisos_caso) == 1 and AVISO_EXPOSTA in avisos_caso[0], (caso, avisos_caso)
+    for texto in (avisos_caso[0], saida.getvalue(), erro.getvalue()):
+        assert SEGREDO not in texto, caso
 
-    # jangada.conf tem precedência sobre os.environ (inclusive quando vazio ou diferente).
-    os.environ["JANGADA_ISOLAR_OCULTAR_EXTRA"] = ".config/jangada/calendario.url"
-    for conteudo_conf in (
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/outro\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=\n",
-    ):
-        with open(conf_ocultar, "w", encoding="utf-8") as f:
-            f.write(conteudo_conf)
-        avisos_prec = []
-        assert cal.ler_url_ics(ao_avisar=avisos_prec.append) == URL_SECRETA
-        assert any("JANGADA_ISOLAR_OCULTAR_EXTRA" in a for a in avisos_prec), (conteudo_conf, avisos_prec)
-
-    # Inverso: env divergente, mas jangada.conf cobre a URL -> sem aviso.
-    os.environ["JANGADA_ISOLAR_OCULTAR_EXTRA"] = ".config/outro"
-    with open(conf_ocultar, "w", encoding="utf-8") as f:
-        f.write("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n")
-    avisos_conf_vence = []
-    assert cal.ler_url_ics(ao_avisar=avisos_conf_vence.append) == URL_SECRETA
-    assert not avisos_conf_vence, avisos_conf_vence
-    os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
-
-    # Casos válidos (item exato, pasta pai, ~ e $HOME no início, múltiplos separados por ":"): sem aviso.
-    casos_validos = [
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada\n",
-        "JANGADA_ISOLAR_OCULTAR=.config\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/calendario.url\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=$HOME/.config/jangada\n",
-        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:.config/jangada/calendario.url\n",
-        f"JANGADA_ISOLAR_OCULTAR_EXTRA={url_ocultar}\n",
-        "# comentário no início\nJANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url   \n",
+try:
+    alvos = [
+        ".config/jangada/calendario.url",
+        ".config/jangada",
+        ".config",
+        "~/.config/jangada/calendario.url",
+        "$HOME/.config/jangada",
+        url_ocultar,
     ]
-    for conteudo_conf in casos_validos:
-        with open(conf_ocultar, "w", encoding="utf-8") as f:
-            f.write(conteudo_conf)
-        avisos_ok = []
-        assert cal.ler_url_ics(ao_avisar=avisos_ok.append) == URL_SECRETA
-        assert not avisos_ok, (conteudo_conf, avisos_ok)
+    for chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
+        for alvo_oculto in alvos:
+            os.environ[chave] = alvo_oculto
+            if os.path.exists(conf_ocultar):
+                os.unlink(conf_ocultar)
+            conferir_aviso((chave, alvo_oculto, "ambiente"))
+            os.environ.pop(chave)
+            for fim in ("\n", ""):
+                with open(conf_ocultar, "w", encoding="utf-8") as f:
+                    f.write(f"{chave}={alvo_oculto}{fim}")
+                conferir_aviso((chave, alvo_oculto, "jangada.conf", fim))
 finally:
     os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
     os.environ.pop("JANGADA_ISOLAR_OCULTAR", None)
@@ -658,7 +633,7 @@ with contextlib.redirect_stdout(stdout_cap), contextlib.redirect_stderr(stderr_c
     )
 
 assert total == 2, (total, ext)
-assert any("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url" in a for a in avisos), avisos
+assert any(AVISO_EXPOSTA in a for a in avisos), avisos
 assert SEGREDO not in " ".join(avisos)
 assert SEGREDO not in stdout_cap.getvalue()
 assert SEGREDO not in stderr_cap.getvalue()
