@@ -84,12 +84,14 @@ use `componentes` quando essa interface antiga não estiver disponível.
 Antes de alterar arquivos, leia o guia do assunto da tarefa e as regras do
 [AGENTS.md](AGENTS.md). Para desenvolver, rode `testes/verificar.sh` e
 `jangada-validar`; veja as condições em [boas práticas](docs/boas-praticas.md).
+O [índice da documentação](docs/README.md) lista todos os documentos.
 
 | Assunto | Documento |
 |---|---|
 | Instalação, GPU, várias máquinas e assinatura | [Instalação e uso](docs/instalacao-e-uso.md) |
 | Comandos disponíveis | [Comandos](docs/comandos.md) |
-| Interface, temas, login, atalhos e Central de Tarefas | [Interface](docs/interface.md) |
+| Interface, cores, terminal, login e atalhos | [Interface](docs/interface.md) |
+| Central de Tarefas: tarefas, coordenadores e cotas | [Central de tarefas](docs/central-de-tarefas.md) |
 | Abas e botões da Central: real, simulado ou ausente | [O que funciona na Central](docs/central-o-que-funciona.md) |
 | Abertura, revisão, encerramento, worktrees e skills | [Ciclo da tarefa](docs/ciclo-da-tarefa.md) |
 | Permissões, credenciais e modelo de ameaça | [Isolamento](docs/isolamento.md) |
@@ -100,6 +102,9 @@ Antes de alterar arquivos, leia o guia do assunto da tarefa e as regras do
 | Indicadores pelo comando e diagnóstico do sistema | [Comandos](docs/comandos.md) e [Vigia](docs/vigia/README.md) |
 | Campos e limites dos registros | [Registros](docs/registros.md) |
 | Código, testes, textos e commits | [Boas práticas](docs/boas-praticas.md) |
+| Música: miniplayer, indicador na barra e taxas de som | [Miniplayer](docs/miniplayer.md) |
+| Cores, estados e componentes das janelas | [Identidade visual](docs/identidade-visual.md) |
+| Papéis de parede, bloqueio e login | [Papéis de parede](docs/papeis-de-parede.md) |
 | Transparência e desfoque | [Vidro fosco](docs/vidro-fosco.md) |
 | Teclado da bandeja e escalas | [Teclado na Waybar](docs/teclado-waybar.md) |
 | Estudos, auditorias e planos encerrados | [Histórico](docs/historico/README.md) |
