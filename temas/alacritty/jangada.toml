@@ -2,19 +2,38 @@
 # As cores vêm do jangada-tema; enquanto o arquivo não existe, o Alacritty
 # pula a importação e usa as cores próprias.
 
+[env]
+TERM = "xterm-256color"
+
 [general]
 import = ["~/.config/jangada/alacritty/cores.toml"]
 
+[terminal]
+# Apenas escrita na área de transferência: CopyPaste abriria leitura do host
+# por escape OSC 52 em janelas com conteúdo ou agentes possivelmente hostis.
+osc52 = "OnlyCopy"
+
 [font]
+normal = { family = "JetBrainsMono Nerd Font", style = "Regular" }
+bold = { family = "JetBrainsMono Nerd Font", style = "Bold" }
+italic = { family = "JetBrainsMono Nerd Font", style = "Italic" }
 size = 12.0
-normal = { family = "JetBrainsMono Nerd Font" }
 
 [window]
-padding = { x = 14, y = 12 }
+padding = { x = 14, y = 14 }
 dynamic_padding = true
+decorations = "None"
 
 [cursor]
 style = { shape = "Block" }
 
 [mouse]
 hide_when_typing = true
+
+[keyboard]
+bindings = [
+  { key = "Insert", mods = "Shift", action = "Paste" },
+  { key = "Insert", mods = "Control", action = "Copy" },
+  { key = "Return", mods = "Shift", chars = "\u001B[13;2u" },
+  { key = "Return", mods = "Alt|Shift", chars = "\u001B[13;4u" },
+]
