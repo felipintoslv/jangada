@@ -1,6 +1,6 @@
--- Layouts salvos por workspace (dwindle ou scrolling). A leitura passa pelo
--- comando jangada-layout --listar; nunca abre, executa nem carrega arquivo
--- direto da pasta gravável de estado (regra 10).
+-- Layouts salvos por workspace (dwindle ou scrolling). Só verifica se a pasta
+-- de estado existe; o conteúdo é lido pelo comando jangada-layout --listar,
+-- sem executar nem carregar arquivos da pasta gravável de estado (regra 10).
 
 local state_home = os.getenv("XDG_STATE_HOME")
 if state_home == nil or state_home == "" then
@@ -15,6 +15,13 @@ end
 if type(j.bin) ~= "string" or j.bin == "" or j.bin:find("\0", 1, true) then
   return
 end
+
+-- O "/." exige diretório: um FIFO no lugar da pasta falha com ENOTDIR sem travar.
+local pasta = io.open(state_home .. "/jangada/layouts/.", "r")
+if not pasta then
+  return
+end
+pasta:close()
 
 local function aspas_sh(s)
   return "'" .. s:gsub("'", "'\\''") .. "'"
