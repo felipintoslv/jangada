@@ -6,6 +6,7 @@
 #   jangada-calendario add [data] "evento"   adiciona um compromisso (ex: add amanhã "14h Reunião")
 #   jangada-calendario listar                lista os compromissos agendados
 #   jangada-calendario importar arquivo.ics  importa eventos de um arquivo iCalendar
+#   jangada-calendario sincronizar           sincroniza eventos da URL em calendario.url
 set -euo pipefail
 # shellcheck source=bin/jangada-shell-config
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
@@ -19,19 +20,29 @@ import subprocess
 import datetime
 import calendar
 import contextlib
+import errno
 import fcntl
+import http.client
+import ipaddress
+import socket
+import ssl
+import stat
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # O Qt só é necessário para a janela. Sem ele, os subcomandos de linha de
-# comando (add, listar, importar) continuam funcionando e dá para testá-los.
+# comando (add, listar, importar, sincronizar) continuam funcionando e dá para testá-los.
 try:
     from PyQt6.QtWidgets import (
         QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
         QPushButton, QLineEdit, QListWidget, QListWidgetItem,
-        QGridLayout, QFrame, QScrollArea, QMessageBox
+        QGridLayout, QFrame, QMessageBox
     )
-    from PyQt6.QtCore import Qt, QDate, QSize
-    from PyQt6.QtGui import QFont, QColor, QPalette, QKeyEvent
+    from PyQt6.QtCore import Qt, QThread, pyqtSignal
+    from PyQt6.QtGui import QColor, QKeyEvent
     TEM_QT = True
 except ImportError:
     TEM_QT = False
@@ -42,10 +53,48 @@ CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
     "jangada",
 )
+ESTADO_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "jangada",
+)
+URL_FILE = os.path.join(CONFIG_DIR, "calendario.url")
 EVENTOS_FILE = os.path.join(CONFIG_DIR, "eventos.json")
 TRAVA_FILE = os.path.join(CONFIG_DIR, ".eventos.json.trava")
+CACHE_FILE = os.path.join(ESTADO_DIR, "calendario-cache.json")
+CACHE_TRAVA_FILE = os.path.join(ESTADO_DIR, ".calendario-cache.json.trava")
 
-# Avisos (arquivo corrompido posto de lado) que a janela ainda não mostrou.
+MAX_URL_BYTES = 4096
+MAX_CORES_BYTES = 256 * 1024
+MAX_CONF_BYTES = 64 * 1024
+MAX_ICS_BYTES = 5 * 1024 * 1024
+MAX_EVENTOS_BYTES = 10 * 1024 * 1024
+MAX_EVENTOS_ICS = 5000
+MAX_TITULO_CHARS = 200
+MAX_REDIRECIONAMENTOS = 3
+TIMEOUT_REDE = 15
+
+_REDE_IPV6_UNICAST_GLOBAL = ipaddress.IPv6Network("2000::/3")
+_REDES_NAT64 = (
+    ipaddress.IPv6Network("64:ff9b::/96"),
+    ipaddress.IPv6Network("64:ff9b:1::/48"),
+)
+
+# Remove sequências ANSI (OSC, DCS/SOS/PM/APC, CSI e ESC) antes dos controles isolados.
+_RE_ANSI = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+    r"|\x9d[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\)?"
+    r"|\x1b[PX^_][^\x1b]*(?:\x1b\\)?"
+    r"|[\x90\x98\x9e\x9f][^\x9c\x1b]*(?:\x9c|\x1b\\)?"
+    r"|\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+    r"|\x1b[ -/]*[@-~]"
+)
+_RE_CONTROLES = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
+_RE_DATA_CHAVE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# Avisos (arquivo corrompido posto de lado, permissão ampla) que a janela ainda não mostrou.
 AVISOS_PENDENTES = []
 CORES_FILE = os.path.join(CONFIG_DIR, "waybar/cores.css")
 
@@ -69,42 +118,102 @@ def carregar_cores():
         "atencao": "#cec0e8",
         "borda": "#262b32",
     }
-    if os.path.exists(CORES_FILE):
-        try:
-            with open(CORES_FILE, "r", encoding="utf-8") as f:
-                for linha in f:
-                    m = re.search(r"@define-color\s+([a-zA-Z0-9_]+)\s+(#[0-9a-fA-F]+);", linha)
-                    if m:
-                        cores[m.group(1)] = m.group(2)
-        except Exception:
-            pass
+    try:
+        bruto, _ = _ler_bytes_seguro(CORES_FILE, MAX_CORES_BYTES)
+        texto = bruto.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return cores
+    for linha in texto.splitlines():
+        m = re.search(r"@define-color\s+([a-zA-Z0-9_]+)\s+(#[0-9a-fA-F]+);", linha)
+        if m:
+            cores[m.group(1)] = m.group(2)
     return cores
 
 class ErroEventos(Exception):
-    """Falha ao ler ou gravar o arquivo de eventos; nada foi gravado."""
+    """Falha ao ler ou gravar arquivos de eventos; nada foi gravado."""
+
+class ErroSincronizacao(Exception):
+    """Falha ao ler a URL ou sincronizar a agenda externa."""
 
 def avisar(mensagem):
     print(f"jangada-calendario: {mensagem}", file=sys.stderr)
     AVISOS_PENDENTES.append(mensagem)
 
-@contextlib.contextmanager
-def trava_eventos():
-    """Trava exclusiva entre processos para ler, alterar e gravar os eventos.
+def _abrir_leitura_segura(caminho, max_bytes=None):
+    """Abre arquivo regular sem seguir link simbólico e sem bloquear em FIFO."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(caminho, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "não é arquivo regular")
+        if max_bytes is not None and st.st_size > max_bytes:
+            raise OSError(errno.EFBIG, "arquivo excede o limite permitido")
+        return fd, st
+    except BaseException:
+        os.close(fd)
+        raise
 
-    O arquivo de trava fica na mesma pasta e é aberto sem seguir link
-    simbólico, para ninguém apontar a trava para outro arquivo.
-    """
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+def _ler_bytes_seguro(caminho, max_bytes):
+    fd, st = _abrir_leitura_segura(caminho, max_bytes=max_bytes)
     try:
-        fd = os.open(TRAVA_FILE, flags, 0o600)
+        f = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        partes = []
+        total = 0
+        while True:
+            bloco = f.read(min(65536, max_bytes - total + 1))
+            if not bloco:
+                break
+            total += len(bloco)
+            if total > max_bytes:
+                raise OSError(errno.EFBIG, "arquivo excede o limite permitido")
+            partes.append(bloco)
+        return b"".join(partes), st
+
+@contextlib.contextmanager
+def trava_arquivo(pasta, caminho_trava):
+    """Trava exclusiva entre processos sem seguir link simbólico nem bloquear em FIFO."""
+    os.makedirs(pasta, exist_ok=True)
+    flags = (
+        os.O_RDWR
+        | os.O_CREAT
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(caminho_trava, flags, 0o600)
     except OSError as e:
-        raise ErroEventos(f"não consegui abrir a trava {TRAVA_FILE}: {e}") from e
+        raise ErroEventos(f"não consegui abrir a trava {caminho_trava}: {e}") from e
     try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ErroEventos(f"a trava {caminho_trava} não é um arquivo regular")
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)  # fechar o descritor solta a trava
+
+@contextlib.contextmanager
+def trava_eventos():
+    """Trava exclusiva entre processos para ler, alterar e gravar os eventos."""
+    with trava_arquivo(CONFIG_DIR, TRAVA_FILE):
+        yield
+
+@contextlib.contextmanager
+def trava_cache():
+    """Trava exclusiva entre processos para ler e gravar o cache da agenda externa."""
+    with trava_arquivo(ESTADO_DIR, CACHE_TRAVA_FILE):
+        yield
 
 def formato_valido(dados):
     """Os eventos são um objeto {"aaaa-mm-dd": ["texto", ...]}."""
@@ -138,17 +247,18 @@ def por_de_lado(motivo):
 def _carregar_travado():
     """Lê os eventos; quem chama já segura a trava."""
     try:
-        with open(EVENTOS_FILE, "r", encoding="utf-8") as f:
-            dados = json.load(f)
+        bruto, _ = _ler_bytes_seguro(EVENTOS_FILE, MAX_EVENTOS_BYTES)
     except FileNotFoundError:
         return {}
+    except OSError as e:
+        # Permissão negada, link simbólico, FIFO ou pasta no lugar do arquivo:
+        # não é corrupção, e gravar por cima apagaria os dados; então para aqui.
+        raise ErroEventos(f"não consegui ler {EVENTOS_FILE}: {e}") from e
+    try:
+        dados = json.loads(bruto.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         por_de_lado(f"JSON inválido: {e}")
         return {}
-    except OSError as e:
-        # Permissão negada, pasta no lugar do arquivo etc.: não é corrupção,
-        # e gravar por cima apagaria os dados; então para aqui.
-        raise ErroEventos(f"não consegui ler {EVENTOS_FILE}: {e}") from e
     if not formato_valido(dados):
         por_de_lado("formato inesperado")
         return {}
@@ -158,34 +268,39 @@ def carregar_eventos():
     with trava_eventos():
         return _carregar_travado()
 
+def _gravar_json_atomico(pasta, destino, prefixo, dados):
+    """Grava JSON de forma atômica com permissão 0600, fsync e os.replace."""
+    os.makedirs(pasta, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=pasta, prefix=prefixo, suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, destino)
+    except BaseException as e:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        if isinstance(e, OSError):
+            raise ErroEventos(f"não consegui gravar {destino}: {e}") from e
+        raise
+    # Garante que a troca de nome também chegou ao disco.
+    with contextlib.suppress(OSError):
+        dfd = os.open(pasta, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+
 def salvar_eventos(eventos):
     """Grava de forma atômica: temporário na mesma pasta, fsync e os.replace.
 
     Uma queda no meio deixa o arquivo antigo inteiro, nunca um pela metade.
     Quem chama já segura a trava (use alterar_eventos).
     """
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, prefix=".eventos.json.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(eventos, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, EVENTOS_FILE)
-    except BaseException as e:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        if isinstance(e, OSError):
-            raise ErroEventos(f"não consegui gravar {EVENTOS_FILE}: {e}") from e
-        raise
-    # Garante que a troca de nome também chegou ao disco.
-    with contextlib.suppress(OSError):
-        dfd = os.open(CONFIG_DIR, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+    _gravar_json_atomico(CONFIG_DIR, EVENTOS_FILE, ".eventos.json.", eventos)
 
 def alterar_eventos(mudanca):
     """Aplica uma alteração sem perder as de outros processos.
@@ -200,6 +315,519 @@ def alterar_eventos(mudanca):
         if mudanca(eventos) is not False:
             salvar_eventos(eventos)
         return eventos
+
+def carregar_cache():
+    """Lê o cache da agenda externa sem criar pasta nem arquivo quando ausente."""
+    if not os.path.lexists(CACHE_FILE):
+        return {}
+    with trava_cache():
+        try:
+            bruto, _ = _ler_bytes_seguro(CACHE_FILE, MAX_EVENTOS_BYTES)
+        except FileNotFoundError:
+            return {}
+        except OSError as e:
+            raise ErroEventos(f"não consegui ler o cache da agenda {CACHE_FILE}: {e}") from e
+        try:
+            dados = json.loads(bruto.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            avisar("o cache da agenda externa estava ilegível e foi ignorado; sincronize novamente.")
+            return {}
+        if not formato_valido(dados):
+            avisar("o cache da agenda externa tem formato inválido e foi ignorado; sincronize novamente.")
+            return {}
+        limpos = {}
+        for chave, lista in dados.items():
+            if not _RE_DATA_CHAVE.match(chave):
+                continue
+            itens = []
+            for item in lista:
+                texto = sanitizar_texto_evento(item)
+                if texto:
+                    itens.append(texto)
+            if itens:
+                limpos[chave] = itens
+        return limpos
+
+def salvar_cache(eventos):
+    """Grava os eventos externos em calendario-cache.json sem tocar em eventos.json."""
+    with trava_cache():
+        _gravar_json_atomico(ESTADO_DIR, CACHE_FILE, ".calendario-cache.json.", eventos)
+
+def sanitizar_texto_evento(texto, limite=MAX_TITULO_CHARS):
+    """Remove ANSI/OSC/CSI, controles C0/DEL/C1 e controles bidirecionais Unicode."""
+    if not isinstance(texto, str):
+        return ""
+    limpo = _RE_ANSI.sub("", texto)
+    limpo = limpo.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    limpo = limpo.replace("\x85", " ").replace("\u2028", " ").replace("\u2029", " ")
+    limpo = _RE_CONTROLES.sub("", limpo)
+    limpo = re.sub(r" {2,}", " ", limpo).strip()
+    if len(limpo) > limite:
+        limpo = limpo[:limite].rstrip()
+    return limpo
+
+def desdobrar_ics(texto):
+    """Desdobra linhas conforme RFC 5545 (CRLF ou LF seguido de espaço ou tab)."""
+    return re.sub(r"\r?\n[ \t]", "", texto).splitlines()
+
+def _desescapar_texto_ics(valor):
+    def trocar(m):
+        ch = m.group(1)
+        if ch in ("n", "N"):
+            return " "
+        return ch
+    return re.sub(r"\\([\\,;nN])", trocar, valor)
+
+def _extrair_tzid(params):
+    for parte in params:
+        if "=" not in parte:
+            continue
+        chave, val = parte.split("=", 1)
+        if chave.strip().upper() == "TZID":
+            return val.strip().strip('"')
+    return None
+
+def _parsear_dtstart(params, valor):
+    val = valor.strip()
+    m_dt = re.match(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$", val)
+    if m_dt:
+        ano, mes, dia, hora, minuto, segundo = map(int, m_dt.groups()[:6])
+        eh_utc = m_dt.group(7) == "Z"
+        try:
+            dt = datetime.datetime(ano, mes, dia, hora, minuto, segundo)
+        except ValueError:
+            return None, None
+        if eh_utc:
+            dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone()
+        else:
+            tzid = _extrair_tzid(params)
+            if tzid:
+                try:
+                    dt = dt.replace(tzinfo=ZoneInfo(tzid)).astimezone()
+                except (ZoneInfoNotFoundError, ValueError, KeyError):
+                    pass
+        return dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")
+
+    m_data = re.match(r"^(\d{4})(\d{2})(\d{2})$", val)
+    if m_data:
+        ano, mes, dia = map(int, m_data.groups())
+        try:
+            dt = datetime.date(ano, mes, dia)
+        except ValueError:
+            return None, None
+        return dt.strftime("%Y-%m-%d"), None
+    return None, None
+
+def parsear_ics(texto, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS):
+    """Extrai pares (aaaa-mm-dd, titulo) sanitizados de um texto iCalendar."""
+    lidos = []
+    em_vevent = False
+    subnivel = 0
+    data_evento = None
+    hora_evento = None
+    resumo = None
+
+    for linha in desdobrar_ics(texto):
+        linha_limpa = linha.strip()
+        if not linha_limpa:
+            continue
+        upper = linha_limpa.upper()
+        if upper == "BEGIN:VEVENT" and not em_vevent:
+            em_vevent = True
+            subnivel = 0
+            data_evento = None
+            hora_evento = None
+            resumo = None
+            continue
+        if em_vevent:
+            if upper.startswith("BEGIN:"):
+                subnivel += 1
+                continue
+            if upper.startswith("END:"):
+                if subnivel > 0:
+                    subnivel -= 1
+                    continue
+                if upper == "END:VEVENT":
+                    if data_evento and resumo:
+                        titulo = resumo
+                        if hora_evento and not titulo.startswith(hora_evento):
+                            titulo = sanitizar_texto_evento(f"{hora_evento} {titulo}", limite=max_titulo)
+                        if titulo:
+                            lidos.append((data_evento, titulo))
+                            if len(lidos) >= max_eventos:
+                                break
+                    em_vevent = False
+                continue
+            if subnivel > 0:
+                continue
+            if ":" not in linha_limpa:
+                continue
+            prop, valor = linha_limpa.split(":", 1)
+            partes_prop = prop.split(";")
+            nome_prop = partes_prop[0].strip().upper()
+            if nome_prop == "DTSTART":
+                data_evento, hora_evento = _parsear_dtstart(partes_prop[1:], valor)
+            elif nome_prop == "SUMMARY":
+                resumo = sanitizar_texto_evento(_desescapar_texto_ics(valor), limite=max_titulo)
+    return lidos
+
+def _ocultar_url_configurado(caminho_url=None):
+    """Confere se calendario.url está listado em JANGADA_ISOLAR_OCULTAR(_EXTRA)."""
+    conf_valores = {}
+    conf_path = os.path.join(CONFIG_DIR, "jangada.conf")
+    try:
+        bruto, _ = _ler_bytes_seguro(conf_path, MAX_CONF_BYTES)
+        texto_conf = bruto.decode("utf-8", errors="replace")
+    except OSError:
+        texto_conf = ""
+    for linha in texto_conf.splitlines():
+        limpa = linha.strip()
+        if not limpa or limpa.startswith("#") or "=" not in limpa:
+            continue
+        chave, val = limpa.split("=", 1)
+        chave = chave.strip()
+        if chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
+            conf_valores[chave] = val.split("#", 1)[0].strip().strip('"').strip("'")
+
+    valores = []
+    for chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
+        if chave in os.environ:
+            val_efetivo = os.environ.get(chave, "")
+        else:
+            val_efetivo = conf_valores.get(chave, "")
+        if val_efetivo:
+            valores.append(val_efetivo)
+
+    home = os.path.expanduser("~").rstrip("/")
+    alvos_rel = {".config/jangada/calendario.url", ".config/jangada"}
+    alvo_abs = os.path.normpath(caminho_url or URL_FILE)
+    for bruto_val in valores:
+        for parte in re.split(r"[:\s]+", bruto_val):
+            item = parte.strip().strip('"').strip("'")
+            if not item:
+                continue
+            for pref in ("~/", "$HOME/", "${HOME}/", home + "/", "./"):
+                if item.startswith(pref):
+                    item = item[len(pref):]
+                    break
+            item_norm = item.rstrip("/")
+            if item_norm in alvos_rel:
+                return True
+            if os.path.isabs(parte) and os.path.normpath(parte) in (alvo_abs, os.path.dirname(alvo_abs)):
+                return True
+    return False
+
+def ler_url_ics(caminho=None, ao_avisar=None):
+    """Lê a URL .ics privada com O_NOFOLLOW/O_NONBLOCK, fstat e checagem de permissão."""
+    alvo = caminho or URL_FILE
+    notificar_aviso = ao_avisar or avisar
+    try:
+        bruto, st = _ler_bytes_seguro(alvo, MAX_URL_BYTES)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise ErroSincronizacao("calendario.url não pode ser um link simbólico.") from None
+        if e.errno == errno.EFBIG:
+            raise ErroSincronizacao("calendario.url excede o limite de 4 KiB.") from None
+        if e.errno == errno.EINVAL:
+            raise ErroSincronizacao("calendario.url deve ser um arquivo regular.") from None
+        raise ErroSincronizacao("não consegui ler calendario.url.") from None
+
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        raise ErroSincronizacao(
+            "calendario.url tem permissão para grupo ou outros; rode "
+            "chmod 600 ~/.config/jangada/calendario.url antes de sincronizar."
+        )
+
+    if not _ocultar_url_configurado(alvo):
+        notificar_aviso(
+            "calendario.url fica visível a agentes isolados; acrescente "
+            "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url no jangada.conf."
+        )
+
+    try:
+        texto = bruto.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ErroSincronizacao("calendario.url não contém texto UTF-8 válido.") from None
+
+    urls = []
+    for linha in texto.splitlines():
+        limpa = linha.strip(" \t")
+        if not limpa or limpa.startswith("#"):
+            continue
+        urls.append(limpa)
+
+    if not urls:
+        return None
+    if len(urls) > 1:
+        raise ErroSincronizacao("calendario.url deve conter apenas uma URL.")
+    return urls[0]
+
+def _ip_permitido(ip_str):
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    candidatos = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in rede for rede in _REDES_NAT64):
+            return False
+        if ip not in _REDE_IPV6_UNICAST_GLOBAL:
+            return False
+        if ip.ipv4_mapped is not None:
+            candidatos.append(ip.ipv4_mapped)
+        if ip.sixtofour is not None:
+            candidatos.append(ip.sixtofour)
+        if ip.teredo is not None:
+            candidatos.extend(ip.teredo)
+    for c in candidatos:
+        if (
+            not c.is_global
+            or c.is_private
+            or c.is_loopback
+            or c.is_link_local
+            or c.is_multicast
+            or c.is_reserved
+            or c.is_unspecified
+        ):
+            return False
+    return True
+
+def validar_url_ics(url, resolver=None):
+    """Valida esquema https, ausência de credenciais/controles e IPs públicos globais."""
+    if not isinstance(url, str) or not url or len(url) > MAX_URL_BYTES:
+        raise ErroSincronizacao("URL da agenda inválida.")
+    if any(ord(c) <= 0x20 or ord(c) >= 0x7F for c in url):
+        raise ErroSincronizacao("URL da agenda contém espaços, controles ou caracteres não ASCII.")
+
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        raise ErroSincronizacao("URL da agenda inválida.") from None
+    if parsed.scheme.lower() != "https":
+        raise ErroSincronizacao("a URL da agenda deve usar esquema https.")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ErroSincronizacao("a URL da agenda não pode conter credenciais na URL.")
+    if "\\" in parsed.netloc:
+        raise ErroSincronizacao("host inválido na URL da agenda.")
+
+    try:
+        porta = parsed.port
+    except ValueError:
+        raise ErroSincronizacao("porta inválida na URL da agenda.") from None
+    if porta is None:
+        porta = 443
+    elif not (1 <= porta <= 65535):
+        raise ErroSincronizacao("porta inválida na URL da agenda.")
+
+    host = parsed.hostname
+    if not host or "%" in host or "/" in host or "\\" in host:
+        raise ErroSincronizacao("host inválido na URL da agenda.")
+
+    try:
+        ip_literal = ipaddress.ip_address(host)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if not _ip_permitido(str(ip_literal)):
+            raise ErroSincronizacao("endereço de rede recusado pela política de segurança.")
+        return parsed, [str(ip_literal)]
+
+    if not re.match(r"^[A-Za-z0-9.-]+$", host) or ".." in host or host.startswith("."):
+        raise ErroSincronizacao("host inválido na URL da agenda.")
+
+    resolver_fn = resolver or socket.getaddrinfo
+    try:
+        infos = resolver_fn(host, porta, type=socket.SOCK_STREAM)
+    except OSError:
+        raise ErroSincronizacao("não foi possível resolver o servidor da agenda.") from None
+    if not infos:
+        raise ErroSincronizacao("o servidor da agenda não retornou endereços válidos.")
+
+    ips_validos = []
+    for info in infos:
+        sockaddr = info[4]
+        ip_str = sockaddr[0]
+        if "%" in ip_str or not _ip_permitido(ip_str):
+            raise ErroSincronizacao("endereço de rede recusado pela política de segurança.")
+        if ip_str not in ips_validos:
+            ips_validos.append(ip_str)
+    return parsed, ips_validos
+
+class _ConexaoHTTPSValidada(http.client.HTTPSConnection):
+    """Conecta diretamente aos IPs já validados, preservando SNI e validação TLS."""
+    def __init__(self, host, port=None, ips_permitidos=None, **kwargs):
+        super().__init__(host, port=port, **kwargs)
+        self._ips_permitidos = ips_permitidos or []
+
+    def connect(self):
+        ips = self._ips_permitidos
+        if not ips:
+            raise ErroSincronizacao("endereço de rede não validado.")
+        ultimo_erro = None
+        sock = None
+        for ip in ips:
+            try:
+                sock = socket.create_connection((ip, self.port), self.timeout, self.source_address)
+                break
+            except OSError as e:
+                ultimo_erro = e
+        if sock is None:
+            raise ultimo_erro or OSError("falha ao conectar")
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+class _HandlerHTTPSValidado(urllib.request.HTTPSHandler):
+    def __init__(self, contexto_ssl, ips_por_req, resolver=None):
+        super().__init__(context=contexto_ssl)
+        self._ips_por_req = ips_por_req
+        self._resolver = resolver
+
+    def https_open(self, req):
+        url = req.full_url
+        ips = self._ips_por_req.get(url)
+        if not ips:
+            _, ips = validar_url_ics(url, resolver=self._resolver)
+            self._ips_por_req[url] = ips
+
+        def criar_conexao(host, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs):
+            return _ConexaoHTTPSValidada(
+                host,
+                timeout=timeout,
+                context=self._context,
+                ips_permitidos=ips,
+                **kwargs,
+            )
+
+        return self.do_open(criar_conexao, req)
+
+class _HandlerRedirecionamentoSeguro(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_redirecionamentos, resolver, ips_por_req):
+        self._max_redirecionamentos = max_redirecionamentos
+        self._resolver = resolver
+        self._ips_por_req = ips_por_req
+        self._saltos = 0
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        with contextlib.suppress(Exception):
+            fp.close()
+        local = headers.get("location") if headers else None
+        if not local:
+            raise ErroSincronizacao("redirecionamento sem destino informado.")
+        self._saltos += 1
+        if self._saltos > self._max_redirecionamentos:
+            raise ErroSincronizacao("limite de redirecionamentos excedido ao sincronizar a agenda.")
+        if any(ord(c) <= 0x20 or ord(c) >= 0x7F for c in local):
+            raise ErroSincronizacao("destino de redirecionamento inválido.")
+        try:
+            nova_url = urllib.parse.urljoin(req.full_url, local)
+        except ValueError:
+            raise ErroSincronizacao("destino de redirecionamento inválido.") from None
+        _, ips = validar_url_ics(nova_url, resolver=self._resolver)
+        self._ips_por_req[nova_url] = ips
+        nova_req = urllib.request.Request(
+            nova_url,
+            headers={"User-Agent": "jangada-calendario"},
+            method="GET",
+        )
+        return self.parent.open(nova_req, timeout=req.timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+def baixar_ics(
+    url,
+    timeout=TIMEOUT_REDE,
+    max_bytes=MAX_ICS_BYTES,
+    max_redirecionamentos=MAX_REDIRECIONAMENTOS,
+    resolver=None,
+    https_handler=None,
+):
+    """Baixa o .ics via HTTPS sem proxies implícitos, validando cada salto."""
+    _, ips = validar_url_ics(url, resolver=resolver)
+    ips_por_req = {url: ips}
+    contexto_ssl = ssl.create_default_context()
+    handler_https = https_handler or _HandlerHTTPSValidado(
+        contexto_ssl, ips_por_req, resolver=resolver
+    )
+    handler_redir = _HandlerRedirecionamentoSeguro(
+        max_redirecionamentos=max_redirecionamentos,
+        resolver=resolver,
+        ips_por_req=ips_por_req,
+    )
+    # OpenerDirector explícito: não adiciona FileHandler, HTTPHandler nem FTPHandler.
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.ProxyHandler({}))
+    opener.add_handler(urllib.request.UnknownHandler())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+    opener.add_handler(handler_redir)
+    opener.add_handler(handler_https)
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "jangada-calendario"},
+        method="GET",
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            partes = []
+            total = 0
+            while True:
+                bloco = resp.read(min(65536, max_bytes - total + 1))
+                if not bloco:
+                    break
+                total += len(bloco)
+                if total > max_bytes:
+                    raise ErroSincronizacao("a resposta da agenda excede o limite de tamanho permitido.")
+                partes.append(bloco)
+            return b"".join(partes)
+    except ErroSincronizacao:
+        raise
+    except urllib.error.HTTPError as e:
+        codigo = getattr(e, "code", None)
+        with contextlib.suppress(Exception):
+            e.close()
+        if isinstance(codigo, int):
+            raise ErroSincronizacao(f"erro HTTP {codigo} ao baixar a agenda.") from None
+        raise ErroSincronizacao("erro HTTP ao baixar a agenda.") from None
+    except ssl.SSLError:
+        raise ErroSincronizacao("falha na verificação TLS ao conectar à agenda.") from None
+    except TimeoutError:
+        raise ErroSincronizacao("tempo esgotado ao baixar a agenda.") from None
+    except urllib.error.URLError as e:
+        motivo = getattr(e, "reason", None)
+        if isinstance(motivo, ssl.SSLError):
+            raise ErroSincronizacao("falha na verificação TLS ao conectar à agenda.") from None
+        if isinstance(motivo, (TimeoutError, socket.timeout)):
+            raise ErroSincronizacao("tempo esgotado ao baixar a agenda.") from None
+        raise ErroSincronizacao("falha de rede ao baixar a agenda.") from None
+    except (OSError, http.client.HTTPException, ValueError, UnicodeError):
+        raise ErroSincronizacao("falha de conexão ao baixar a agenda.") from None
+
+def sincronizar_ics(resolver=None, https_handler=None, ao_avisar=None, caminho_url=None):
+    """Baixa, sanitiza e grava eventos externos em calendario-cache.json."""
+    url = ler_url_ics(caminho=caminho_url, ao_avisar=ao_avisar)
+    if not url:
+        raise ErroSincronizacao(
+            "configure uma URL https .ics em ~/.config/jangada/calendario.url antes de sincronizar."
+        )
+    bruto = baixar_ics(url, resolver=resolver, https_handler=https_handler)
+    texto = bruto.decode("utf-8", errors="replace")
+    lidos = parsear_ics(texto)
+    eventos_ext = {}
+    total = 0
+    for data_ev, titulo in lidos:
+        dia = eventos_ext.setdefault(data_ev, [])
+        if titulo not in dia:
+            dia.append(titulo)
+            total += 1
+    salvar_cache(eventos_ext)
+    return eventos_ext, total
 
 def normalizar_data(texto_data):
     hoje = datetime.date.today()
@@ -260,20 +888,22 @@ def cli_adicionar(args):
         pass
 
 def cli_listar():
-    eventos = carregar_eventos()
-    if not eventos:
+    locais = carregar_eventos()
+    externos = carregar_cache()
+    chaves_ordenadas = sorted(set(locais.keys()) | set(externos.keys()))
+    if not chaves_ordenadas:
         print("Nenhum evento registrado no calendário.")
         return
     hoje = datetime.date.today()
     hoje_str = hoje.strftime("%Y-%m-%d")
     amanha_str = (hoje + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
-    chaves_ordenadas = sorted(eventos.keys())
     print("\n📅 Compromissos no calendário:\n")
     total = 0
     for ch in chaves_ordenadas:
-        evs = eventos[ch]
-        if not evs:
+        evs_locais = locais.get(ch, [])
+        evs_externos = externos.get(ch, [])
+        if not evs_locais and not evs_externos:
             continue
         ano, mes, dia = map(int, ch.split("-"))
         sufixo = ""
@@ -283,8 +913,11 @@ def cli_listar():
             sufixo = " (Amanhã)"
 
         print(f"  {dia:02d}/{mes:02d}/{ano}{sufixo}:")
-        for ev in evs:
+        for ev in evs_locais:
             print(f"    • {ev}")
+            total += 1
+        for ev in evs_externos:
+            print(f"    • {ev} [agenda, somente leitura]")
             total += 1
     print(f"\nTotal: {total} compromisso(s) registrado(s).\n")
 
@@ -293,33 +926,24 @@ def cli_importar(args):
         print("Uso: jangada-calendario importar caminho/arquivo.ics", file=sys.stderr)
         sys.exit(1)
     caminho = os.path.expanduser(args[0])
-    if not os.path.exists(caminho):
+    try:
+        bruto, _ = _ler_bytes_seguro(caminho, MAX_ICS_BYTES)
+    except FileNotFoundError:
         print(f"Arquivo não encontrado: {caminho}", file=sys.stderr)
         sys.exit(1)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            print("jangada-calendario: não é permitido importar de link simbólico.", file=sys.stderr)
+        elif e.errno == errno.EFBIG:
+            print("jangada-calendario: arquivo .ics excede o limite permitido.", file=sys.stderr)
+        elif e.errno == errno.EINVAL:
+            print("jangada-calendario: o caminho informado não é um arquivo regular.", file=sys.stderr)
+        else:
+            print(f"jangada-calendario: não consegui ler o arquivo: {e.strerror or e}", file=sys.stderr)
+        sys.exit(1)
 
-    # Lê o .ics antes, fora da trava, e só depois aplica ao arquivo relido.
-    lidos = []
-    with open(caminho, "r", encoding="utf-8", errors="ignore") as f:
-        em_vevent = False
-        data_evento = None
-        resumo = None
-        for linha in f:
-            linha = linha.strip()
-            if linha == "BEGIN:VEVENT":
-                em_vevent = True
-                data_evento = None
-                resumo = None
-            elif linha == "END:VEVENT":
-                if data_evento and resumo:
-                    lidos.append((data_evento, resumo))
-                em_vevent = False
-            elif em_vevent:
-                if linha.startswith("DTSTART"):
-                    m = re.search(r"(\d{4})(\d{2})(\d{2})", linha)
-                    if m:
-                        data_evento = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
-                elif linha.startswith("SUMMARY:"):
-                    resumo = linha[8:].strip()
+    # Lê e analisa o .ics antes, fora da trava, e só depois aplica ao arquivo relido.
+    lidos = parsear_ics(bruto.decode("utf-8", errors="replace"))
 
     adicionados = 0
 
@@ -335,6 +959,26 @@ def cli_importar(args):
     alterar_eventos(importar)
     print(f"✔ {adicionados} evento(s) importados com sucesso para o calendário.")
 
+def cli_sincronizar():
+    _, total = sincronizar_ics()
+    print(f"✔ {total} evento(s) sincronizado(s) da agenda externa.")
+
+if TEM_QT:
+    class _ThreadSincronizar(QThread):
+        concluida = pyqtSignal(dict, int, list)
+        falhou = pyqtSignal(str, list)
+
+        def run(self):
+            avisos_locais = []
+            try:
+                eventos, total = sincronizar_ics(ao_avisar=avisos_locais.append)
+            except (ErroEventos, ErroSincronizacao) as e:
+                self.falhou.emit(str(e), avisos_locais)
+            except Exception:
+                self.falhou.emit("falha inesperada ao sincronizar a agenda.", avisos_locais)
+            else:
+                self.concluida.emit(eventos, total, avisos_locais)
+
 class CalendarioJangada(QWidget):
     def __init__(self):
         super().__init__()
@@ -345,12 +989,21 @@ class CalendarioJangada(QWidget):
             # Sem conseguir ler, a janela não abre: gravar por cima perderia dados.
             QMessageBox.critical(None, "Calendário", str(e))
             raise SystemExit(1)
-        
+
+        try:
+            self.eventos_externos = carregar_cache()
+        except ErroEventos as e:
+            avisar(str(e))
+            self.eventos_externos = {}
+
+        self._sincronizando = False
+        self._thread_sync = None
+
         hoje = datetime.date.today()
         self.ano_atual = hoje.year
         self.mes_atual = hoje.month
         self.data_selecionada = hoje
-        
+
         self.init_ui()
         self.atualizar_calendario()
         self.atualizar_painel_eventos()
@@ -362,6 +1015,13 @@ class CalendarioJangada(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.mostrar_avisos()
+
+    def closeEvent(self, event):
+        if self._thread_sync is not None and self._thread_sync.isRunning():
+            with contextlib.suppress(Exception):
+                self._thread_sync.concluida.disconnect()
+                self._thread_sync.falhou.disconnect()
+        super().closeEvent(event)
 
     def aplicar(self, mudanca):
         """Relê do disco sob trava, aplica só a mudança e mostra o que ficou."""
@@ -379,7 +1039,7 @@ class CalendarioJangada(QWidget):
     def init_ui(self):
         self.setWindowTitle("Calendário Jangada")
         self.setObjectName("CalendarioWindow")
-        self.resize(740, 520)
+        self.resize(820, 520)
         self.setStyleSheet(f"""
             QWidget#CalendarioWindow {{
                 background-color: {self.cores['superficie']};
@@ -399,6 +1059,9 @@ class CalendarioJangada(QWidget):
             }}
             QPushButton:hover {{
                 background-color: rgba(255, 255, 255, 0.08);
+            }}
+            QPushButton:disabled {{
+                color: rgba(255, 255, 255, 0.35);
             }}
             QLineEdit {{
                 background-color: rgba(255, 255, 255, 0.05);
@@ -442,6 +1105,7 @@ class CalendarioJangada(QWidget):
         self.btn_anterior.clicked.connect(self.mes_anterior)
 
         self.lbl_mes_ano = QLabel("")
+        self.lbl_mes_ano.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_mes_ano.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_mes_ano.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {self.cores['primaria']};")
 
@@ -454,10 +1118,16 @@ class CalendarioJangada(QWidget):
         self.btn_hoje.setStyleSheet("background: rgba(255,255,255,0.06); padding: 4px 10px; font-weight: bold;")
         self.btn_hoje.clicked.connect(self.ir_para_hoje)
 
+        self.btn_sincronizar = QPushButton("Sincronizar")
+        self.btn_sincronizar.setFixedHeight(30)
+        self.btn_sincronizar.setStyleSheet("background: rgba(255,255,255,0.06); padding: 4px 10px; font-weight: bold;")
+        self.btn_sincronizar.clicked.connect(self.iniciar_sincronizacao)
+
         header_layout.addWidget(self.btn_anterior)
         header_layout.addWidget(self.lbl_mes_ano, 1)
         header_layout.addWidget(self.btn_proximo)
         header_layout.addWidget(self.btn_hoje)
+        header_layout.addWidget(self.btn_sincronizar)
         painel_esquerdo.addLayout(header_layout)
 
         # Grade de dias
@@ -482,7 +1152,7 @@ class CalendarioJangada(QWidget):
             self.botoes_dias.append(linha_botoes)
 
         painel_esquerdo.addLayout(self.grid_dias)
-        layout_principal.addLayout(painel_esquerdo, 5)
+        layout_principal.addLayout(painel_esquerdo, 6)
 
         linha_div = QFrame()
         linha_div.setFrameShape(QFrame.Shape.VLine)
@@ -494,6 +1164,7 @@ class CalendarioJangada(QWidget):
         painel_direito.setSpacing(10)
 
         self.lbl_data_selecionada = QLabel("")
+        self.lbl_data_selecionada.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_data_selecionada.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {self.cores['primaria']};")
         painel_direito.addWidget(self.lbl_data_selecionada)
 
@@ -502,6 +1173,7 @@ class CalendarioJangada(QWidget):
         painel_direito.addWidget(lbl_eventos_tit)
 
         self.lista_eventos = QListWidget()
+        self.lista_eventos.currentItemChanged.connect(self._atualizar_estado_remover)
         painel_direito.addWidget(self.lista_eventos, 1)
 
         add_layout = QHBoxLayout()
@@ -543,10 +1215,48 @@ class CalendarioJangada(QWidget):
         painel_direito.addLayout(add_layout)
 
         self.lbl_proximos = QLabel("")
+        self.lbl_proximos.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_proximos.setStyleSheet(f"font-size: 11px; color: {self.cores['texto_suave']}; margin-top: 4px;")
         painel_direito.addWidget(self.lbl_proximos)
 
         layout_principal.addLayout(painel_direito, 6)
+
+    def iniciar_sincronizacao(self):
+        if self._sincronizando:
+            return
+        self._sincronizando = True
+        self.btn_sincronizar.setEnabled(False)
+        self.btn_sincronizar.setText("Sincronizando...")
+        thread = _ThreadSincronizar()
+        self._thread_sync = thread
+        thread.concluida.connect(self._ao_sincronizar_ok)
+        thread.falhou.connect(self._ao_sincronizar_erro)
+        thread.finished.connect(self._ao_terminar_sync)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _ao_sincronizar_ok(self, eventos_ext, total, avisos):
+        self.eventos_externos = eventos_ext
+        self.atualizar_calendario()
+        self.atualizar_painel_eventos()
+        for aviso in avisos:
+            QMessageBox.warning(self, "Calendário", aviso)
+        QMessageBox.information(
+            self,
+            "Calendário",
+            f"{total} evento(s) sincronizado(s) da agenda externa.",
+        )
+
+    def _ao_sincronizar_erro(self, mensagem, avisos):
+        for aviso in avisos:
+            QMessageBox.warning(self, "Calendário", aviso)
+        QMessageBox.warning(self, "Calendário", mensagem)
+
+    def _ao_terminar_sync(self):
+        self._sincronizando = False
+        self._thread_sync = None
+        self.btn_sincronizar.setEnabled(True)
+        self.btn_sincronizar.setText("Sincronizar")
 
     def mes_anterior(self):
         if self.mes_atual == 1:
@@ -574,7 +1284,7 @@ class CalendarioJangada(QWidget):
 
     def atualizar_calendario(self):
         self.lbl_mes_ano.setText(f"{MESES_PT[self.mes_atual]} {self.ano_atual}")
-        
+
         hoje = datetime.date.today()
         cal = calendar.Calendar(firstweekday=0)
         dias_mes = list(cal.itermonthdates(self.ano_atual, self.mes_atual))
@@ -586,16 +1296,19 @@ class CalendarioJangada(QWidget):
                 if idx < len(dias_mes):
                     data = dias_mes[idx]
                     btn.setVisible(True)
-                    
+
                     chave_data = data.strftime("%Y-%m-%d")
-                    tem_eventos = bool(self.eventos.get(chave_data))
-                    
+                    tem_eventos = bool(
+                        self.eventos.get(chave_data) or self.eventos_externos.get(chave_data)
+                    )
+
                     texto_dia = str(data.day)
                     if tem_eventos:
                         texto_dia += " •"
 
                     btn.setText(texto_dia)
-                    btn.disconnect()
+                    with contextlib.suppress(TypeError):
+                        btn.clicked.disconnect()
                     btn.clicked.connect(lambda checked, d=data: self.selecionar_dia(d))
 
                     eh_mes_atual = (data.month == self.mes_atual)
@@ -629,6 +1342,10 @@ class CalendarioJangada(QWidget):
         self.atualizar_calendario()
         self.atualizar_painel_eventos()
 
+    def _atualizar_estado_remover(self, atual=None, _anterior=None):
+        dados = atual.data(Qt.ItemDataRole.UserRole) if atual is not None else None
+        self.btn_remover_evento.setEnabled(bool(dados and dados[0] == "local"))
+
     def atualizar_painel_eventos(self):
         d = self.data_selecionada
         dia_sem = DIAS_SEMANA_COMPLETO[d.weekday()]
@@ -637,28 +1354,36 @@ class CalendarioJangada(QWidget):
 
         self.lista_eventos.clear()
         chave = d.strftime("%Y-%m-%d")
-        evs = self.eventos.get(chave, [])
+        evs_locais = self.eventos.get(chave, [])
+        evs_externos = self.eventos_externos.get(chave, [])
 
-        if not evs:
+        if not evs_locais and not evs_externos:
             item = QListWidgetItem("Nenhum evento para este dia.")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             item.setForeground(QColor(self.cores['texto_suave']))
             self.lista_eventos.addItem(item)
         else:
-            for ev in evs:
+            for idx, ev in enumerate(evs_locais):
                 item = QListWidgetItem(f"󰸗  {ev}")
+                item.setData(Qt.ItemDataRole.UserRole, ("local", ev, idx))
                 self.lista_eventos.addItem(item)
+            for idx, ev in enumerate(evs_externos):
+                item = QListWidgetItem(f"󰸗  {ev} [agenda, somente leitura]")
+                item.setData(Qt.ItemDataRole.UserRole, ("externo", ev, idx))
+                item.setForeground(QColor(self.cores['atencao']))
+                self.lista_eventos.addItem(item)
+        self._atualizar_estado_remover(self.lista_eventos.currentItem())
 
         hoje = datetime.date.today()
         proximos = []
         for i in range(1, 15):
             futura = hoje + datetime.timedelta(days=i)
             ch = futura.strftime("%Y-%m-%d")
-            if ch in self.eventos and self.eventos[ch]:
-                for ev in self.eventos[ch]:
-                    proximos.append(f"{futura.day}/{futura.month}: {ev}")
-                    if len(proximos) >= 2:
-                        break
+            combinados = list(self.eventos.get(ch, [])) + list(self.eventos_externos.get(ch, []))
+            for ev in combinados:
+                proximos.append(f"{futura.day}/{futura.month}: {ev}")
+                if len(proximos) >= 2:
+                    break
             if len(proximos) >= 2:
                 break
 
@@ -676,16 +1401,20 @@ class CalendarioJangada(QWidget):
             self.txt_novo_evento.clear()
 
     def remover_evento_selecionado(self):
-        linha = self.lista_eventos.currentRow()
+        item = self.lista_eventos.currentItem()
+        if item is None:
+            return
+        dados = item.data(Qt.ItemDataRole.UserRole)
+        if not dados or dados[0] != "local":
+            return
+        _, texto, idx_local = dados
         chave = self.data_selecionada.strftime("%Y-%m-%d")
         evs = self.eventos.get(chave, [])
-        if not 0 <= linha < len(evs):
+        if not 0 <= idx_local < len(evs):
             return
         # A posição na lista pode ter mudado no disco (outra janela, o add):
         # remove pelo texto mostrado e, se ele já não existir, não mexe em nada.
-        texto = evs[linha]
-        # Entre repetições do mesmo texto, qual delas é a escolhida.
-        ocorrencia = evs[:linha].count(texto)
+        ocorrencia = evs[:idx_local].count(texto)
 
         def remover(eventos):
             dia = eventos.get(chave, [])
@@ -711,6 +1440,7 @@ Uso:
   jangada-calendario add [data] "evento"   adiciona um compromisso
   jangada-calendario listar                lista os compromissos agendados
   jangada-calendario importar arquivo.ics  importa eventos de um arquivo iCalendar
+  jangada-calendario sincronizar           sincroniza eventos da URL em calendario.url
 
 A data aceita hoje, amanhã, depois de amanhã, dd/mm, dd/mm/aaaa ou aaaa-mm-dd.
 Sem data, o compromisso vai para hoje."""
@@ -718,7 +1448,7 @@ Sem data, o compromisso vai para hoje."""
 def main():
     try:
         executar(sys.argv[1:])
-    except ErroEventos as e:
+    except (ErroEventos, ErroSincronizacao) as e:
         print(f"jangada-calendario: {e}", file=sys.stderr)
         sys.exit(1)
 
@@ -736,6 +1466,9 @@ def executar(args):
             return
         elif cmd in ["importar", "import"]:
             cli_importar(args[1:])
+            return
+        elif cmd in ["sincronizar", "sync", "--sincronizar"]:
+            cli_sincronizar()
             return
 
     if not TEM_QT:

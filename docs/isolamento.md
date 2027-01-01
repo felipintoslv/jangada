@@ -320,3 +320,9 @@ Veja o [contrato do piloto](historico/coordenacao-central/10-executor-agy.md).
 definida vazia, remove os ocultos opcionais. Para acrescentar caminhos sem
 perder a lista padrão, use `JANGADA_ISOLAR_OCULTAR_EXTRA`.
 As pastas protegidas do controlador continuam ocultas independentemente dessas opções.
+
+Quem usa a sincronização `.ics` do `jangada-calendario` deve restringir
+`~/.config/jangada/calendario.url` com `chmod 600` e acrescentar
+`JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url` no
+`jangada.conf`, pois agentes isolados recebem `~/.config/jangada` somente
+leitura por padrão e a URL privada contém o token da agenda.
