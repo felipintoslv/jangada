@@ -1,7 +1,8 @@
 # Identidade visual
 
-A [especificação do Crepúsculo](crepusculo/especificacao.md) é normativa para o tema;
-o [atlas](crepusculo/atlas.html) é referência visual.
+A [especificação do Crepúsculo](historico/crepusculo/especificacao.md) continua
+normativa para o tema, embora esteja no histórico; o
+[atlas](historico/crepusculo/atlas.html) é referência visual.
 
 Guia da aparência das janelas Qt do jangada, a partir da prévia Cordel da v2
 (`docs/historico/coordenacao-central/mockup-central/v2/`). Os componentes estão

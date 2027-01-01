@@ -16,7 +16,7 @@ O papel de parede aparece inteiro em todas as telas. Numa tela de proporção di
 ## Papéis do tema Crepúsculo
 
 Os três papéis de parede da seção 03 / Wallpapers do
-[Atlas V3](crepusculo/atlas.html) estão em
+[Atlas V3](historico/crepusculo/atlas.html) estão em
 `temas/papeis-de-parede/crepusculo/`. São PNGs de 3840 × 2160, com uma versão
 21:9 de 5120 × 2160 do mesmo desenho. Os dois saem de uma fonte SVG em
 [fontes](../temas/papeis-de-parede/crepusculo/fontes/), refeita a partir das
@@ -62,7 +62,7 @@ atualize os SHA-256 da tabela.
 |---|---|
 | ![Papel de parede Prisma noturno](../temas/papeis-de-parede/crepusculo/prisma-noturno.png) | ![Papel de parede Maré lunar](../temas/papeis-de-parede/crepusculo/mare-lunar.png) |
 
-Os acentos do tema estão na seção 7 da [especificação](crepusculo/especificacao.md#7-turquesa-e-coral).
+Os acentos do tema estão na seção 7 da [especificação](historico/crepusculo/especificacao.md#7-turquesa-e-coral).
 As imagens não definem versões diferentes da paleta: qualquer uma delas pode
 ser combinada com a mesma paleta fixa `crepusculo`.
 

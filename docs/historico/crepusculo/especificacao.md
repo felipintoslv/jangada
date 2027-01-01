@@ -311,7 +311,7 @@ Decisão de 26/12/2026: o turquesa virou uma paleta própria,
 descartada. As janelas de agente e o estado trabalhando usam a lavanda
 `#B9A8FF`, fixa em todos os temas, sem papel novo do Matugen; a `crepusculo`
 não mudou. As funções estão em
-[identidade visual](../identidade-visual.md#função-das-cores-na-barra-nas-bordas-e-nas-notificações).
+[identidade visual](../../identidade-visual.md#função-das-cores-na-barra-nas-bordas-e-nas-notificações).
 
 ## 8. Mecanismo de aplicação (questão aberta)
 
