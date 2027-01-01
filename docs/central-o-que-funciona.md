@@ -71,7 +71,6 @@ Os números de consumo, revisão e delegações saem no comando
 | Projetos > Instruções de revisão | `menus/tarefas/operacional.py, Operacional.__init__`, `menus/tarefas/operacional.py, revisao` | Leitura | Mostra como revisar no terminal; não aprova |
 | Projetos > Acompanhar sessão | `menus/tarefas/operacional.py, Operacional.__init__`, `menus/tarefas/operacional.py, acompanhar` | Leitura | Seleciona a tarefa ligada na aba Tarefas |
 | Projetos > Ctrl+F | `menus/tarefas/operacional.py, Operacional.__init__` | Leitura | Busca nos detalhes |
-| Filtro por estado no resumo | v2 `README.md:19` | Não existe | Removido na simplificação da Central; a lista agrupa tarefas por estado com contagem no título do grupo |
 | Busca e filtro de projeto em Tarefas | v2 `README.md:20` | Não existe | |
 | Ação indisponível com motivo | `menus/tarefas/janela.py` e `operacional.py`, `selecionar` | Leitura | Aviso compacto em texto puro na barra de ações da tarefa, nas dicas do menu **Mais ações ▾** e na descrição acessível; na aba Projetos, motivo junto aos botões |
 | Prévia do destino da conversa em Detalhes | v2 `README.md:29` | Não existe | |
@@ -273,7 +272,7 @@ Core foi acrescentada. As contagens vêm das sessões consultadas.
 | Elemento | Central atual | Fonte da implementação |
 |---|---|---|
 | Cabeçalho único | Logo oficial (ou rótulo de reserva), abas `Tarefas (N)`, `Projetos` e `Coordenadores` ao centro, **Mais ▾** e **Nova tarefa** à direita | `menus/tarefas/janela.py`, `Janela.__init__`, `AbasCentrais` e `montar_mais_comandos` |
-| Lista de tarefas em 1 coluna | Agrupada por estado com contagem no título, preservando recolhimento; item com título, `projeto · tempo` e aviso integral de provedor único quando houver; sem faixa de cartões nem filtro | `menus/tarefas/janela.py`, `ItemTarefa` e `mostrar` |
+| Lista de tarefas em 1 coluna | Agrupada por estado com contagem no título, preservando recolhimento; item com título, `projeto · tempo` e aviso integral de provedor único quando houver | `menus/tarefas/janela.py`, `ItemTarefa` e `mostrar` |
 | Topo do painel direito | Título da tarefa, situação pintada pelo estado (`Estado · tempo` e aviso quando houver) e caixa elevada com borda esquerda na cor do estado para a última mensagem ou orientação | `menus/tarefas/janela.py`, `Janela.__init__`, `selecionar` e `aplicar_tema` |
 | Três sub-abas do detalhe | `Andamento` (`Mudanças acompanhadas` e `Saída do agente`), `Entrega` (`Prévia` e `Rodadas`) e `Detalhes`, com atalhos `Alt+2` a `Alt+4` e alternadores discretos | `menus/tarefas/janela.py`, `Janela.__init__`, `mostrar_entrega`, `mostrar_rodadas`; `menus/tarefas/rodadas.py`, `visivel` |
 | Mudanças acompanhadas e saída do agente | Linha do tempo observada nesta janela (até 50 eventos) e prévia de saída com seleção de texto e posição da leitura preservada | `menus/tarefas/aparencia.py`, `LinhaTempo`; `menus/tarefas/janela.py`, `acompanhar_mudancas`, `exibir_atividade` e `previa_fim` |

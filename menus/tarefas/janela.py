@@ -477,6 +477,8 @@ class StatusRodape(QLabel):
         layout = QTextLayout(uma_linha, self.font())
         layout.setTextOption(opcao)
         layout.beginLayout()
+        # QTextLayout conta textStart/textLength em unidades UTF-16, não em pontos de código do Python.
+        bruto = uma_linha.encode('utf-16-le', 'surrogatepass')
         partes = []
         while len(partes) < self.linhas:
             linha = layout.createLine()
@@ -486,10 +488,11 @@ class StatusRodape(QLabel):
             inicio = linha.textStart()
             tamanho = linha.textLength()
             if len(partes) == self.linhas - 1:
-                resto = uma_linha[inicio:].strip()
+                resto = bruto[2 * inicio:].decode('utf-16-le', 'surrogatepass').strip()
                 partes.append(metrica.elidedText(resto, Qt.TextElideMode.ElideRight, largura))
             else:
-                partes.append(uma_linha[inicio:inicio + tamanho].rstrip())
+                trecho = bruto[2 * inicio:2 * (inicio + tamanho)].decode('utf-16-le', 'surrogatepass')
+                partes.append(trecho.rstrip())
         layout.endLayout()
         return '\n'.join(partes)
 
