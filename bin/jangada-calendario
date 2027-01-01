@@ -65,7 +65,6 @@ CACHE_TRAVA_FILE = os.path.join(ESTADO_DIR, ".calendario-cache.json.trava")
 
 MAX_URL_BYTES = 4096
 MAX_CORES_BYTES = 256 * 1024
-MAX_CONF_BYTES = 64 * 1024
 MAX_ICS_BYTES = 5 * 1024 * 1024
 MAX_EVENTOS_BYTES = 10 * 1024 * 1024
 MAX_EVENTOS_ICS = 5000
@@ -509,55 +508,6 @@ def parsear_ics(dados, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS,
         incluir_hora=incluir_hora,
     )
 
-def _ocultar_url_configurado(caminho_url=None):
-    """Confere se calendario.url está listado em JANGADA_ISOLAR_OCULTAR(_EXTRA)."""
-    home = os.path.expanduser("~")
-    home_pref = home.rstrip("/")
-    conf_valores = {}
-    conf_path = os.path.join(CONFIG_DIR, "jangada.conf")
-    try:
-        bruto, _ = _ler_bytes_seguro(conf_path, MAX_CONF_BYTES)
-        texto_conf = bruto.decode("utf-8", errors="replace")
-    except OSError:
-        texto_conf = ""
-    for linha in re.split(r"\r?\n", texto_conf):
-        if linha.lstrip().startswith("#"):
-            continue
-        linha = linha.rstrip()
-        if not linha or "=" not in linha:
-            continue
-        chave, val = linha.split("=", 1)
-        if not re.fullmatch(r"[A-Z_]+", chave):
-            continue
-        if chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
-            if val.startswith("$HOME"):
-                val = home_pref + val[5:]
-            elif val.startswith("~"):
-                val = home_pref + val[1:]
-            conf_valores[chave] = val
-
-    valores = []
-    for chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
-        if chave in conf_valores:
-            val_efetivo = conf_valores[chave]
-        else:
-            val_efetivo = os.environ.get(chave, "")
-        if val_efetivo:
-            valores.append(val_efetivo)
-
-    alvo_abs = os.path.normpath(caminho_url or URL_FILE)
-    for bruto_val in valores:
-        for item in bruto_val.split(":"):
-            if not item:
-                continue
-            if os.path.isabs(item):
-                item_abs = os.path.normpath(item)
-            else:
-                item_abs = os.path.normpath(os.path.join(home, item))
-            if alvo_abs == item_abs or alvo_abs.startswith(item_abs.rstrip("/") + "/"):
-                return True
-    return False
-
 def ler_url_ics(caminho=None, ao_avisar=None):
     """Lê a URL .ics privada com O_NOFOLLOW/O_NONBLOCK, fstat e checagem de permissão."""
     alvo = caminho or URL_FILE
@@ -581,11 +531,12 @@ def ler_url_ics(caminho=None, ao_avisar=None):
             "chmod 600 ~/.config/jangada/calendario.url antes de sincronizar."
         )
 
-    if not _ocultar_url_configurado(alvo):
-        notificar_aviso(
-            "calendario.url fica visível a agentes isolados; acrescente "
-            "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url no jangada.conf."
-        )
+    # O jangada-isolar monta ~/.config/jangada depois dos ocultos e desfaz a ocultação.
+    notificar_aviso(
+        "calendario.url continua visível a agentes isolados: o jangada-isolar atual monta "
+        "~/.config/jangada por cima da lista de ocultos, e a URL contém o token da agenda. "
+        "Por isso JANGADA_ISOLAR_OCULTAR_EXTRA ainda não oculta o arquivo."
+    )
 
     try:
         texto = bruto.decode("utf-8")
