@@ -56,7 +56,7 @@ com até 300 entradas; dados indisponíveis aparecem como `null`.
 
 ## Cores e papel de parede
 
-`jangada-tema imagem` gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal, Yazi e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
+`jangada-tema IMAGEM`, com o caminho do arquivo, gera com o matugen as cores de bordas de janela, barra, notificações, menu, bloqueio, terminal, Yazi e tela de login. A cor-fonte é escolhida pelo `prefer` do `default/matugen/config.toml`, e o esquema vem de `JANGADA_TEMA_ESQUEMA` (padrão `scheme-fidelity`, que mantém a cor da imagem; o `scheme-tonal-spot` do matugen satura imagens quase monocromáticas até virarem outra cor).
 
 `jangada-tema paleta NOME` aplica uma paleta fixa, sem alterar o papel de
 parede em uso nem sua preferência gravada. O repositório traz quatro paletas
@@ -71,7 +71,7 @@ em `default/paletas/`:
 
 O comando usa o Matugen com contexto JSON adaptado, comprovado na versão 4.2.0.
 O modo de `default` vem de `padrao` no arquivo da paleta. Para voltar às cores
-por imagem, use `jangada-tema imagem`, como antes. Uma imagem chamada `paleta`
+por imagem, use `jangada-tema IMAGEM`. Uma imagem chamada `paleta`
 continua aceita como argumento único; `jangada-tema ./paleta` também explicita
 esse caminho.
 
@@ -224,6 +224,6 @@ arraste derruba a sessão (hyprwm/Hyprland#17232). No ladrilho, use
 `SUPER + SHIFT + setas` para trocar de lugar ou `SUPER + T` para soltar a janela.
 
 O dispatcher `hl.dsp.window.drag()` age na janela do alto sob o ponteiro, que pode
-não ser a ativa. Um atalho seu que o chame precisa da mesma proteção, em
+não ser a ativa. Um atalho seu que o chame precisa da mesma proteção; copie-a de
 `default/hypr/atalhos.lua`. Para trocar o padrão, `hl.unbind("SUPER + mouse:272")`
 em `usuario.lua` vem antes do `hl.bind` novo; sem ele, os dois ficam ativos.

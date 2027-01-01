@@ -75,8 +75,8 @@ Esse modo escolhe o primeiro executor instalado na ordem de
 Revisor, segurança e delegação seguem os padrões configurados do lançador.
 As opções avançadas ficam recolhidas e oferecem Claude, Codex e os perfis
 configurados (`claude-codex`, `codex-claude` e os pessoais), além de revisor e
-delegação. O perfil define executor, revisor e delegação; o agy atende as
-delegações e a revisão. A opção antiga **Sem isolamento**
+delegação. O perfil define executor, revisor e delegação. O agy não é
+executor: aparece só como opção de revisor e de delegação. A opção antiga **Sem isolamento**
 continua no formulário, mas é ignorada com aviso: o agente roda isolado.
 Alterar um controle seleciona o modo Personalizado; recolher a área preserva as escolhas.
 
@@ -221,8 +221,8 @@ aberta não pode ser aberto por ali.
 **Faixa de cotas.** Fica à esquerda no rodapé da janela, ao lado da linha de
 estado, visível em todas as abas. Mostra, na ordem do `cotas.json`,
 cada conta do agy (`agy principal`, `agy reserva`) com os grupos e o percentual
-(`gemini-argon-wtu` como "Argon", `gemini` como "Gemini", os demais pelo
-identificador), o Codex com o percentual do grupo `codex` e o Claude como "não
+(`gemini` como "Gemini", `gemini-argon-wtu`, de caches antigos, como "Argon",
+os demais pelo identificador), o Codex com o percentual do grupo `codex` e o Claude como "não
 medido aqui". O `renova_em` aparece em horário local curto junto do grupo de menor
 percentual de cada provedor, e "lido às HH:MM" vem do campo `gerado`. Só aparece
 percentual que veio no JSON e passou por `numero_de_fora`; nada é estimado.
@@ -257,7 +257,7 @@ da faixa (se há uma em andamento, espera por ela e não abre outra), com prazo 
 30 segundos e limite de 1 MiB na saída. Esse comando só lê o que o Core já tem
 em disco e nunca consulta o agy. A Central usa o `percentual` do grupo `gemini`
 do agy, que o Core calcula como a menor das janelas ativas. Os outros grupos
-(`3p`, o antigo `gemini-argon-wtu`) não decidem. Se a conta `principal` existe,
+(`3p` e o antigo `gemini-argon-wtu`) não decidem. Se a conta `principal` existe,
 só ela vale, e sem o grupo nela o resultado é sem dado. Sem `principal`, valem
 todas as contas do agy: com uma só, o texto traz o percentual
 ("Cota Gemini: 94%."); com mais de uma, traz cada conta na ordem do `cotas.json`

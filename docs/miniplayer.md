@@ -14,7 +14,7 @@ Fechar (`SUPER + W`) encerra o miniplayer. Nos dois casos a música continua.
 **Abrir o reprodutor.** Clicar na capa ou nos textos leva ao reprodutor na tela.
 Se ele tem janela, ela recebe o foco, mesmo em outra área de trabalho; com mais
 de uma, vale a usada por último. Sem janela, o miniplayer pede ao reprodutor
-que apareça e, se ele não aceita esse pedido, abre o programa. Com "Nada
+que apareça e, se ele não aceita esse pedido, abre o programa, salvo no caso do parágrafo seguinte. Com "Nada
 tocando", o clique leva ao qobine. O clique vale ao soltar o botão, sem arrastar
 e sem SUPER.
 
@@ -71,8 +71,8 @@ dele, pelo nome do programa. Se houver dúvida, como num navegador com duas abas
 tocando, as barras ficam em repouso: a saída inteira e o microfone nunca são
 ouvidos. Ele só roda com a janela à vista e a música tocando, e a captura não
 muda a taxa da saída. Para desligar, use `JANGADA_MINIPLAYER_ANIMACAO=0` em
-`jangada.conf` e abra o miniplayer de novo; sem as barras, ou sem o `cava`, a
-janela tem 380 por 150.
+`jangada.conf` e abra o miniplayer de novo; sem o `cava`, elas também não
+aparecem.
 
 **Capa.** Vem só por https de `static.qobuz.com` e `i.scdn.co`, em JPEG ou PNG de
 até 5 MB e 3000 por 3000 pixels, e fica só em memória. Fora disso aparece uma
