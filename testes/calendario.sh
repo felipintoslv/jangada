@@ -187,6 +187,30 @@ conferir "sem calendario.url, listar não mostra marcador externo" \
 conferir "sem calendario.url, add/listar não criam cache" \
     test ! -e "$cache_arq"
 
+cat >"$tmp/base_hora.ics" <<'ICS'
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20261020T100000
+SUMMARY:Reunião da base
+END:VEVENT
+END:VCALENDAR
+ICS
+cal importar "$tmp/base_hora.ics" >"$tmp/imp_base1.out"
+conferir "importar com DTSTART com hora preserva título sem prefixar hora" python3 - "$arq" <<'PY'
+import json, sys
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados.get("2026-10-20") == ["Reunião da base"], dados
+PY
+cal importar "$tmp/base_hora.ics" >"$tmp/imp_base2.out"
+conferir "reimportação sobre eventos.json da base não duplica evento" \
+    grep -qxF "✔ 0 evento(s) importados com sucesso para o calendário." "$tmp/imp_base2.out"
+conferir "reimportação preserva exatamente 1 evento sem prefixo de hora" python3 - "$arq" <<'PY'
+import json, sys
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados.get("2026-10-20") == ["Reunião da base"], dados
+PY
+conferir "importar da base não cria cache" test ! -e "$cache_arq"
+
 cal --ajuda >"$tmp/ajuda.out"
 conferir "ajuda documenta subcomando sincronizar" grep -q "sincronizar" "$tmp/ajuda.out"
 conferir "ajuda não contém travessões" bash -c '! grep -q "[—–]" "$1"' _ "$tmp/ajuda.out"
@@ -236,8 +260,10 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 os.environ["TZ"] = "America/Sao_Paulo"
@@ -309,6 +335,7 @@ urls_recusadas = [
     f"https://meta.exemplo.test/{SEGREDO}.ics",
     f"https://priv.exemplo.test/{SEGREDO}.ics",
     f"https://misto.exemplo.test/{SEGREDO}.ics",
+    "https://" + ("a" * 64) + ".test/x.ics",
 ]
 for ruim in urls_recusadas:
     try:
@@ -319,6 +346,25 @@ for ruim in urls_recusadas:
         assert "userinfo" not in msg.lower(), f"estrangeirismo na mensagem: {msg}"
     else:
         raise AssertionError(f"URL deveria ter sido recusada: {ruim}")
+
+# Label DNS com >63 caracteres gera UnicodeError no getaddrinfo/idna e deve virar ErroSincronizacao.
+url_label_longo = "https://" + ("a" * 64) + f".test/{SEGREDO}.ics"
+try:
+    cal.validar_url_ics(url_label_longo)
+except cal.ErroSincronizacao as e:
+    assert SEGREDO not in str(e), str(e)
+else:
+    raise AssertionError("label DNS de 64 caracteres deveria ter falhado com ErroSincronizacao")
+
+def resolver_unicode_error(host, port, type=0):
+    raise UnicodeError("encoding with 'idna' codec failed (UnicodeError: label too long)")
+
+try:
+    cal.validar_url_ics(url_label_longo, resolver=resolver_unicode_error)
+except cal.ErroSincronizacao as e:
+    assert SEGREDO not in str(e), str(e)
+else:
+    raise AssertionError("UnicodeError no resolver deveria virar ErroSincronizacao")
 
 # IPv6 unicast global (2000::/3) continua permitido.
 _, ips_v6 = cal.validar_url_ics("https://v6global.exemplo.test/feed.ics", resolver=resolver_publico)
@@ -365,6 +411,9 @@ class HandlerSimulado(urllib.request.HTTPSHandler):
         self.chamadas = []
 
     def https_open(self, req):
+        assert getattr(req, "_tunnel_host", None) is None, f"proxy/túnel indevido: {req._tunnel_host}"
+        esperado_host = urllib.parse.urlsplit(req.full_url).netloc
+        assert req.host == esperado_host, (req.host, esperado_host)
         self.chamadas.append(req.full_url)
         acao = self._respostas[req.full_url]
         if callable(acao):
@@ -555,6 +604,142 @@ assert stat.S_IMODE(st_cache.st_mode) == 0o600, oct(stat.S_IMODE(st_cache.st_mod
 assert json.loads(open(cal.EVENTOS_FILE, encoding="utf-8").read()) == eventos_antes
 assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
 
+# HTML 200, VCALENDAR incompleto e corpo truncado (Content-Length) recusam sem apagar cache.
+h_html = HandlerSimulado({
+    URL_SECRETA: (200, {"Content-Type": "text/html"}, b"<html><body>Entrar</body></html>"),
+})
+try:
+    cal.sincronizar_ics(resolver=resolver_publico, https_handler=h_html, ao_avisar=lambda _: None)
+except cal.ErroSincronizacao:
+    pass
+else:
+    raise AssertionError("HTML 200 deveria ter sido recusado")
+assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
+
+h_sem_fim = HandlerSimulado({
+    URL_SECRETA: (200, {}, b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20260512\r\nSUMMARY:X\r\nEND:VEVENT\r\n"),
+})
+try:
+    cal.sincronizar_ics(resolver=resolver_publico, https_handler=h_sem_fim, ao_avisar=lambda _: None)
+except cal.ErroSincronizacao:
+    pass
+else:
+    raise AssertionError("VCALENDAR sem END:VCALENDAR deveria ter sido recusado")
+assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
+
+corpo_truncado = b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+h_trunc = HandlerSimulado({
+    URL_SECRETA: (200, {"Content-Length": str(len(corpo_truncado) + 50)}, corpo_truncado),
+})
+try:
+    cal.sincronizar_ics(resolver=resolver_publico, https_handler=h_trunc, ao_avisar=lambda _: None)
+except cal.ErroSincronizacao:
+    pass
+else:
+    raise AssertionError("corpo truncado em relação ao Content-Length deveria falhar")
+assert json.loads(open(cal.CACHE_FILE, encoding="utf-8").read()) == ext
+
+# Transporte real sem https_handler: conecta no IP validado (não hostname nem proxy)
+# e preserva server_hostname original no wrap_socket TLS.
+os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+os.environ["https_proxy"] = "http://127.0.0.1:1"
+ics_transporte = (
+    b"BEGIN:VCALENDAR\r\n"
+    b"BEGIN:VEVENT\r\n"
+    b"DTSTART:20260520\r\n"
+    b"SUMMARY:Via transporte validado\r\n"
+    b"END:VEVENT\r\n"
+    b"END:VCALENDAR\r\n"
+)
+resp_http_bruta = (
+    b"HTTP/1.1 200 OK\r\n"
+    b"Content-Type: text/calendar; charset=utf-8\r\n"
+    + f"Content-Length: {len(ics_transporte)}\r\n".encode("ascii")
+    + b"Connection: close\r\n\r\n"
+    + ics_transporte
+)
+
+class _SocketFalso:
+    def __init__(self, dados):
+        self._dados = dados
+        self.enviados = bytearray()
+        self.fechado = False
+    def settimeout(self, _t):
+        pass
+    def sendall(self, data):
+        self.enviados.extend(data)
+    def makefile(self, mode="rb", *_args, **_kwargs):
+        return io.BytesIO(self._dados)
+    def close(self):
+        self.fechado = True
+
+conexoes_reais = []
+snis_reais = []
+
+def fake_create_connection(address, timeout=None, source_address=None):
+    conexoes_reais.append(address)
+    return _SocketFalso(resp_http_bruta)
+
+class _ContextoSSLFalso:
+    def wrap_socket(self, sock, server_hostname=None):
+        snis_reais.append(server_hostname)
+        return sock
+
+orig_create_conn = cal.socket.create_connection
+orig_ssl_ctx = cal.ssl.create_default_context
+cal.socket.create_connection = fake_create_connection
+cal.ssl.create_default_context = lambda: _ContextoSSLFalso()
+try:
+    bruto_real = cal.baixar_ics(URL_SECRETA, resolver=resolver_publico)
+    assert bruto_real == ics_transporte, bruto_real
+    ext_real, total_real = cal.sincronizar_ics(resolver=resolver_publico, ao_avisar=lambda _: None)
+    assert total_real == 1 and ext_real.get("2026-05-20") == ["Via transporte validado"], (total_real, ext_real)
+finally:
+    cal.socket.create_connection = orig_create_conn
+    cal.ssl.create_default_context = orig_ssl_ctx
+
+assert conexoes_reais == [("93.184.216.34", 443), ("93.184.216.34", 443)], conexoes_reais
+assert snis_reais == ["agenda.exemplo.test", "agenda.exemplo.test"], snis_reais
+# Restaura o cache ext anterior para os testes seguintes.
+cal.salvar_cache(ext)
+
+# Dobra RFC 5545 no meio de UTF-8 multibyte e U+2028 sem quebrar linhas no parser.
+ics_bytes_utf8_ls = (
+    b"BEGIN:VCALENDAR\r\n"
+    b"BEGIN:VEVENT\r\n"
+    b"DTSTART:20260521\r\n"
+    b"SUMMARY:Reuni\xc3\r\n \xa3o\xe2\x80\xa8final\r\n"
+    b"DESCRIPTION:Nota\xe2\x80\xa8SUMMARY:Falso\r\n"
+    b"END:VEVENT\r\n"
+    b"END:VCALENDAR\r\n"
+)
+lidos_utf8 = cal.parsear_ics(ics_bytes_utf8_ls)
+assert lidos_utf8 == [("2026-05-21", "Reunião final")], lidos_utf8
+
+# Datas extremas no astimezone (0001 e 9999) não derrubam o parser; TZID desconhecido mantém fallback.
+assert cal._parsear_dtstart([], "00010101T000000Z") == (None, None)
+assert cal._parsear_dtstart(["TZID=UTC"], "00010101T000000") == (None, None)
+assert cal._parsear_dtstart(["TZID=Fuso/Inexistente"], "20260522T093000") == ("2026-05-22", "09:30")
+os.environ["TZ"] = "Asia/Tokyo"
+if hasattr(time, "tzset"):
+    time.tzset()
+try:
+    assert cal._parsear_dtstart([], "99991231T235959Z") == (None, None)
+    assert cal._parsear_dtstart(["TZID=UTC"], "99991231T235959") == (None, None)
+finally:
+    os.environ["TZ"] = "America/Sao_Paulo"
+    if hasattr(time, "tzset"):
+        time.tzset()
+ics_extremos = (
+    b"BEGIN:VCALENDAR\r\n"
+    b"BEGIN:VEVENT\r\nDTSTART:00010101T000000Z\r\nSUMMARY:Ano 1\r\nEND:VEVENT\r\n"
+    b"BEGIN:VEVENT\r\nDTSTART:99991231T235959Z\r\nSUMMARY:Ano 9999\r\nEND:VEVENT\r\n"
+    b"BEGIN:VEVENT\r\nDTSTART:20260523\r\nSUMMARY:Normal\r\nEND:VEVENT\r\n"
+    b"END:VCALENDAR\r\n"
+)
+lidos_extremos = cal.parsear_ics(ics_extremos)
+assert ("2026-05-23", "Normal") in lidos_extremos, lidos_extremos
+
 # Falha atômica ao gravar cache preserva cache anterior sem deixar .tmp.
 dump_orig = cal.json.dump
 def dump_falho(obj, f, **kw):
@@ -666,6 +851,54 @@ if cal.TEM_QT:
     assert win._thread_sync is None
     win._sincronizando = False
     win.close()
+
+    # Fechar a janela durante sincronização lenta em QThread adia o fechamento sem SIGABRT nem QMessageBox.
+    cal.AVISOS_PENDENTES.clear()
+    for simular_erro in (False, True):
+        iniciou = threading.Event()
+        liberar = threading.Event()
+        caixas_abertas = []
+
+        def sync_lenta(ao_avisar=None, err=simular_erro):
+            iniciou.set()
+            liberar.wait(timeout=5)
+            if ao_avisar:
+                ao_avisar("aviso ignorado no fechamento")
+            if err:
+                raise cal.ErroSincronizacao("erro ignorado no fechamento")
+            return {"2026-05-10": ["Sincronizado no fechamento"]}, 1
+
+        orig_sync = cal.sincronizar_ics
+        orig_warn = cal.QMessageBox.warning
+        orig_info = cal.QMessageBox.information
+        cal.sincronizar_ics = sync_lenta
+        cal.QMessageBox.warning = lambda *a, **kw: caixas_abertas.append(("warning", a))
+        cal.QMessageBox.information = lambda *a, **kw: caixas_abertas.append(("info", a))
+        try:
+            win2 = cal.CalendarioJangada()
+            win2.show()
+            app.processEvents()
+            win2.iniciar_sincronizacao()
+            assert iniciou.wait(timeout=5), "thread de sincronização não iniciou"
+            assert win2._thread_sync is not None and win2._thread_sync.isRunning()
+            win2.close()
+            assert win2._fechamento_pendente is True
+            assert win2.isHidden() is True
+            liberar.set()
+            prazo = time.time() + 5
+            while (win2._thread_sync is not None or win2._fechamento_pendente) and time.time() < prazo:
+                app.processEvents()
+                time.sleep(0.01)
+            app.processEvents()
+            assert win2._thread_sync is None
+            assert win2._fechamento_pendente is False
+            assert not win2.isVisible()
+            assert not caixas_abertas, f"QMessageBox não deveria abrir no fechamento: {caixas_abertas}"
+        finally:
+            liberar.set()
+            cal.sincronizar_ics = orig_sync
+            cal.QMessageBox.warning = orig_warn
+            cal.QMessageBox.information = orig_info
 PY
 
 # 8. Hardening de cli_importar: recusa symlink/FIFO e sanitiza ANSI/C1/Bidi.
