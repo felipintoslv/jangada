@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Histórico da área de transferência: mostra os itens no fuzzel e copia de novo
+# o escolhido.
+#
+# Uso:
+#   jangada-area-transferencia [-h|--ajuda]
+set -euo pipefail
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+
+case "${1:-}" in
+  "") ;;
+  -h | --ajuda)
+    sed -n '2,6s/^# \{0,1\}//p' "$0"
+    exit 0
+    ;;
+  *) echo "argumento desconhecido: $1" >&2; exit 1 ;;
+esac
+
+for par in cliphist:cliphist wl-copy:wl-clipboard; do
+  command -v "${par%%:*}" >/dev/null 2>&1 && continue
+  mensagem="${par%%:*} não encontrado; instale o pacote ${par#*:}"
+  echo "$mensagem" >&2
+  jangada_notificar "Área de transferência" "$mensagem"
+  exit 1
+done
+
+# Num cano, o pipefail trocaria a escolha por erro quando o fuzzel fecha antes
+# de ler a lista toda e o cliphist recebe SIGPIPE.
+item="$(jangada_fuzzel --prompt "copiar > " < <(cliphist list))" || exit 0
+[[ -n "$item" ]] || exit 0
+printf '%s\n' "$item" | cliphist decode | wl-copy

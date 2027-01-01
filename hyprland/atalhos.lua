@@ -13,9 +13,9 @@ end
 -- Programas
 j.atalho(SUPER .. " + RETURN", "Terminal", j.cmd("jangada-terminal"))
 j.atalho(SUPER .. " + SPACE", "Lançador de aplicativos", lancador)
-j.atalho(SUPER .. " + ESCAPE", "Menu jangada", j.cmd("jangada-menu"))
+j.atalho(SUPER .. " + ESCAPE", "Menu de energia", j.cmd("jangada-energia"))
 j.atalho(SUPER .. " + C", "Calendário", j.cmd("jangada-calendario"))
-j.atalho(SUPER .. " + V", "Histórico da área de transferência", j.cmd("jangada-menu", "area-transferencia"))
+j.atalho(SUPER .. " + V", "Histórico da área de transferência", j.cmd("jangada-area-transferencia"))
 j.atalho(SUPER .. " + SLASH", "Mostrar todos os atalhos", j.cmd("jangada-atalhos"))
 j.atalho(SUPER .. " + CTRL + L", "Bloquear a tela", j.cmd("jangada-bloquear"))
 j.atalho(SUPER .. " + SHIFT + M", "Mostrar ou esconder o miniplayer", j.cmd("jangada-miniplayer"))

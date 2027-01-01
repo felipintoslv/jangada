@@ -51,6 +51,7 @@ binds {
     Mod+Q { close-window; }
     Mod+O { toggle-overview; }
     Mod+W { spawn "qs" "-c" "noctalia-shell" "ipc" "call" "lockScreen" "lock"; }
+    Mod+Escape { spawn "qs" "-c" "noctalia-shell" "ipc" "call" "sessionMenu" "toggle"; }
     /-Mod+X { spawn "desligado"; }
     Mod+Minus { set-column-width "-10%"; }
 }
@@ -72,6 +73,8 @@ conferir "terminal com título passa pelo jangada-terminal" \
   tem "$u" 'j.cmd("jangada-terminal", "--titulo notas -e nvim")'
 conferir "allow-when-locked vira locked" tem "$u" '"XF86AudioMute"'
 conferir "bloqueio do Noctalia vira jangada-bloquear" tem "$u" 'j.cmd("jangada-bloquear")'
+conferir "menu de sessão do Noctalia vira jangada-energia" \
+  tem "$u" '"Menu de energia", j.cmd("jangada-energia")'
 conferir "conflito com o padrão sai comentado" tem "$u" '-- j.atalho(SUPER .. " + RETURN"'
 conferir "ação sem equivalente listada" tem "$u" '--   Mod+O: toggle-overview'
 conferir "nó desligado com /- some" bash -c '! grep -q desligado "$1"' _ "$u"

@@ -260,7 +260,7 @@ def acao_niri(acao, arg):
 # Chamadas ao Noctalia que o jangada faz por conta própria, em qualquer interface.
 NOCTALIA = {
     "lockScreen": ('j.cmd("jangada-bloquear")', "Bloquear a tela"),
-    "sessionMenu": ('j.cmd("jangada-menu")', "Menu jangada"),
+    "sessionMenu": ('j.cmd("jangada-energia")', "Menu de energia"),
 }
 
 ativos, conflitos, sem_par = [], [], []
