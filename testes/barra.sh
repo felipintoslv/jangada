@@ -24,8 +24,8 @@ sem_comentario default/waybar/config.jsonc >"$tmp/config.json"
 
 # Caso 1: ordem dos módulos da barra deitada, sem o custom/catamara nem o
 # custom/indicadores, cujos comandos saíram do padrão.
-conferir "caso 1: módulos da esquerda na ordem, com as áreas de trabalho logo depois do menu" \
-  jq_ok '.["modules-left"] == ["custom/menu", "hyprland/workspaces", "custom/agentes", "custom/miniplayer", "hyprland/window"]' "$tmp/config.json"
+conferir "caso 1: módulos da esquerda na ordem, a partir das áreas de trabalho" \
+  jq_ok '.["modules-left"] == ["hyprland/workspaces", "custom/agentes", "custom/miniplayer", "hyprland/window"]' "$tmp/config.json"
 conferir "caso 1: módulos do centro e da direita na ordem" \
   jq_ok '.["modules-center"] == ["clock"] and .["modules-right"] == ["tray", "custom/atualizacoes",
     "systemd-failed-units", "privacy", "idle_inhibitor", "cpu", "memory", "temperature", "disk",
@@ -52,7 +52,7 @@ if [[ -f "$gerado" ]]; then
   sem_comentario "$gerado" >"$tmp/borda.json"
   conferir "caso 3: borda.jsonc é JSON" jq_ok . "$tmp/borda.json"
   conferir "caso 3: barra em pé com os mesmos módulos da deitada, sem custom/catamara nem custom/indicadores" \
-    jq_ok '.["modules-left"] == ["custom/menu", "hyprland/workspaces", "custom/agentes", "custom/miniplayer"]
+    jq_ok '.["modules-left"] == ["hyprland/workspaces", "custom/agentes", "custom/miniplayer"]
       and has("custom/indicadores") == false and has("custom/catamara") == false' "$tmp/borda.json"
   conferir "caso 3: barra em pé sem o Samburá, aposentado" \
     jq_ok '.["modules-left"] | index("custom/sambura") == null' "$tmp/borda.json"

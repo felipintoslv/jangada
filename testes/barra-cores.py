@@ -79,7 +79,6 @@ class Cores(unittest.TestCase):
                                ('#disk.aviso', '#disk.critico'): '@falha',
                                ('#systemd-failed-units.degraded',): '@falha', ('#privacy-item',): '@atencao',
                                ('#pulseaudio.microfone.source-muted',): '@atencao',
-                               ('#custom-menu',): '@primaria', ('#custom-menu:hover',): '@atencao',
                                ('#custom-sessao:hover',): '@atencao', ('#idle_inhibitor.activated',): '@atencao',
                                ('#custom-atualizacoes.pendente',): '@atencao'}.items():
             with self.subTest(seletores):
@@ -87,10 +86,10 @@ class Cores(unittest.TestCase):
         for seletor in ('#battery.critico', '#disk.critico'):
             self.assertEqual(estilo(seletor)['font-weight'], 'bold')
 
-    def test_primaria_so_em_marca_area_ativa_e_mouse(self):
+    def test_primaria_so_em_area_ativa_e_mouse(self):
         com_primaria = {nome for nomes, propriedades in REGRAS for nome in nomes
                         if any(re.search(r'@primaria\b', valor) for valor in propriedades.values())}
-        self.assertEqual(com_primaria, {'#custom-menu', '#workspaces button.active', '#workspaces button:hover'})
+        self.assertEqual(com_primaria, {'#workspaces button.active', '#workspaces button:hover'})
 
     def test_contraste_de_cada_texto(self):
         textos = [nome for nomes, propriedades in REGRAS if 'color' in propriedades for nome in nomes]

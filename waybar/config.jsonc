@@ -4,7 +4,7 @@
   "position": "top",
   "height": 32,
   "spacing": 4,
-  "modules-left": ["custom/menu", "hyprland/workspaces", "custom/agentes", "custom/miniplayer", "hyprland/window"],
+  "modules-left": ["hyprland/workspaces", "custom/agentes", "custom/miniplayer", "hyprland/window"],
   "modules-center": ["clock"],
   "modules-right": [
     "tray",
@@ -23,16 +23,6 @@
     "battery",
     "custom/sessao"
   ],
-
-  // Ponto de entrada do menu central do jangada na barra.
-  // Clique abre o menu fuzzel; clique direito abre o terminal.
-  "custom/menu": {
-    "format": "󱒅",
-    "tooltip": true,
-    "tooltip-format": "Menu Jangada (botão direito: terminal)",
-    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-menu",
-    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-terminal"
-  },
 
   "hyprland/workspaces": {
     "format": "{name}",

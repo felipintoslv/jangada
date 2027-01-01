@@ -11,6 +11,18 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 MIGRACAO = REPO / 'migrations/202610171200-barra-sem-sambura.sh'
 MODULO = 'custom/sambura'
+# O botão do menu, que saiu do padrão depois destas migrações.
+MENU = '''  // Ponto de entrada do menu central do jangada na barra.
+  // Clique abre o menu fuzzel; clique direito abre o terminal.
+  "custom/menu": {
+    "format": "󱒅",
+    "tooltip": true,
+    "tooltip-format": "Menu Jangada (botão direito: terminal)",
+    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-menu",
+    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-terminal"
+  },
+
+'''
 BLOCO = '''  "custom/sambura": {
     "format": "Samburá",
     "tooltip": true,
@@ -19,6 +31,12 @@ BLOCO = '''  "custom/sambura": {
   },
 
 '''
+
+
+def com_menu(padrao):
+    """O padrão da época destas migrações: o atual com o botão do menu de volta."""
+    texto = padrao.replace('"modules-left": [', '"modules-left": ["custom/menu", ', 1)
+    return texto.replace('  "hyprland/workspaces": {', MENU + '  "hyprland/workspaces": {', 1)
 
 
 def carregar(texto):
@@ -36,7 +54,7 @@ class Retirada(unittest.TestCase):
         self.alvo.parent.mkdir(parents=True)
         self.ambiente = dict(os.environ, XDG_CONFIG_HOME=str(self.tmp),
                              JANGADA_PATH=str(REPO), JANGADA_SIMULAR='0')
-        self.padrao = (REPO / 'waybar/config.jsonc').read_text()
+        self.padrao = com_menu((REPO / 'waybar/config.jsonc').read_text())
 
     def migrar(self, simular=False):
         ambiente = dict(self.ambiente, JANGADA_SIMULAR=str(int(simular)))
@@ -59,10 +77,10 @@ class Retirada(unittest.TestCase):
         self.assertEqual(len(self.copias()), 1)
 
     def test_padrao_sem_sambura(self):
-        dados = carregar(self.padrao)
+        dados = carregar((REPO / 'waybar/config.jsonc').read_text())
         self.assertNotIn(MODULO, dados)
         self.assertNotIn(MODULO, dados['modules-left'])
-        self.assertEqual(dados['modules-left'][0], 'custom/menu')
+        self.assertEqual(dados['modules-left'][0], 'hyprland/workspaces')
         self.assertNotIn('sambura', (REPO / 'waybar/base.css').read_text())
         self.assertNotIn('sambura', (REPO / 'bin/jangada-barra').read_text())
 

@@ -12,6 +12,18 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 NOME = '202610172200-barra-catamara.sh'
 NOME_ANTIGA = '202609271000-barra-indicadores.sh'
+# O botão do menu, que saiu do padrão depois destas migrações.
+MENU = '''  // Ponto de entrada do menu central do jangada na barra.
+  // Clique abre o menu fuzzel; clique direito abre o terminal.
+  "custom/menu": {
+    "format": "󱒅",
+    "tooltip": true,
+    "tooltip-format": "Menu Jangada (botão direito: terminal)",
+    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-menu",
+    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-terminal"
+  },
+
+'''
 # A migração lê o padrão ao lado dela. O padrão atual já não tem o botão, então
 # o teste monta uma árvore temporária com o padrão de 17/10/2026, que tinha.
 BLOCO_PADRAO = '''  // Botão do Catamarã, outro projeto. Mostra só a logo, que vem do base.css,
@@ -63,6 +75,12 @@ CATAMARA_ANTIGO = '''  "custom/catamara": {
 '''
 
 
+def com_menu(padrao):
+    """O padrão da época destas migrações: o atual com o botão do menu de volta."""
+    texto = padrao.replace('"modules-left": [', '"modules-left": ["custom/menu", ', 1)
+    return texto.replace('  "hyprland/workspaces": {', MENU + '  "hyprland/workspaces": {', 1)
+
+
 def carregar(texto):
     tokens = re.findall(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[^/" ]+', texto)
     limpo = ''.join(t for t in tokens if not t.startswith(('//', '/*')))
@@ -85,7 +103,7 @@ class Migracao(unittest.TestCase):
         shutil.copy(REPO / 'install/lib.sh', self.raiz / 'install/lib.sh')
         for nome in (NOME, NOME_ANTIGA):
             shutil.copy(REPO / 'migrations' / nome, self.raiz / 'migrations' / nome)
-        atual = (REPO / 'waybar/config.jsonc').read_text()
+        atual = com_menu((REPO / 'waybar/config.jsonc').read_text())
         self.padrao = atual.replace('"custom/menu", "hyprland/workspaces"',
                                     '"custom/menu", "custom/catamara", "hyprland/workspaces"', 1)
         self.padrao = self.padrao.replace('  "hyprland/workspaces": {',
@@ -119,8 +137,9 @@ class Migracao(unittest.TestCase):
         return carregar(depois)
 
     def test_padrao_atual_nao_traz_o_botao_de_volta(self):
-        # Com o padrão de hoje, sem o botão, a migração só tira os indicadores.
-        shutil.copy(REPO / 'waybar/config.jsonc', self.raiz / 'waybar/config.jsonc')
+        # Com o padrão sem o botão do Catamarã, a migração só tira os indicadores.
+        atual = com_menu((REPO / 'waybar/config.jsonc').read_text())
+        (self.raiz / 'waybar/config.jsonc').write_text(atual)
         antes = self.padrao.replace('"custom/menu", "custom/catamara", "hyprland/workspaces", "custom/agentes",',
                                     '"custom/menu", "hyprland/workspaces", "custom/agentes", "custom/indicadores",', 1)
         antes = re.sub(r'  // Botão do Catamarã.*?\n  \},\n\n', '', antes, count=1, flags=re.S)
@@ -128,7 +147,7 @@ class Migracao(unittest.TestCase):
         self.assertIn('custom/indicadores', carregar(antes))
         self.alvo.write_text(antes)
         self.assertEqual(self.migrar().returncode, 0)
-        self.assertEqual(self.alvo.read_text(), (REPO / 'waybar/config.jsonc').read_text())
+        self.assertEqual(self.alvo.read_text(), atual)
 
     def test_padrao_novo(self):
         dados = carregar(self.padrao)

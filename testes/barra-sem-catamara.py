@@ -13,6 +13,18 @@ MIGRACOES = [REPO / 'migrations' / n for n in (
     '202610172200-barra-catamara.sh', '202610172210-barra-catamara-estilo.sh',
     '202610250000-barra-sem-catamara.sh')]
 MIGRACAO = MIGRACOES[-1]
+# O botão do menu, que saiu do padrão depois destas migrações.
+MENU = '''  // Ponto de entrada do menu central do jangada na barra.
+  // Clique abre o menu fuzzel; clique direito abre o terminal.
+  "custom/menu": {
+    "format": "󱒅",
+    "tooltip": true,
+    "tooltip-format": "Menu Jangada (botão direito: terminal)",
+    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-menu",
+    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-terminal"
+  },
+
+'''
 BLOCO = '''  // Botão do Catamarã, outro projeto. Mostra só a logo, que vem do base.css,
   // para a largura não mudar; os números ficam na dica e o estado vira classe.
   // Sem o Catamarã instalado, com erro ou demora dele, o comando não imprime
@@ -70,6 +82,12 @@ STYLE_ANTIGO = '''@import url("base.css");
 '''
 
 
+def com_menu(padrao):
+    """O padrão da época destas migrações: o atual com o botão do menu de volta."""
+    texto = padrao.replace('"modules-left": [', '"modules-left": ["custom/menu", ', 1)
+    return texto.replace('  "hyprland/workspaces": {', MENU + '  "hyprland/workspaces": {', 1)
+
+
 def carregar(texto):
     tokens = re.findall(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[^/" ]+', texto)
     limpo = ''.join(t for t in tokens if not t.startswith(('//', '/*')))
@@ -85,7 +103,7 @@ class Migracao(unittest.TestCase):
         self.alvo.parent.mkdir(parents=True)
         self.ambiente = dict(os.environ, XDG_CONFIG_HOME=str(self.tmp),
                              JANGADA_PATH=str(REPO), JANGADA_SIMULAR='0')
-        self.padrao = (REPO / 'waybar/config.jsonc').read_text()
+        self.padrao = com_menu((REPO / 'waybar/config.jsonc').read_text())
         # A barra de antes: o padrão atual com o botão de volta.
         self.com_botao = self.padrao.replace(
             '"custom/menu", "hyprland/workspaces"', '"custom/menu", "custom/catamara", "hyprland/workspaces"', 1)
@@ -128,11 +146,12 @@ class Migracao(unittest.TestCase):
         self.assertEqual(self.copias(), [])
 
     def test_padrao_sem_o_botao(self):
-        dados = carregar(self.padrao)
+        atual = (REPO / 'waybar/config.jsonc').read_text()
+        dados = carregar(atual)
         self.assertNotIn('custom/catamara', dados)
         self.assertEqual(dados['modules-left'],
-                         ['custom/menu', 'hyprland/workspaces', 'custom/agentes', 'custom/miniplayer', 'hyprland/window'])
-        self.assertNotIn('catamar', self.padrao.lower())
+                         ['hyprland/workspaces', 'custom/agentes', 'custom/miniplayer', 'hyprland/window'])
+        self.assertNotIn('catamar', atual.lower())
         self.assertNotIn('catamar', (REPO / 'waybar/base.css').read_text().lower())
         self.assertNotIn('catamar', (REPO / 'bin/jangada-barra').read_text().lower())
         self.assertFalse((REPO / 'bin/jangada-barra-catamara').exists())

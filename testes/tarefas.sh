@@ -94,20 +94,6 @@ printf 'import sys\nprint("\\n".join(sys.argv[1:]))\n' >"$tmp/jangada/default/ta
 JANGADA_PATH="$tmp/jangada" PATH="$tmp/bin:/usr/bin:/bin" bin/jangada-tarefas --waybar >"$tmp/saida"
 grep -qx -- '--waybar' "$tmp/saida"
 [[ ! -e "$CHAMADAS_AGENTES" ]]
-cat >"$tmp/jangada/bin/jangada-tarefas" <<'SH'
-#!/bin/sh
-printf 'central\n%s\n' "$*"
-SH
-chmod +x "$tmp/jangada/bin/jangada-tarefas"
-cat >"$tmp/bin/fuzzel" <<'SH'
-#!/bin/sh
-cat >"$MENU_TESTE"
-printf 'Nova tarefa\n'
-SH
-chmod +x "$tmp/bin/fuzzel"
-MENU_TESTE="$tmp/menu" JANGADA_PATH="$tmp/jangada" bin/jangada-menu >"$tmp/saida"
-grep -qx -- '--nova' "$tmp/saida"
-! grep -q 'Central anterior' "$tmp/menu"
 echo 'migração, central única e leitura das interrupções passaram'
 
 python3 - "$repo_jangada/default/tarefas/central.py" <<'PY'

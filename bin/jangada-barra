@@ -91,7 +91,7 @@ CABECALHO
   "name": "vertical",
   "width": 32,
   "height": 0,
-  "modules-left": ["custom/menu", "hyprland/workspaces", "custom/agentes", "custom/miniplayer"],
+  "modules-left": ["hyprland/workspaces", "custom/agentes", "custom/miniplayer"],
   "clock": { "format": "{:%H\n%M}" },
   "systemd-failed-units": { "hide-on-ok": true, "format": "✗" },
   "cpu": { "format": "" },

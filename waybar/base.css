@@ -109,23 +109,8 @@ window#waybar.vertical #custom-miniplayer {
 
 #clock, #pulseaudio, #network, #bluetooth, #cpu, #memory, #temperature, #battery, #tray,
 #mpris, #idle_inhibitor, #custom-atualizacoes, #window,
-#systemd-failed-units, #privacy-item, #disk, #custom-menu, #custom-sessao {
+#systemd-failed-units, #privacy-item, #disk, #custom-sessao {
   padding: 0 8px;
-}
-
-#custom-menu {
-  color: @primaria;
-  font-size: 0;
-  min-width: 20px;
-  min-height: 20px;
-  background-image: -gtk-recolor(url("../logo/jangada-symbolic.svg"));
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 20px 20px;
-}
-
-#custom-menu:hover {
-  color: @atencao;
 }
 
 #custom-sessao {
@@ -184,7 +169,6 @@ window#waybar.vertical #custom-miniplayer {
    ser a largura, então a folga interna troca de eixo. A classe vem do "name"
    da configuração que o jangada-barra gera. */
 window#waybar.vertical #workspaces button,
-window#waybar.vertical #custom-menu,
 window#waybar.vertical #custom-agentes,
 window#waybar.vertical #clock,
 window#waybar.vertical #pulseaudio,

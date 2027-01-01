@@ -27,6 +27,18 @@ COMANDO = REPO / 'bin/jangada-miniplayer-barra'
 MODULO = 'custom/miniplayer'
 BARRAMENTO = '--barramento' in sys.argv
 
+# O botão do menu, que saiu do padrão depois destas migrações.
+MENU = '''  // Ponto de entrada do menu central do jangada na barra.
+  // Clique abre o menu fuzzel; clique direito abre o terminal.
+  "custom/menu": {
+    "format": "󱒅",
+    "tooltip": true,
+    "tooltip-format": "Menu Jangada (botão direito: terminal)",
+    "on-click": "setsid -f $JANGADA_PATH/bin/jangada-menu",
+    "on-click-right": "setsid -f $JANGADA_PATH/bin/jangada-terminal"
+  },
+
+'''
 MIDIA = '''  // Mídia, escrita à mão.
   "custom/midia": {
     "exec": "$JANGADA_PATH/bin/jangada-midia --waybar",
@@ -38,6 +50,12 @@ MIDIA = '''  // Mídia, escrita à mão.
   },
 
 '''
+
+
+def com_menu(padrao):
+    """O padrão da época destas migrações: o atual com o botão do menu de volta."""
+    texto = padrao.replace('"modules-left": [', '"modules-left": ["custom/menu", ', 1)
+    return texto.replace('  "hyprland/workspaces": {', MENU + '  "hyprland/workspaces": {', 1)
 
 
 def carregar(texto):
@@ -59,7 +77,7 @@ class Migracao(unittest.TestCase):
         self.alvo.parent.mkdir(parents=True)
         self.ambiente = dict(os.environ, HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp), JANGADA_PATH=str(REPO),
                              JANGADA_SIMULAR='0')
-        self.padrao = (REPO / 'waybar/config.jsonc').read_text()
+        self.padrao = com_menu((REPO / 'waybar/config.jsonc').read_text())
         self.definicao = carregar(self.padrao)[MODULO]
         inicio = self.padrao.index('  // Música em uso')
         self.bloco = self.padrao[inicio:self.padrao.index('  // Título da janela em foco')]
