@@ -248,7 +248,7 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         self.assertEqual(aviso('jangada', 'critical'), ('#FF7168', '0'))
         self.assertEqual(aviso('jangada', 'normal'), ('#84FFE1', '6000'))
 
-    def test_lumon_e_tokyo_night_geram_nove_saidas_sem_reserva(self):
+    def test_lumon_e_tokyo_night_geram_dez_saidas_sem_reserva(self):
         sys.path.insert(0, str(RAIZ / 'default'))
         from visual.fichas import PADRAO, carregar_com_diagnostico
         casos = {

@@ -46,7 +46,7 @@ perm_type = { fg = "{{colors.primary.default.hex}}" }
 perm_read = { fg = "{{colors.tertiary.default.hex}}" }
 perm_write = { fg = "{{colors.error.default.hex}}" }
 perm_exec = { fg = "{{colors.on_surface.default.hex}}" }
-progress_label = { fg = "{{colors.on_surface.default.hex}}", bold = true }
+progress_label = { bold = true }
 progress_normal = { fg = "{{colors.primary.default.hex}}", bg = "{{colors.surface_container.default.hex}}" }
 progress_error = { fg = "{{colors.error.default.hex}}", bg = "{{colors.surface_container.default.hex}}" }
 

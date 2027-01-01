@@ -318,6 +318,7 @@ for secao, permitidas in esquema_26_9_1.items():
 chaves_regra = {'mime', 'url', 'is', 'fg', 'bg', 'bold', 'italic', 'underline',
                 'blink', 'blink_rapid', 'reversed', 'hidden', 'crossed', 'dim'}
 assert isinstance(dados['filetype']['rules'], list) and dados['filetype']['rules'], 'filetype.rules vazio'
+assert 'fg' not in dados['status']['progress_label'], 'progress_label não deve definir fg'
 for idx, regra in enumerate(dados['filetype']['rules']):
     assert isinstance(regra, dict) and set(regra) <= chaves_regra, f'regra inválida #{idx}: {regra}'
     assert 'mime' in regra or 'url' in regra, f'regra sem mime nem url #{idx}'
@@ -391,7 +392,7 @@ EOF
   vars_ausente="$(sed -n 's/.* \([0-9][0-9]*\) variáveis.*/\1/p' <<<"$sim_ausente")"
   vars_definida="$(sed -n 's/.* \([0-9][0-9]*\) variáveis.*/\1/p' <<<"$sim_definida")"
   conferir "simular-hypr.lua omite hl.env de YAZI_CONFIG_HOME quando pré-definida" \
-    [ -n "$vars_ausente" ] && [ -n "$vars_definida" ] && [ "$vars_ausente" -eq $((vars_definida + 1)) ]
+    bash -c '[[ -n "$1" && -n "$2" && "$1" -eq $(($2 + 1)) ]]' _ "$vars_ausente" "$vars_definida"
 else
   echo "pulado: testes Lua de YAZI_CONFIG_HOME exigem lua5.4"
 fi
