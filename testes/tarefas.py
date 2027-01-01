@@ -4825,6 +4825,33 @@ while not (pasta / 'parar-clientes').exists():
         visivel = j.nome.texto_visivel()
         self.assertEqual(len(visivel.splitlines()), 2)
         self.assertTrue(visivel.endswith('…'))
+        # Emojis fora do plano básico na primeira linha não partem palavras nem estouram a largura.
+        com_emojis = (
+            '🚀 🎯 🔧 🧭 corrigir painel direito mantendo palavras inteiras '
+            'mesmo com simbolos fora do plano basico na primeira linha do titulo '
+            'e texto extra suficiente para exigir reticencias no fim da segunda linha'
+        )
+        palavras_originais = com_emojis.split()
+        j.mostrar(dict(j.sessoes, **{'projeto--um': janela.replace(s, tarefa=com_emojis, mensagem='Curta', aviso='')}))
+        for largura, altura in ((1200, 780), (700, 460)):
+            with self.subTest(emojis=True, largura=largura, altura=altura):
+                j.resize(largura, altura)
+                if largura < 940:
+                    j.exibir_detalhe(True)
+                assentar()
+                visivel = j.nome.texto_visivel()
+                linhas = visivel.splitlines()
+                self.assertEqual(len(linhas), 2)
+                self.assertTrue(visivel.endswith('…'))
+                palavras_l1 = linhas[0].split()
+                self.assertGreater(len(palavras_l1), 4)
+                self.assertEqual(palavras_l1, palavras_originais[:len(palavras_l1)])
+                resto_esperado = ' '.join(palavras_originais[len(palavras_l1):])
+                self.assertTrue(linhas[1][:-1])
+                self.assertTrue(resto_esperado.startswith(linhas[1][:-1]))
+                largura_util = j.nome.contentsRect().width()
+                for linha in linhas:
+                    self.assertLessEqual(j.nome.fontMetrics().horizontalAdvance(linha), largura_util)
 
     def test_mostrar_entrega_nao_consulta_rodadas_da_nova_tarefa(self):
         j = self.janela
