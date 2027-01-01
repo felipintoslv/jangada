@@ -191,7 +191,7 @@ class Migracao(unittest.TestCase):
         aviso = 'custom/menu pessoal mantido'
         direta = '$JANGADA_PATH/bin/jangada-menu'
         for clique in ('meu-menu', f'{direta}; id', f'{direta} & id', f'{direta} && id', f'{direta} | cat', f'id; {direta}',
-                       f'$(id)/{direta}', f'"$(id)/jangada-menu"', f'`id`/jangada-menu', f'sh -c "{direta}"', f'{direta}\nid',
+                       f'$(id)/{direta}', '"$(id)/jangada-menu"', '`id`/jangada-menu', f'sh -c "{direta}"', f'{direta}\nid',
                        f'{direta} area-transferencia', f'{direta} >/tmp/x', f'echo {direta}', '/opt/outro-jangada-menu',
                        'jangada-menu-meu', 'X=1 jangada-menu', '', None, 3, ['jangada-menu']):
             with self.subTest(clique):
@@ -308,9 +308,9 @@ class Migracao(unittest.TestCase):
 CLIPHIST = '''#!/bin/bash
 echo "$*" >>"$FALSOS/chamadas"
 case "$1" in
-  list) printf '%s\\n' $'1\\tprimeiro' $'2\\tcom  espaços e \\\\barra'
+  list) [[ -z "${LISTA_FALHA:-}" ]] || exit 1
+    printf '%s\\n' $'1\\tprimeiro' $'2\\tcom  espaços e \\\\barra'
     if [[ -n "${LISTA_LONGA:-}" ]]; then
-      echo $BASHPID >"$FALSOS/pid"
       exec yes $'3\\tresto'
     fi ;;
   decode) cat >"$FALSOS/decodificar"; printf 'conteúdo\\n\\001fim' ;;
@@ -379,8 +379,22 @@ class AreaTransferencia(unittest.TestCase):
         self.assertTrue((self.tmp / 'copiado').exists())
         self.assertEqual((self.tmp / 'decodificar').read_text(), '1\tprimeiro\n')
 
+    def test_lista_que_falha(self):
+        for ambiente in ({'CANCELAR': '1'}, {'ESCOLHA': ''}):
+            with self.subTest(ambiente):
+                resultado = self.rodar(LISTA_FALHA='1', **ambiente)
+                self.assertEqual(resultado.returncode, 1)
+                self.assertIn('não consegui ler o histórico', resultado.stderr)
+                self.assertIn('não consegui ler o histórico', (self.tmp / 'aviso').read_text())
+                self.assertFalse((self.tmp / 'copiado').exists())
+
+    def test_cancelar_com_a_lista_cortada(self):
+        resultado = self.rodar(LISTA_LONGA='1', CANCELAR='1')
+        self.assertEqual((resultado.returncode, resultado.stderr), (0, ''))
+        self.assertFalse((self.tmp / 'aviso').exists())
+
     def test_falta_de_programa(self):
-        for programa in ('cliphist', 'wl-copy'):
+        for programa in ('cliphist', 'wl-copy', 'fuzzel'):
             with self.subTest(programa):
                 guardado = (self.tmp / programa).rename(self.tmp / 'guardado')
                 resultado = self.rodar(ESCOLHA='1\tprimeiro\n')

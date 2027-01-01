@@ -17,16 +17,33 @@ case "${1:-}" in
   *) echo "argumento desconhecido: $1" >&2; exit 1 ;;
 esac
 
-for par in cliphist:cliphist wl-copy:wl-clipboard; do
-  command -v "${par%%:*}" >/dev/null 2>&1 && continue
-  mensagem="${par%%:*} não encontrado; instale o pacote ${par#*:}"
-  echo "$mensagem" >&2
-  jangada_notificar "Área de transferência" "$mensagem"
+# Pelo atalho não há terminal: o erro vai também como notificação.
+falhar() {
+  echo "$1" >&2
+  jangada_notificar "Área de transferência" "$1"
   exit 1
+}
+
+for par in cliphist:cliphist wl-copy:wl-clipboard fuzzel:fuzzel; do
+  command -v "${par%%:*}" >/dev/null 2>&1 \
+    || falhar "${par%%:*} não encontrado; instale o pacote ${par#*:}"
 done
 
-# Num cano, o pipefail trocaria a escolha por erro quando o fuzzel fecha antes
-# de ler a lista toda e o cliphist recebe SIGPIPE.
-item="$(jangada_fuzzel --prompt "copiar > " < <(cliphist list))" || exit 0
-[[ -n "$item" ]] || exit 0
+# O fuzzel que fecha antes de ler a lista toda derruba o cliphist com SIGPIPE
+# (141), o que não é erro. Devolve 3 só quando a lista falhou por outro motivo.
+escolher() {
+  local estados
+  cliphist list | jangada_fuzzel --prompt "copiar > " || {
+    estados=("${PIPESTATUS[@]}")
+    ((estados[0] == 0 || estados[0] == 141)) || return 3
+    return "${estados[1]}"
+  }
+}
+
+codigo=0
+item="$(escolher)" || codigo=$?
+if [[ -z "$item" ]]; then
+  ((codigo != 3)) || falhar "não consegui ler o histórico do cliphist"
+  exit 0
+fi
 printf '%s\n' "$item" | cliphist decode | wl-copy
