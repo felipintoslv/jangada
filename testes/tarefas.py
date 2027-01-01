@@ -4734,6 +4734,31 @@ while not (pasta / 'parar-clientes').exists():
             APP.processEvents()
             QTest.keyClick(j.operacional.lista, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
             integrar.assert_called_once()
+        # Em modo estreito (700x460), Alt+I com foco na lista abre o detalhe e mostra Entrega > Prévia.
+        j.centrais.setCurrentIndex(0)
+        lista = json.loads(self.lista.read_text())
+        lista['sessoes'][0]['provedor_unico'] = self.unico()
+        self.lista.write_text(json.dumps(lista))
+        j.atualizar()
+        self.esperar_consulta()
+        self.entrega_falsa(provedor_unico=dict(self.unico(), marca=self.marca_unica(), marca_atual=True))
+        j.resize(700, 460)
+        j.exibir_detalhe(False)
+        j.lista.setFocus()
+        assentar()
+        self.assertTrue(j.painel_detalhes.isHidden())
+        self.assertTrue(j.lista.isVisible())
+        with patch.object(janela.QMessageBox, 'exec') as dialogo:
+            QTest.keyClick(j.lista, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+            aguardar(lambda: j.integracao_etapa is None)
+            dialogo.assert_not_called()
+        assentar()
+        self.assertTrue(j.painel_detalhes.isVisible())
+        self.assertTrue(j.entrega.isVisible())
+        self.assertIs(j.abas.currentWidget(), j.aba_entrega)
+        self.assertTrue(j.ver_previa.isChecked())
+        self.assertIn('Não houve revisão de outro provedor.', j.entrega.toPlainText())
+        self.assertFalse((self.raiz / 'gui.json').exists())
 
     def test_inspetor_rolavel_altura_natural_e_aviso_em_700x460(self):
         j = self.janela
