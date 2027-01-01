@@ -94,7 +94,7 @@ _RE_CONTROLES = re.compile(
 )
 _RE_DATA_CHAVE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# Avisos (arquivo corrompido posto de lado, permissão ampla) que a janela ainda não mostrou.
+# Avisos (arquivo corrompido posto de lado, cache ilegível, URL visível a agentes isolados) que a janela ainda não mostrou.
 AVISOS_PENDENTES = []
 CORES_FILE = os.path.join(CONFIG_DIR, "waybar/cores.css")
 
@@ -366,9 +366,25 @@ def sanitizar_texto_evento(texto, limite=MAX_TITULO_CHARS):
         limpo = limpo[:limite].rstrip()
     return limpo
 
-def desdobrar_ics(texto):
-    """Desdobra linhas conforme RFC 5545 (CRLF ou LF seguido de espaço ou tab)."""
-    return re.sub(r"\r?\n[ \t]", "", texto).splitlines()
+def desdobrar_ics(dados):
+    """Desdobra linhas conforme RFC 5545 sobre bytes e separa só em CRLF/LF."""
+    if isinstance(dados, (bytes, bytearray)):
+        desdobrado = re.sub(rb"\r?\n[ \t]", b"", bytes(dados))
+        texto = desdobrado.decode("utf-8", errors="replace")
+    else:
+        texto = re.sub(r"\r?\n[ \t]", "", dados)
+    return re.split(r"\r?\n", texto)
+
+def _vcalendar_valido(linhas):
+    """Exige envelope VCALENDAR com linhas exatas BEGIN:VCALENDAR e END:VCALENDAR."""
+    viu_inicio = False
+    for linha in linhas:
+        upper = linha.upper()
+        if upper == "BEGIN:VCALENDAR":
+            viu_inicio = True
+        elif upper == "END:VCALENDAR" and viu_inicio:
+            return True
+    return False
 
 def _desescapar_texto_ics(valor):
     def trocar(m):
@@ -398,14 +414,22 @@ def _parsear_dtstart(params, valor):
         except ValueError:
             return None, None
         if eh_utc:
-            dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone()
+            try:
+                dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone()
+            except (OverflowError, ValueError, OSError):
+                return None, None
         else:
             tzid = _extrair_tzid(params)
             if tzid:
                 try:
-                    dt = dt.replace(tzinfo=ZoneInfo(tzid)).astimezone()
+                    tz = ZoneInfo(tzid)
                 except (ZoneInfoNotFoundError, ValueError, KeyError):
-                    pass
+                    tz = None
+                if tz is not None:
+                    try:
+                        dt = dt.replace(tzinfo=tz).astimezone()
+                    except (OverflowError, ValueError, OSError):
+                        return None, None
         return dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")
 
     m_data = re.match(r"^(\d{4})(\d{2})(\d{2})$", val)
@@ -418,8 +442,13 @@ def _parsear_dtstart(params, valor):
         return dt.strftime("%Y-%m-%d"), None
     return None, None
 
-def parsear_ics(texto, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS):
-    """Extrai pares (aaaa-mm-dd, titulo) sanitizados de um texto iCalendar."""
+def _parsear_linhas_ics(
+    linhas,
+    max_eventos=MAX_EVENTOS_ICS,
+    max_titulo=MAX_TITULO_CHARS,
+    incluir_hora=True,
+):
+    """Extrai pares (aaaa-mm-dd, titulo) sanitizados de linhas iCalendar já desdobradas."""
     lidos = []
     em_vevent = False
     subnivel = 0
@@ -427,8 +456,8 @@ def parsear_ics(texto, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS)
     hora_evento = None
     resumo = None
 
-    for linha in desdobrar_ics(texto):
-        linha_limpa = linha.strip()
+    for linha in linhas:
+        linha_limpa = linha.strip(" \t\r")
         if not linha_limpa:
             continue
         upper = linha_limpa.upper()
@@ -450,7 +479,7 @@ def parsear_ics(texto, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS)
                 if upper == "END:VEVENT":
                     if data_evento and resumo:
                         titulo = resumo
-                        if hora_evento and not titulo.startswith(hora_evento):
+                        if incluir_hora and hora_evento and not titulo.startswith(hora_evento):
                             titulo = sanitizar_texto_evento(f"{hora_evento} {titulo}", limite=max_titulo)
                         if titulo:
                             lidos.append((data_evento, titulo))
@@ -470,6 +499,15 @@ def parsear_ics(texto, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS)
             elif nome_prop == "SUMMARY":
                 resumo = sanitizar_texto_evento(_desescapar_texto_ics(valor), limite=max_titulo)
     return lidos
+
+def parsear_ics(dados, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS, incluir_hora=True):
+    """Extrai pares (aaaa-mm-dd, titulo) sanitizados de bytes ou texto iCalendar."""
+    return _parsear_linhas_ics(
+        desdobrar_ics(dados),
+        max_eventos=max_eventos,
+        max_titulo=max_titulo,
+        incluir_hora=incluir_hora,
+    )
 
 def _ocultar_url_configurado(caminho_url=None):
     """Confere se calendario.url está listado em JANGADA_ISOLAR_OCULTAR(_EXTRA)."""
@@ -641,7 +679,7 @@ def validar_url_ics(url, resolver=None):
     resolver_fn = resolver or socket.getaddrinfo
     try:
         infos = resolver_fn(host, porta, type=socket.SOCK_STREAM)
-    except OSError:
+    except (OSError, UnicodeError):
         raise ErroSincronizacao("não foi possível resolver o servidor da agenda.") from None
     if not infos:
         raise ErroSincronizacao("o servidor da agenda não retornou endereços válidos.")
@@ -775,6 +813,25 @@ def baixar_ics(
     )
     try:
         with opener.open(req, timeout=timeout) as resp:
+            headers = getattr(resp, "headers", None)
+            tamanho_esperado = None
+            if headers is not None:
+                cl_lista = headers.get_all("Content-Length") if hasattr(headers, "get_all") else None
+                if cl_lista is None:
+                    cl_unico = headers.get("Content-Length")
+                    cl_lista = [cl_unico] if cl_unico is not None else []
+                if cl_lista:
+                    valores_cl = set()
+                    for cl_item in cl_lista:
+                        limpo = str(cl_item).strip()
+                        if not limpo.isdigit():
+                            raise ErroSincronizacao("cabeçalho Content-Length inválido na resposta da agenda.")
+                        valores_cl.add(int(limpo))
+                    if len(valores_cl) != 1:
+                        raise ErroSincronizacao("cabeçalho Content-Length divergente na resposta da agenda.")
+                    tamanho_esperado = next(iter(valores_cl))
+                    if tamanho_esperado > max_bytes:
+                        raise ErroSincronizacao("a resposta da agenda excede o limite de tamanho permitido.")
             partes = []
             total = 0
             while True:
@@ -785,6 +842,8 @@ def baixar_ics(
                 if total > max_bytes:
                     raise ErroSincronizacao("a resposta da agenda excede o limite de tamanho permitido.")
                 partes.append(bloco)
+            if tamanho_esperado is not None and total != tamanho_esperado:
+                raise ErroSincronizacao("a resposta da agenda veio truncada ou incompleta.")
             return b"".join(partes)
     except ErroSincronizacao:
         raise
@@ -817,8 +876,10 @@ def sincronizar_ics(resolver=None, https_handler=None, ao_avisar=None, caminho_u
             "configure uma URL https .ics em ~/.config/jangada/calendario.url antes de sincronizar."
         )
     bruto = baixar_ics(url, resolver=resolver, https_handler=https_handler)
-    texto = bruto.decode("utf-8", errors="replace")
-    lidos = parsear_ics(texto)
+    linhas = desdobrar_ics(bruto)
+    if not _vcalendar_valido(linhas):
+        raise ErroSincronizacao("a resposta da agenda não é um calendário iCalendar válido.")
+    lidos = _parsear_linhas_ics(linhas)
     eventos_ext = {}
     total = 0
     for data_ev, titulo in lidos:
@@ -943,7 +1004,7 @@ def cli_importar(args):
         sys.exit(1)
 
     # Lê e analisa o .ics antes, fora da trava, e só depois aplica ao arquivo relido.
-    lidos = parsear_ics(bruto.decode("utf-8", errors="replace"))
+    lidos = parsear_ics(bruto, incluir_hora=False)
 
     adicionados = 0
 
@@ -998,6 +1059,7 @@ class CalendarioJangada(QWidget):
 
         self._sincronizando = False
         self._thread_sync = None
+        self._fechamento_pendente = False
 
         hoje = datetime.date.today()
         self.ano_atual = hoje.year
@@ -1018,9 +1080,10 @@ class CalendarioJangada(QWidget):
 
     def closeEvent(self, event):
         if self._thread_sync is not None and self._thread_sync.isRunning():
-            with contextlib.suppress(Exception):
-                self._thread_sync.concluida.disconnect()
-                self._thread_sync.falhou.disconnect()
+            self._fechamento_pendente = True
+            self.hide()
+            event.ignore()
+            return
         super().closeEvent(event)
 
     def aplicar(self, mudanca):
@@ -1239,6 +1302,8 @@ class CalendarioJangada(QWidget):
         self.eventos_externos = eventos_ext
         self.atualizar_calendario()
         self.atualizar_painel_eventos()
+        if self._fechamento_pendente:
+            return
         for aviso in avisos:
             QMessageBox.warning(self, "Calendário", aviso)
         QMessageBox.information(
@@ -1248,6 +1313,8 @@ class CalendarioJangada(QWidget):
         )
 
     def _ao_sincronizar_erro(self, mensagem, avisos):
+        if self._fechamento_pendente:
+            return
         for aviso in avisos:
             QMessageBox.warning(self, "Calendário", aviso)
         QMessageBox.warning(self, "Calendário", mensagem)
@@ -1257,6 +1324,9 @@ class CalendarioJangada(QWidget):
         self._thread_sync = None
         self.btn_sincronizar.setEnabled(True)
         self.btn_sincronizar.setText("Sincronizar")
+        if self._fechamento_pendente:
+            self._fechamento_pendente = False
+            self.close()
 
     def mes_anterior(self):
         if self.mes_atual == 1:
