@@ -21,7 +21,7 @@ RAIZ = Path(sys.argv.pop())
 MATUGEN = shutil.which('matugen')
 DESTINOS = ('hypr/cores.lua', 'waybar/cores.css', 'mako/config', 'fuzzel/fuzzel.ini',
             'hyprlock/hyprlock.conf', 'ghostty/cores', 'alacritty/cores.toml',
-            'sddm/theme.conf.user', 'fichas.json')
+            'yazi/theme.toml', 'sddm/theme.conf.user', 'fichas.json')
 AJUDANTE = '''jangada_interface_sinalizar() { printf 'sinal %s %s\\n' "$1" "$2" >>"$ENSAIO/recargas"; }
 jangada_interface_recarregar_mako() { echo mako >>"$ENSAIO/recargas"; }
 '''
@@ -69,7 +69,7 @@ config = tomllib.loads(cfg.read_text())
 paleta = 'json' in args
 assert set(config) == {'config', 'templates'}
 assert not any(k in config['config'] for k in ('wallpaper', 'cache', 'custom_colors', 'import_json'))
-assert len(config['templates']) == 9
+assert len(config['templates']) == 10
 if paleta:
     assert config['config'] == {'version_check': False, 'caching': False}
 for modelo in config['templates'].values():
@@ -186,7 +186,7 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         tema = self.estado / 'tema'
         self.assertEqual(list(tema.iterdir()) if tema.exists() else [], [])
 
-    def test_nove_saidas_copias_e_papel_preservado(self):
+    def test_dez_saidas_copias_e_papel_preservado(self):
         antes = self.arvore(self.config)
         r = self.executar('paleta', 'crepusculo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

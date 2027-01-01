@@ -160,6 +160,34 @@ conferir "logo com falha e depois o shell" [ "$(executar_saudacao)" == $'logo\ns
 rm "$falso/bin/jangada-logo"
 conferir "sem jangada-logo o shell abre" [ "$(executar_saudacao)" == "shell" ]
 
+# Configuração base do Alacritty: isolamento, OSC 52 só de cópia, fonte, janela e atalhos.
+python3 - "$cfg" <<'EOF' || falha "configuração base do Alacritty"
+import sys, tomllib
+from pathlib import Path
+dados = tomllib.loads(Path(sys.argv[1]).read_text())
+assert dados['env']['TERM'] == 'xterm-256color', 'TERM inesperado'
+assert dados['general']['import'] == ['~/.config/jangada/alacritty/cores.toml'], 'import inesperado'
+assert dados['terminal']['osc52'] == 'OnlyCopy', 'osc52 deve permanecer OnlyCopy'
+fonte = dados['font']
+assert fonte['size'] == 12.0, 'size da fonte deve permanecer 12.0'
+for chave, estilo in (('normal', 'Regular'), ('bold', 'Bold'), ('italic', 'Italic')):
+    assert fonte[chave] == {'family': 'JetBrainsMono Nerd Font', 'style': estilo}, f'font.{chave} inesperado'
+janela = dados['window']
+assert janela['padding'] == {'x': 14, 'y': 14}, 'padding inesperado'
+assert janela['dynamic_padding'] is True, 'dynamic_padding deve ser true'
+assert janela['decorations'] == 'None', 'decorations deve ser None'
+assert dados['cursor']['style'] == {'shape': 'Block'}, 'cursor.style inesperado'
+assert dados['mouse']['hide_when_typing'] is True, 'mouse.hide_when_typing deve ser true'
+esperados = [
+    {'key': 'Insert', 'mods': 'Shift', 'action': 'Paste'},
+    {'key': 'Insert', 'mods': 'Control', 'action': 'Copy'},
+    {'key': 'Return', 'mods': 'Shift', 'chars': '\u001b[13;2u'},
+    {'key': 'Return', 'mods': 'Alt|Shift', 'chars': '\u001b[13;4u'},
+]
+assert dados['keyboard']['bindings'] == esperados, 'keyboard.bindings inesperados'
+print('ok    configuração base do Alacritty (osc52=OnlyCopy, fonte, janela e atalhos)')
+EOF
+
 # Cores do Alacritty: ANSI iguais às do Ghostty, menos a 8, que precisa de
 # 4,5:1 sobre o berinjela e o fundo de reserva e ficar mais escura que 7 e 15.
 python3 - "$repo" <<'EOF' || falha "cores ANSI e contraste da cor 8"
@@ -210,16 +238,162 @@ EOF
     fi
     conferir "cores geradas de $cor aceitas pelo alacritty migrate" \
       "$alacritty_real" migrate --dry-run -c "$tmp/cores.toml" -s
-    conferir "cor 8 legível sobre o fundo gerado de $cor" python3 - "$repo" "$tmp/cores.toml" <<'EOF'
+    conferir "cor 8 e pares cromáticos legíveis no Alacritty de $cor" python3 - "$repo" "$tmp/cores.toml" <<'EOF'
 import sys, tomllib
 sys.path.insert(0, sys.argv[1] + '/default')
 from visual.fichas import contraste
 c = tomllib.load(open(sys.argv[2], 'rb'))['colors']
-sys.exit(contraste(c['bright']['black'], c['primary']['background']) < 4.5)
+pares = [
+    ('bright.black/primary.background', c['bright']['black'], c['primary']['background']),
+    ('primary', c['primary']['foreground'], c['primary']['background']),
+    ('cursor', c['cursor']['text'], c['cursor']['cursor']),
+    ('vi_mode_cursor', c['vi_mode_cursor']['text'], c['vi_mode_cursor']['cursor']),
+    ('selection', c['selection']['text'], c['selection']['background']),
+    ('search.matches', c['search']['matches']['foreground'], c['search']['matches']['background']),
+    ('search.focused_match', c['search']['focused_match']['foreground'], c['search']['focused_match']['background']),
+    ('footer_bar', c['footer_bar']['foreground'], c['footer_bar']['background']),
+]
+for nome, a, b in pares:
+    r = contraste(a, b)
+    assert r >= 4.5, f'{nome}: {a}/{b} = {r:.2f}:1'
 EOF
   done
 else
   echo "pulado: geração das cores exige matugen e alacritty"
+fi
+
+# Tema do Yazi gerado pelo matugen: TOML válido, sem marcadores, esquema do
+# yazi 26.9.1 e contraste >= 4,5:1 em todos os pares fg/bg explícitos.
+if command -v matugen >/dev/null; then
+  cat >"$tmp/matugen-yazi.toml" <<EOF
+[config]
+version_check = false
+[templates.yazi]
+input_path = "$repo/temas/matugen/modelos/yazi.toml"
+output_path = "$tmp/yazi-theme.toml"
+EOF
+  for cor in '#4f8fba' '#ba2d2d' '#808080' '#300a24'; do
+    rm -f "$tmp/yazi-theme.toml"
+    if ! matugen color hex "$cor" -c "$tmp/matugen-yazi.toml" -m dark -t scheme-fidelity >/dev/null 2>&1 \
+      || [[ ! -s "$tmp/yazi-theme.toml" ]]; then
+      falha "matugen não gerou o tema do Yazi de $cor"
+      continue
+    fi
+    conferir "tema do Yazi de $cor válido, compatível com 26.9.1 e com contraste" python3 - "$repo" "$tmp/yazi-theme.toml" <<'EOF'
+import re, sys, tomllib
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + '/default')
+from visual.fichas import contraste
+
+texto = Path(sys.argv[2]).read_text()
+assert '{{' not in texto and '}}' not in texto, 'marcador de modelo restante'
+dados = tomllib.loads(texto)
+
+esquema_26_9_1 = {
+    'mgr': {'cwd', 'find_keyword', 'find_position', 'symlink_target', 'marker_copied',
+            'marker_cut', 'marker_marked', 'marker_selected', 'marker_symbol',
+            'count_copied', 'count_cut', 'count_selected', 'border_symbol',
+            'border_style', 'syntect_theme'},
+    'tabs': {'active', 'inactive', 'sep_inner', 'sep_outer'},
+    'mode': {'normal_main', 'normal_alt', 'select_main', 'select_alt', 'unset_main', 'unset_alt'},
+    'indicator': {'parent', 'current', 'preview', 'padding'},
+    'status': {'overall', 'sep_left', 'sep_right', 'perm_sep', 'perm_type', 'perm_read',
+               'perm_write', 'perm_exec', 'progress_label', 'progress_normal', 'progress_error'},
+    'which': {'border', 'cols', 'mask', 'cand', 'rest', 'desc', 'separator', 'separator_style'},
+    'confirm': {'border', 'title', 'body', 'list', 'btn_yes', 'btn_no', 'btn_labels'},
+    'spot': {'border', 'title', 'tbl_col', 'tbl_cell'},
+    'notify': {'title_info', 'title_warn', 'title_error', 'icon_info', 'icon_warn', 'icon_error'},
+    'pick': {'border', 'active', 'inactive'},
+    'input': {'border', 'title', 'value', 'selected'},
+    'cmp': {'border', 'active', 'inactive', 'icon_file', 'icon_folder', 'icon_command'},
+    'tasks': {'border', 'title', 'hovered'},
+    'help': {'border', 'chord', 'action', 'hovered'},
+    'filetype': {'rules'},
+}
+assert set(dados) == set(esquema_26_9_1), f'seções inesperadas: {set(dados) ^ set(esquema_26_9_1)}'
+for secao, permitidas in esquema_26_9_1.items():
+    extras = set(dados[secao]) - permitidas
+    assert not extras, f'chaves inválidas em [{secao}]: {extras}'
+
+chaves_regra = {'mime', 'url', 'is', 'fg', 'bg', 'bold', 'italic', 'underline',
+                'blink', 'blink_rapid', 'reversed', 'hidden', 'crossed', 'dim'}
+assert isinstance(dados['filetype']['rules'], list) and dados['filetype']['rules'], 'filetype.rules vazio'
+for idx, regra in enumerate(dados['filetype']['rules']):
+    assert isinstance(regra, dict) and set(regra) <= chaves_regra, f'regra inválida #{idx}: {regra}'
+    assert 'mime' in regra or 'url' in regra, f'regra sem mime nem url #{idx}'
+
+cor_hex = re.compile(r'^#[0-9a-fA-F]{6}$')
+pares = []
+def coletar(obj, caminho):
+    if isinstance(obj, dict):
+        fg, bg = obj.get('fg'), obj.get('bg')
+        if isinstance(fg, str) and isinstance(bg, str) and cor_hex.match(fg) and cor_hex.match(bg):
+            pares.append((caminho, fg, bg))
+        for k, v in obj.items():
+            coletar(v, f'{caminho}.{k}' if caminho else k)
+    elif isinstance(obj, list):
+        for i, item in enumerate(obj):
+            coletar(item, f'{caminho}[{i}]')
+
+coletar(dados, '')
+assert pares, 'nenhum par fg/bg explícito encontrado'
+for caminho, fg, bg in pares:
+    r = contraste(fg, bg)
+    assert r >= 4.5, f'{caminho}: {fg}/{bg} = {r:.2f}:1'
+EOF
+  done
+else
+  echo "pulado: geração do tema do Yazi exige matugen"
+fi
+
+# YAZI_CONFIG_HOME em jangada-shell-config: ausente, vazia e pré-definida.
+yazi_padrao="$XDG_CONFIG_HOME/jangada/yazi"
+conferir "jangada-shell-config exporta YAZI_CONFIG_HOME quando ausente" \
+  bash -c 'env -u YAZI_CONFIG_HOME bash -c "source \"$1\"; [[ \"\$(printenv YAZI_CONFIG_HOME)\" == \"\$2\" ]]" _ "$1" "$2"' \
+  _ "$repo/bin/jangada-shell-config" "$yazi_padrao"
+conferir "jangada-shell-config exporta YAZI_CONFIG_HOME quando vazia" \
+  bash -c 'YAZI_CONFIG_HOME="" bash -c "source \"$1\"; [[ \"\$(printenv YAZI_CONFIG_HOME)\" == \"\$2\" ]]" _ "$1" "$2"' \
+  _ "$repo/bin/jangada-shell-config" "$yazi_padrao"
+conferir "jangada-shell-config preserva YAZI_CONFIG_HOME pré-definida" \
+  bash -c 'YAZI_CONFIG_HOME="$3" bash -c "source \"$1\"; [[ \"\$(printenv YAZI_CONFIG_HOME)\" == \"\$3\" ]]" _ "$1" "$2" "$3"' \
+  _ "$repo/bin/jangada-shell-config" "$yazi_padrao" "$tmp/yazi-usuario"
+
+# YAZI_CONFIG_HOME em hyprland/ambiente.lua e na simulação completa do Hyprland.
+lua_bin="$(command -v lua5.4 || command -v lua || true)"
+if [[ -n "$lua_bin" ]]; then
+  yazi_env_lua() {
+    "$lua_bin" - "$1" <<'EOF'
+local antes = arg[1]
+os.getenv = function(k)
+  if k == "YAZI_CONFIG_HOME" then
+    if antes ~= "ausente" then return antes end
+    return nil
+  end
+  return nil
+end
+j = { path = "/repo", config = "/cfg/jangada" }
+hl = { env = function(k, v) if k == "YAZI_CONFIG_HOME" then io.write(v) end end }
+dofile("hyprland/ambiente.lua")
+EOF
+  }
+  conferir "ambiente.lua define YAZI_CONFIG_HOME quando ausente" \
+    [ "$(yazi_env_lua ausente)" = "/cfg/jangada/yazi" ]
+  conferir "ambiente.lua define YAZI_CONFIG_HOME quando vazia" \
+    [ "$(yazi_env_lua "")" = "/cfg/jangada/yazi" ]
+  conferir "ambiente.lua preserva YAZI_CONFIG_HOME pré-definida" \
+    [ -z "$(yazi_env_lua "$tmp/yazi-usuario")" ]
+
+  sim_ausente="$(env -u YAZI_CONFIG_HOME "$lua_bin" "$repo/testes/simular-hypr.lua" "$repo" "$XDG_CONFIG_HOME")"
+  sim_vazia="$(YAZI_CONFIG_HOME="" "$lua_bin" "$repo/testes/simular-hypr.lua" "$repo" "$XDG_CONFIG_HOME")"
+  sim_definida="$(YAZI_CONFIG_HOME="$tmp/yazi-usuario" "$lua_bin" "$repo/testes/simular-hypr.lua" "$repo" "$XDG_CONFIG_HOME")"
+  conferir "simular-hypr.lua registra YAZI_CONFIG_HOME ausente e vazia igual" \
+    [ "$sim_ausente" = "$sim_vazia" ]
+  vars_ausente="$(sed -n 's/.* \([0-9][0-9]*\) variáveis.*/\1/p' <<<"$sim_ausente")"
+  vars_definida="$(sed -n 's/.* \([0-9][0-9]*\) variáveis.*/\1/p' <<<"$sim_definida")"
+  conferir "simular-hypr.lua omite hl.env de YAZI_CONFIG_HOME quando pré-definida" \
+    [ -n "$vars_ausente" ] && [ -n "$vars_definida" ] && [ "$vars_ausente" -eq $((vars_definida + 1)) ]
+else
+  echo "pulado: testes Lua de YAZI_CONFIG_HOME exigem lua5.4"
 fi
 
 if ((falhas)); then
