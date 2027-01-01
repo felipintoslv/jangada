@@ -42,7 +42,8 @@
 | `jangada-layout [dwindle\|scrolling\|--listar]` | alterna o layout do workspace ativo entre `dwindle` e `scrolling` (`SUPER + L`) ou aplica o modo pedido; guarda o estado em `~/.local/state/jangada/layouts` e `--listar` mostra os salvos |
 | `jangada-recarregar` | recarrega o Hyprland e mostra os erros de configuração |
 | `jangada-rede`, `jangada-bluetooth`, `jangada-audio`, `jangada-energia` | menus no fuzzel para Wi-Fi e cabo, dispositivos Bluetooth, saída e entrada de áudio, e perfil de energia e bateria (abertos pela barra) |
-| `jangada-calendario`, `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | calendário com eventos, captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
+| `jangada-calendario [add\|listar\|importar\|sincronizar]` | abre o calendário com eventos locais e agenda externa (`SUPER + C`); `sincronizar` baixa somente leitura a URL `.ics` em `~/.config/jangada/calendario.url` para `~/.local/state/jangada/calendario-cache.json`, sem alterar `eventos.json` |
+| `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
 | `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](interface.md#miniplayer) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
 | `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](interface.md#indicador-na-barra); com argumento, comanda a música que ele mostra |
 | `jangada-qobine` | abre o qobine ou traz de volta a janela dele, sem iniciar um segundo; é o que a [entrada do lançador](interface.md#miniplayer) chama |
