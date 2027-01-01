@@ -516,14 +516,91 @@ assert url_lida == URL_SECRETA
 assert "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url" in stderr_aviso.getvalue(), stderr_aviso.getvalue()
 assert SEGREDO not in stderr_aviso.getvalue()
 
-# Com JANGADA_ISOLAR_OCULTAR_EXTRA no jangada.conf, não emite aviso de exposição.
-conf_arq = os.path.join(cal.CONFIG_DIR, "jangada.conf")
-with open(conf_arq, "w", encoding="utf-8") as f:
-    f.write("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n")
-avisos_oculto = []
-assert cal.ler_url_ics(ao_avisar=avisos_oculto.append) == URL_SECRETA
-assert not avisos_oculto, avisos_oculto
-os.unlink(conf_arq)
+# Comportamento de _ocultar_url_configurado alinhado ao jangada-config e jangada-isolar.
+casa_ocultar = os.path.join(tmp, "casa_ocultar")
+cfg_ocultar = os.path.join(casa_ocultar, ".config", "jangada")
+os.makedirs(cfg_ocultar, exist_ok=True)
+url_ocultar = os.path.join(cfg_ocultar, "calendario.url")
+conf_ocultar = os.path.join(cfg_ocultar, "jangada.conf")
+with open(url_ocultar, "w", encoding="utf-8") as f:
+    f.write(URL_SECRETA + "\n")
+os.chmod(url_ocultar, 0o600)
+
+orig_home = os.environ.get("HOME")
+orig_cfg_dir = cal.CONFIG_DIR
+orig_url_file = cal.URL_FILE
+os.environ["HOME"] = casa_ocultar
+cal.CONFIG_DIR = cfg_ocultar
+cal.URL_FILE = url_ocultar
+try:
+    # Casos que DEVEM emitir aviso (falsos positivos rejeitados).
+    casos_exigem_aviso = [
+        'JANGADA_ISOLAR_OCULTAR_EXTRA=".config/jangada/calendario.url"\n',
+        "JANGADA_ISOLAR_OCULTAR_EXTRA='.config/jangada/calendario.url'\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url # agenda\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo .config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:~/.config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:$HOME/.config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA =.config/jangada/calendario.url\n",
+        " JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada2\n",
+    ]
+    for conteudo_conf in casos_exigem_aviso:
+        os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
+        os.environ.pop("JANGADA_ISOLAR_OCULTAR", None)
+        with open(conf_ocultar, "w", encoding="utf-8") as f:
+            f.write(conteudo_conf)
+        avisos_caso = []
+        assert cal.ler_url_ics(ao_avisar=avisos_caso.append) == URL_SECRETA
+        assert any("JANGADA_ISOLAR_OCULTAR_EXTRA" in a for a in avisos_caso), (conteudo_conf, avisos_caso)
+
+    # jangada.conf tem precedência sobre os.environ (inclusive quando vazio ou diferente).
+    os.environ["JANGADA_ISOLAR_OCULTAR_EXTRA"] = ".config/jangada/calendario.url"
+    for conteudo_conf in (
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/outro\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=\n",
+    ):
+        with open(conf_ocultar, "w", encoding="utf-8") as f:
+            f.write(conteudo_conf)
+        avisos_prec = []
+        assert cal.ler_url_ics(ao_avisar=avisos_prec.append) == URL_SECRETA
+        assert any("JANGADA_ISOLAR_OCULTAR_EXTRA" in a for a in avisos_prec), (conteudo_conf, avisos_prec)
+
+    # Inverso: env divergente, mas jangada.conf cobre a URL -> sem aviso.
+    os.environ["JANGADA_ISOLAR_OCULTAR_EXTRA"] = ".config/outro"
+    with open(conf_ocultar, "w", encoding="utf-8") as f:
+        f.write("JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n")
+    avisos_conf_vence = []
+    assert cal.ler_url_ics(ao_avisar=avisos_conf_vence.append) == URL_SECRETA
+    assert not avisos_conf_vence, avisos_conf_vence
+    os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
+
+    # Casos válidos (item exato, pasta pai, ~ e $HOME no início, múltiplos separados por ":"): sem aviso.
+    casos_validos = [
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada\n",
+        "JANGADA_ISOLAR_OCULTAR=.config\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/calendario.url\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=$HOME/.config/jangada\n",
+        "JANGADA_ISOLAR_OCULTAR_EXTRA=.config/foo:.config/jangada/calendario.url\n",
+        f"JANGADA_ISOLAR_OCULTAR_EXTRA={url_ocultar}\n",
+        "# comentário no início\nJANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url   \n",
+    ]
+    for conteudo_conf in casos_validos:
+        with open(conf_ocultar, "w", encoding="utf-8") as f:
+            f.write(conteudo_conf)
+        avisos_ok = []
+        assert cal.ler_url_ics(ao_avisar=avisos_ok.append) == URL_SECRETA
+        assert not avisos_ok, (conteudo_conf, avisos_ok)
+finally:
+    os.environ.pop("JANGADA_ISOLAR_OCULTAR_EXTRA", None)
+    os.environ.pop("JANGADA_ISOLAR_OCULTAR", None)
+    if orig_home is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = orig_home
+    cal.CONFIG_DIR = orig_cfg_dir
+    cal.URL_FILE = orig_url_file
 
 # carregar_cores() recusa symlink em waybar/cores.css e mantém a paleta padrão.
 waybar_dir = os.path.join(cal.CONFIG_DIR, "waybar")
@@ -852,12 +929,14 @@ if cal.TEM_QT:
     win._sincronizando = False
     win.close()
 
-    # Fechar a janela durante sincronização lenta em QThread adia o fechamento sem SIGABRT nem QMessageBox.
+    # Fechar a janela durante sincronização lenta em QThread adia o fechamento e encerra app.exec() sem SIGABRT.
+    from PyQt6.QtCore import QTimer
     cal.AVISOS_PENDENTES.clear()
     for simular_erro in (False, True):
         iniciou = threading.Event()
         liberar = threading.Event()
         caixas_abertas = []
+        estado = {"fechou_no_sync": False, "falha": False, "encerrado": False}
 
         def sync_lenta(ao_avisar=None, err=simular_erro):
             iniciou.set()
@@ -877,19 +956,30 @@ if cal.TEM_QT:
         try:
             win2 = cal.CalendarioJangada()
             win2.show()
-            app.processEvents()
             win2.iniciar_sincronizacao()
             assert iniciou.wait(timeout=5), "thread de sincronização não iniciou"
             assert win2._thread_sync is not None and win2._thread_sync.isRunning()
-            win2.close()
-            assert win2._fechamento_pendente is True
-            assert win2.isHidden() is True
-            liberar.set()
-            prazo = time.time() + 5
-            while (win2._thread_sync is not None or win2._fechamento_pendente) and time.time() < prazo:
-                app.processEvents()
-                time.sleep(0.01)
+
+            def fechar_e_liberar(w=win2, ev=liberar, st=estado):
+                w.close()
+                st["fechou_no_sync"] = (w._fechamento_pendente is True and w.isHidden() is True)
+                ev.set()
+
+            def guarda_timeout(ev=liberar, st=estado):
+                if st["encerrado"]:
+                    return
+                st["falha"] = True
+                ev.set()
+                app.quit()
+
+            QTimer.singleShot(20, fechar_e_liberar)
+            QTimer.singleShot(4000, guarda_timeout)
+            app.exec()
+            estado["encerrado"] = True
             app.processEvents()
+
+            assert not estado["falha"], "app.exec() não encerrou sozinho após fechamento durante sync"
+            assert estado["fechou_no_sync"], "closeEvent não adiou fechamento ocultando a janela"
             assert win2._thread_sync is None
             assert win2._fechamento_pendente is False
             assert not win2.isVisible()

@@ -511,6 +511,8 @@ def parsear_ics(dados, max_eventos=MAX_EVENTOS_ICS, max_titulo=MAX_TITULO_CHARS,
 
 def _ocultar_url_configurado(caminho_url=None):
     """Confere se calendario.url está listado em JANGADA_ISOLAR_OCULTAR(_EXTRA)."""
+    home = os.path.expanduser("~")
+    home_pref = home.rstrip("/")
     conf_valores = {}
     conf_path = os.path.join(CONFIG_DIR, "jangada.conf")
     try:
@@ -518,40 +520,41 @@ def _ocultar_url_configurado(caminho_url=None):
         texto_conf = bruto.decode("utf-8", errors="replace")
     except OSError:
         texto_conf = ""
-    for linha in texto_conf.splitlines():
-        limpa = linha.strip()
-        if not limpa or limpa.startswith("#") or "=" not in limpa:
+    for linha in re.split(r"\r?\n", texto_conf):
+        if linha.lstrip().startswith("#"):
             continue
-        chave, val = limpa.split("=", 1)
-        chave = chave.strip()
+        linha = linha.rstrip()
+        if not linha or "=" not in linha:
+            continue
+        chave, val = linha.split("=", 1)
+        if not re.fullmatch(r"[A-Z_]+", chave):
+            continue
         if chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
-            conf_valores[chave] = val.split("#", 1)[0].strip().strip('"').strip("'")
+            if val.startswith("$HOME"):
+                val = home_pref + val[5:]
+            elif val.startswith("~"):
+                val = home_pref + val[1:]
+            conf_valores[chave] = val
 
     valores = []
     for chave in ("JANGADA_ISOLAR_OCULTAR_EXTRA", "JANGADA_ISOLAR_OCULTAR"):
-        if chave in os.environ:
-            val_efetivo = os.environ.get(chave, "")
+        if chave in conf_valores:
+            val_efetivo = conf_valores[chave]
         else:
-            val_efetivo = conf_valores.get(chave, "")
+            val_efetivo = os.environ.get(chave, "")
         if val_efetivo:
             valores.append(val_efetivo)
 
-    home = os.path.expanduser("~").rstrip("/")
-    alvos_rel = {".config/jangada/calendario.url", ".config/jangada"}
     alvo_abs = os.path.normpath(caminho_url or URL_FILE)
     for bruto_val in valores:
-        for parte in re.split(r"[:\s]+", bruto_val):
-            item = parte.strip().strip('"').strip("'")
+        for item in bruto_val.split(":"):
             if not item:
                 continue
-            for pref in ("~/", "$HOME/", "${HOME}/", home + "/", "./"):
-                if item.startswith(pref):
-                    item = item[len(pref):]
-                    break
-            item_norm = item.rstrip("/")
-            if item_norm in alvos_rel:
-                return True
-            if os.path.isabs(parte) and os.path.normpath(parte) in (alvo_abs, os.path.dirname(alvo_abs)):
+            if os.path.isabs(item):
+                item_abs = os.path.normpath(item)
+            else:
+                item_abs = os.path.normpath(os.path.join(home, item))
+            if alvo_abs == item_abs or alvo_abs.startswith(item_abs.rstrip("/") + "/"):
                 return True
     return False
 
@@ -1327,6 +1330,9 @@ class CalendarioJangada(QWidget):
         if self._fechamento_pendente:
             self._fechamento_pendente = False
             self.close()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def mes_anterior(self):
         if self.mes_atual == 1:
