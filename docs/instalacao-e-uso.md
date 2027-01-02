@@ -127,6 +127,10 @@ faz em cada etapa:
    tema de login e entrada na sessão **jangada** (em sessão gráfica já aberta,
    as mudanças valem no próximo login).
 
+Depois de instalar e fazer login em qualquer cliente de IA que estivesse
+ausente (`claude`, `codex` ou `agy`), rode `~/.local/share/jangada-core/install.sh 50`
+para instalar os hooks e skills do Core nesse cliente.
+
 ### Canal de atualização
 
 O `jangada-sistema-update` segue o ramo de `JANGADA_CANAL` (padrão `main`).
