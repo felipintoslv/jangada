@@ -525,6 +525,12 @@ EOF
     if ! mm_pacote_atendido base-devel; then
       faltando_base+=(base-devel)
     fi
+    if ! command -v python3 >/dev/null 2>&1 || ! mm_pacote_atendido python; then
+      faltando_base+=(python)
+    fi
+    if ! command -v jq >/dev/null 2>&1 || ! mm_pacote_atendido jq; then
+      faltando_base+=(jq)
+    fi
 
     if ((${#faltando_base[@]})); then
       if (( simular )); then
@@ -542,10 +548,12 @@ EOF
             || mm_morrer "pacman -S terminou sem instalar o pré-requisito obrigatório: $dep_base"
         done
         command -v git >/dev/null 2>&1 || mm_morrer "git continua indisponível no PATH após instalação"
+        command -v python3 >/dev/null 2>&1 || mm_morrer "python3 continua indisponível no PATH após instalação"
+        command -v jq >/dev/null 2>&1 || mm_morrer "jq continua indisponível no PATH após instalação"
         _mm_feitos+=("Pré-requisitos instalados: ${faltando_base[*]}")
       fi
     else
-      mm_ok "git e base-devel já instalados"
+      mm_ok "git, base-devel, python e jq já instalados"
     fi
 
     mm_testar_rede
@@ -589,6 +597,21 @@ EOF
     fi
   }
 
+  mm_shell_instalado() {
+    local estado_dir="${XDG_STATE_HOME:-$HOME/.local/state}/jangada/migracoes"
+    local arq nome
+    [[ -d "$estado_dir" && -d "$shell_dir/migrations" ]] || return 1
+    for arq in "$shell_dir"/migrations/*.sh; do
+      [[ -e "$arq" ]] || continue
+      nome="$(basename "$arq")"
+      # Core e Shell gravam marcas na mesma pasta; só conta marca de migração do próprio Shell.
+      if [[ -f "$estado_dir/$nome" && ! -L "$estado_dir/$nome" ]]; then
+        return 0
+      fi
+    done
+    return 1
+  }
+
   mm_etapa2_clones() {
     mm_info "Etapa 2: repositórios do Core e do Shell"
     local tem_core=0 tem_shell=0
@@ -601,20 +624,39 @@ EOF
     if (( tem_core && tem_shell )); then
       local atualizador="$core_dir/bin/jangada-update"
       [[ -x "$atualizador" ]] || mm_morrer "atualizador ausente em $atualizador (clone antigo); atualize manualmente antes de continuar"
-      if (( simular )); then
-        mm_info "[simulação] chamaria $atualizador (com $shell_dir/bin no PATH, sem opções) e conferiria HEAD contra o upstream do Core e do Shell"
+      if mm_shell_instalado; then
+        if (( simular )); then
+          mm_info "[simulação] chamaria $atualizador (com $shell_dir/bin no PATH, sem opções) e conferiria HEAD contra o upstream do Core e do Shell"
+          atualizador_sistema_rodou=1
+          return 0
+        fi
+        mm_info "atualizando Core, Shell e sistema via $atualizador"
+        # Inclui $shell_dir/bin no PATH para que jangada-update ache jangada-sistema-update mesmo antes do install.sh do Shell.
+        mm_executar_sem_jangada PATH="$shell_dir/bin:$PATH" "$atualizador" \
+          || mm_morrer "$atualizador falhou ou recusou a atualização"
+        mm_conferir_atualizado "$core_dir" "Core"
+        mm_conferir_atualizado "$shell_dir" "Shell"
         atualizador_sistema_rodou=1
-        return 0
+        mm_conferir_atualizacoes_sistema
+        _mm_feitos+=("Core e Shell atualizados por $atualizador")
+      else
+        local atualizador_shell="$shell_dir/bin/jangada-sistema-update"
+        [[ -x "$atualizador_shell" ]] || mm_morrer "atualizador ausente em $atualizador_shell (clone antigo); atualize manualmente antes de continuar"
+        if (( simular )); then
+          mm_info "[simulação] Shell ainda sem marca em migracoes/: chamaria $atualizador --so-core e $atualizador_shell --somente-codigo, conferiria os HEADs e manteria a oferta de pacman -Syu"
+          atualizador_sistema_rodou=0
+          return 0
+        fi
+        mm_info "Shell ainda sem instalação concluída; atualizando apenas o código do Core e do Shell"
+        mm_executar_sem_jangada "$atualizador" --so-core \
+          || mm_morrer "$atualizador --so-core falhou ou recusou a atualização"
+        mm_executar_sem_jangada "$atualizador_shell" --somente-codigo \
+          || mm_morrer "$atualizador_shell --somente-codigo falhou ou recusou a atualização"
+        mm_conferir_atualizado "$core_dir" "Core"
+        mm_conferir_atualizado "$shell_dir" "Shell"
+        atualizador_sistema_rodou=0
+        _mm_feitos+=("Código do Core e do Shell atualizado (--so-core e --somente-codigo)")
       fi
-      mm_info "atualizando Core, Shell e sistema via $atualizador"
-      # Inclui $shell_dir/bin no PATH para que jangada-update ache jangada-sistema-update mesmo antes do install.sh do Shell.
-      mm_executar_sem_jangada PATH="$shell_dir/bin:$PATH" "$atualizador" \
-        || mm_morrer "$atualizador falhou ou recusou a atualização"
-      mm_conferir_atualizado "$core_dir" "Core"
-      mm_conferir_atualizado "$shell_dir" "Shell"
-      atualizador_sistema_rodou=1
-      mm_conferir_atualizacoes_sistema
-      _mm_feitos+=("Core e Shell atualizados por $atualizador")
     elif (( tem_core && ! tem_shell )); then
       local atualizador="$core_dir/bin/jangada-update"
       [[ -x "$atualizador" ]] || mm_morrer "atualizador ausente em $atualizador (clone antigo); atualize manualmente antes de continuar"
@@ -633,18 +675,32 @@ EOF
       local atualizador="$shell_dir/bin/jangada-sistema-update"
       [[ -x "$atualizador" ]] || mm_morrer "atualizador ausente em $atualizador (clone antigo); atualize manualmente antes de continuar"
       mm_clonar_atomico "$url_core" "$core_dir" "Core"
-      if (( simular )); then
-        mm_info "[simulação] chamaria $atualizador e conferiria HEAD contra o upstream do Shell"
+      if mm_shell_instalado; then
+        if (( simular )); then
+          mm_info "[simulação] chamaria $atualizador e conferiria HEAD contra o upstream do Shell"
+          atualizador_sistema_rodou=1
+          return 0
+        fi
+        mm_info "atualizando Shell e sistema via $atualizador"
+        mm_executar_sem_jangada "$atualizador" \
+          || mm_morrer "$atualizador falhou ou recusou a atualização"
+        mm_conferir_atualizado "$shell_dir" "Shell"
         atualizador_sistema_rodou=1
-        return 0
+        mm_conferir_atualizacoes_sistema
+        _mm_feitos+=("Shell atualizado por $atualizador")
+      else
+        if (( simular )); then
+          mm_info "[simulação] Shell ainda sem marca em migracoes/: chamaria $atualizador --somente-codigo, conferiria HEAD contra o upstream do Shell e manteria a oferta de pacman -Syu"
+          atualizador_sistema_rodou=0
+          return 0
+        fi
+        mm_info "Shell ainda sem instalação concluída; atualizando apenas o código do Shell"
+        mm_executar_sem_jangada "$atualizador" --somente-codigo \
+          || mm_morrer "$atualizador --somente-codigo falhou ou recusou a atualização"
+        mm_conferir_atualizado "$shell_dir" "Shell"
+        atualizador_sistema_rodou=0
+        _mm_feitos+=("Código do Shell atualizado (--somente-codigo)")
       fi
-      mm_info "atualizando Shell e sistema via $atualizador"
-      mm_executar_sem_jangada "$atualizador" \
-        || mm_morrer "$atualizador falhou ou recusou a atualização"
-      mm_conferir_atualizado "$shell_dir" "Shell"
-      atualizador_sistema_rodou=1
-      mm_conferir_atualizacoes_sistema
-      _mm_feitos+=("Shell atualizado por $atualizador")
     else
       mm_clonar_atomico "$url_core" "$core_dir" "Core"
       mm_clonar_atomico "$url_shell" "$shell_dir" "Shell"
