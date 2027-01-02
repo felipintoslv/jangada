@@ -635,7 +635,7 @@ class TestePerfil(unittest.TestCase):
             ('atribuicao-db-pass', 'export DB_' + f'PASS={val_api}\n', 1, 'DB_' + 'PASS', val_api),
             ('atribuicao-mysql-pwd', 'export MYSQL_' + f'PWD="{val_api}"\n', 1, 'MYSQL_' + 'PWD', val_api),
             ('atribuicao-passwd', 'pass' + f'wd = "{val_api}"\n', 1, 'pass' + 'wd', val_api),
-            ('aspas-com-espacos', 'sen' + f'ha = "{val_esp}"\n', 1, 'sen' + 'ha', val_esp),
+            ('aspas-com-espacos', 'minha_sen' + f'ha = "{val_esp}"\n', 1, 'minha_sen' + 'ha', val_esp),
             ('exp-sozinha-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, 'API_' + 'KEY', val_api),
             ('exp-em-aspas-simples', "sh -c ': ${" + 'API_' + 'KEY:=' + val_api + "}'\n", 1, 'API_' + 'KEY', val_api),
             ('case-asterisco', '*) export API_' + f'KEY={val_api} ;;\n', 1, 'API_' + 'KEY', val_api),
@@ -651,18 +651,23 @@ class TestePerfil(unittest.TestCase):
         for nome, conteudo, linha_esp, nome_esp, trecho_sigiloso in casos_suspeitos:
             with self.subTest(suspeito=nome):
                 arq.write_text(conteudo, encoding='utf-8')
-                # Sem terminal: recusa e não grava nada; nunca vaza o valor.
+                # Sem terminal: recusa e não grava nada; nunca mostra nem valor nem nome.
                 r_s = self.rodar(self.casa_a, 'exportar', str(pasta_susp), entrada='s\n')
                 self.assertNotEqual(r_s.returncode, 0)
-                self.assertIn(f'alacritty.toml:{linha_esp} {nome_esp}=***', r_s.stderr)
+                toda_saida = r_s.stdout + r_s.stderr
+                marca_linha = f'{arq}:{linha_esp}'
+                self.assertEqual(toda_saida.count(marca_linha), 1, toda_saida)
+                self.assertIn(f'   {marca_linha}\n', r_s.stderr)
                 self.assertIn('remova a senha', r_s.stderr)
-                self.assertNotIn(trecho_sigiloso, r_s.stderr)
-                self.assertNotIn(trecho_sigiloso, r_s.stdout)
+                self.assertNotIn('=***', toda_saida)
+                self.assertNotIn(trecho_sigiloso, toda_saida)
+                self.assertNotIn(nome_esp, toda_saida)
                 self.assertFalse(pasta_susp.exists())
 
-        # Garante que palavras dentro de um valor suspeito nunca vazam como nomes na lista.
+        # Garante que nada do conteúdo da linha (valor ou nome) aparece na saída.
         parte_a = 'Minha' + 'Senha'
         parte_b = 'Forte' + '2027'
+        val_aaa = 'a' * 12
         for sep in ('+', ':', '=', ',', '>'):
             with self.subTest(vazamento_sep=sep):
                 arq.write_text(
@@ -670,51 +675,67 @@ class TestePerfil(unittest.TestCase):
                 )
                 r_v = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
                 self.assertNotEqual(r_v.returncode, 0)
-                self.assertIn('alacritty.toml:1 DB_' + 'PASS=***', r_v.stderr)
-                self.assertNotIn(parte_a, r_v.stdout + r_v.stderr)
-                self.assertNotIn(parte_b, r_v.stdout + r_v.stderr)
+                toda = r_v.stdout + r_v.stderr
+                self.assertEqual(toda.count(f'{arq}:1'), 1, toda)
+                self.assertNotIn('DB_' + 'PASS', toda)
+                self.assertNotIn(parte_a, toda)
+                self.assertNotIn(parte_b, toda)
 
-        for nome_v, linha_v, esp_v in (
-            ('exp-com-sep', ': "${' + 'API_' + 'KEY:=' + parte_a + '+' + parte_b + '}"\n', 'API_' + 'KEY'),
-            ('exp-dentro-valor', 'DB_' + f'PASS="abc${{{parte_a}:={parte_b}}}"\n', 'DB_' + 'PASS'),
-            ('alias-com-sep', "alias ia='OPENAI_" + 'API_' + f"KEY={parte_a}+{parte_b} ia'\n", 'OPENAI_' + 'API_' + 'KEY'),
+        for nome_v, linha_v, proibidos_v in (
+            (
+                'exp-com-sep',
+                ': "${' + 'API_' + 'KEY:=' + parte_a + '+' + parte_b + '}"\n',
+                ('API_' + 'KEY', parte_a, parte_b),
+            ),
+            (
+                'exp-dentro-valor',
+                'DB_' + f'PASS="abc${{{parte_a}:={parte_b}}}"\n',
+                ('DB_' + 'PASS', parte_a, parte_b),
+            ),
+            (
+                'alias-com-sep',
+                "alias ia='OPENAI_" + 'API_' + f"KEY={parte_a}+{parte_b} ia'\n",
+                ('OPENAI_' + 'API_' + 'KEY', parte_a, parte_b),
+            ),
+            (
+                'dois-token-mesma-linha',
+                'TOK' + f'EN={val_aaa}; TOK' + f'EN="{parte_a}+{parte_b}"\n',
+                ('TOK' + 'EN', val_aaa, parte_a, parte_b),
+            ),
+            (
+                'senha-e-token-na-linha',
+                'sen' + 'ha: Minha Tok' + f'en:{parte_b}x\n',
+                ('Minha', 'Tok' + 'en', parte_b),
+            ),
+            (
+                'frase-com-valor-suspeito',
+                f'frase = "{parte_a}+{parte_b}"\n',
+                ('frase', parte_a, parte_b),
+            ),
         ):
             with self.subTest(vazamento=nome_v):
                 arq.write_text(linha_v, encoding='utf-8')
                 r_v = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
                 self.assertNotEqual(r_v.returncode, 0)
-                self.assertIn(f'alacritty.toml:1 {esp_v}=***', r_v.stderr)
-                self.assertNotIn(parte_a, r_v.stdout + r_v.stderr)
-                self.assertNotIn(parte_b, r_v.stdout + r_v.stderr)
+                toda = r_v.stdout + r_v.stderr
+                self.assertEqual(toda.count(f'{arq}:1'), 1, toda)
+                for proibido in proibidos_v:
+                    self.assertNotIn(proibido, toda)
 
-        # Duas atribuições na mesma linha: ambas listadas, sem vazar conteúdo dos valores.
-        arq.write_text(
-            'DB_' + f'PASS="{parte_a}+{parte_b}" TOK' + f'EN="OutroSeg:{parte_b}"\n',
-            encoding='utf-8',
-        )
-        r_dup = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
-        self.assertNotEqual(r_dup.returncode, 0)
-        self.assertIn('DB_' + 'PASS=***', r_dup.stderr)
-        self.assertIn('TOK' + 'EN=***', r_dup.stderr)
-        self.assertNotIn(parte_a, r_dup.stdout + r_dup.stderr)
-        self.assertNotIn(parte_b, r_dup.stdout + r_dup.stderr)
-        self.assertNotIn('OutroSeg', r_dup.stdout + r_dup.stderr)
-
-        # Testa fluxo interativo completo de suspeitos: simulação, vazio, "não", vários nomes na linha e "s" com leitura única.
+        # Testa fluxo interativo completo de suspeitos: simulação, vazio, "não" e "s" com leitura única.
         arq.write_text(
             'API_' + 'KEY=$OUTRA_REF DB_' + f'PASS={val_api} TOK' + f'EN="{val_api2}"\n',
             encoding='utf-8',
         )
-        # JANGADA_SIMULAR=1 lista e não pergunta.
+        # JANGADA_SIMULAR=1 lista a linha uma vez e não pergunta.
         r_sim_s = self.rodar(
             self.casa_a, 'exportar', str(pasta_susp), extra={'JANGADA_SIMULAR': '1'}
         )
         self.assertEqual(r_sim_s.returncode, 0, r_sim_s.stdout + r_sim_s.stderr)
-        self.assertIn('DB_' + 'PASS=***', r_sim_s.stderr)
-        self.assertIn('TOK' + 'EN=***', r_sim_s.stderr)
-        self.assertNotIn('API_' + 'KEY=***', r_sim_s.stderr)
-        self.assertNotIn(val_api, r_sim_s.stdout + r_sim_s.stderr)
-        self.assertNotIn(val_api2, r_sim_s.stdout + r_sim_s.stderr)
+        toda_sim = r_sim_s.stdout + r_sim_s.stderr
+        self.assertEqual(toda_sim.count(f'{arq}:1'), 1, toda_sim)
+        for proibido in ('DB_' + 'PASS', 'TOK' + 'EN', 'API_' + 'KEY', val_api, val_api2):
+            self.assertNotIn(proibido, toda_sim)
         self.assertFalse(pasta_susp.exists())
 
         # Resposta vazia e "não" no pty: saída != 0, nada gravado.
