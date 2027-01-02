@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Atualiza a agenda do calendário do jangada a partir de um .ics ou .ical.zip.
+#
+# Uso:
+#   jangada-agenda [ARQUIVO]
+#   jangada-agenda -h | --ajuda
+set -euo pipefail
+
+case "${1:-}" in
+  -h|--ajuda|--help|ajuda)
+    cat <<'EOF'
+Atualiza a agenda do calendário do jangada.
+
+Uso:
+  jangada-agenda [ARQUIVO]
+  jangada-agenda -h | --ajuda
+
+Sem ARQUIVO, usa o arquivo mais novo entre *.ical*.zip e *.ics em
+Downloads (xdg-user-dir DOWNLOAD ou ~/Downloads).
+Aceita .ics ou .zip com um ou mais .ics e grava em
+~/.config/jangada/agenda.json sem alterar eventos.json.
+EOF
+    exit 0
+    ;;
+esac
+
+exec "$(dirname "${BASH_SOURCE[0]}")/jangada-calendario" atualizar "$@"
