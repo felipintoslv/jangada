@@ -1,0 +1,1641 @@
+#!/usr/bin/env bash
+# Exporta e importa as preferências pessoais do jangada entre máquinas.
+#
+# Uso:
+#   jangada-perfil exportar [PASTA]
+#   jangada-perfil importar [PASTA]
+#
+# A pasta padrão vem de JANGADA_PERFIL_PASTA (padrão: ~/GoogleDrive/Jangada-perfil).
+# Com JANGADA_SIMULAR=1, apenas mostra o que faria, sem alterar arquivos.
+set -euo pipefail
+
+# shellcheck source=bin/jangada-shell-config
+source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
+
+case "${1:-}" in
+  -h|--ajuda|--help)
+    sed -n '2,9s/^# \{0,1\}//p' "$0"
+    exit 0
+    ;;
+esac
+
+if [[ -n "${JANGADA_ISOLADO:-}" ]]; then
+  echo "jangada-perfil: recusado dentro do isolamento; execute em um terminal comum" >&2
+  exit 1
+fi
+
+exec python3 -I /dev/fd/3 "$@" 3<<'PY'
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import difflib
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+MARCADOR_HOME = '@JANGADA_HOME@'
+LIMITE_TEXTO = 5 * 1024 * 1024
+LIMITE_IMAGEM = 60 * 1024 * 1024
+LIMITE_ITENS_PASTA = 500
+
+ARQUIVOS_CONFIG_JANGADA = (
+    'jangada.conf',
+    'fichas.json',
+    'hypr/usuario.lua',
+    'hypr/monitores.lua',
+    'hypr/cores.lua',
+    'waybar/config.jsonc',
+    'waybar/style.css',
+    'waybar/cores.css',
+)
+
+PASTAS_CONFIG_JANGADA = (
+    'alacritty',
+    'ghostty',
+    'fuzzel',
+    'mako',
+    'yazi',
+    'hyprlock',
+    'modos',
+)
+
+SCRIPTS_LOCAL_BIN = (
+    'janelas.sh',
+    'ditado.sh',
+    'assistente.sh',
+)
+
+EXTENSOES_IMAGEM = frozenset({
+    '.png', '.jpg', '.jpeg', '.webp', '.avif', '.bmp', '.jxl',
+})
+
+CHAVES_MAQUINA_EXATAS = frozenset({
+    'JANGADA_GPU',
+    'JANGADA_PROJETOS',
+    'JANGADA_REPO',
+    'JANGADA_WORKTREES',
+})
+
+NOMES_PROIBIDOS = frozenset({
+    'calendario.url',
+    'eventos.json',
+    'agenda.json',
+    'allowed_signers',
+    'id_rsa',
+    'id_dsa',
+    'id_ecdsa',
+    'id_ed25519',
+    'id_rsa.pub',
+    'id_dsa.pub',
+    'id_ecdsa.pub',
+    'id_ed25519.pub',
+    '.env',
+    '.netrc',
+    '.pgpass',
+    'auth.json',
+    'credentials',
+    'credentials.json',
+    '.credentials.json',
+    'cookies',
+    'cookies.sqlite',
+    'login',
+    'login.json',
+    'token',
+    'token.json',
+    'token.txt',
+    'tokens',
+    'tokens.json',
+})
+
+EXTENSOES_PROIBIDAS = (
+    '.pem',
+    '.key',
+    '.p12',
+    '.pfx',
+    '.kdbx',
+    '.jks',
+)
+
+SUFIXOS_RESTO_ANTIGO = (
+    '.bak',
+    '.anterior',
+    '.orig',
+    '.old',
+    '.importado',
+    '~',
+)
+
+RE_SUBPASTA = re.compile(r'^(\d{8}-\d{6})(?:-(\d+))?$')
+RE_SHA256 = re.compile(r'^[0-9a-f]{64}$')
+RE_CONTROLE_NOME = re.compile(
+    r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]'
+)
+RE_CONTROLE_DIFF = re.compile(
+    r'[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]'
+)
+RE_CHAVE_CONF = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
+RE_METACAR_IMAGEM = re.compile(r'''[$`"'\\;|&<>(){}\[\]!?*#]''')
+
+RE_CHAVE_PRIVADA = re.compile(
+    r'-----BEGIN\s+(?:[A-Z0-9]+\s+)*PRIVATE KEY(?:\s+BLOCK)?-----'
+)
+RE_TOKENS_CONHECIDOS = (
+    re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'),
+    re.compile(r'\b(?:sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{16,}\b'),
+    re.compile(r'\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]{20,}\b'),
+    re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}\b'),
+    re.compile(r'\b(?:npm_|hf_)[A-Za-z0-9]{20,}\b'),
+    re.compile(r'\bAIza[A-Za-z0-9_-]{20,}\b'),
+    re.compile(r'\bxox[abpr]-[A-Za-z0-9-]{10,}\b'),
+    re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'),
+)
+RE_URL_SENHA = re.compile(r'://[^/:@\s]+:([^/@\s]{8,})@')
+RE_ATRIB_SEGREDO = re.compile(
+    r'''(?:^|[\s,{;(])(?:export\s+|local\s+)?["']?([A-Za-z0-9_.-]*(?:senha|password|token|secret|api[_-]?key)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*''',
+    re.IGNORECASE,
+)
+RE_REF_VAR = re.compile(
+    r'^(?:\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]+\}|\([^)]+\))|`[^`]+`)$'
+)
+RE_CHAMADA_FUNC = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*\(')
+
+MARCA_ZSH_INI = '# >>> jangada >>>'
+MARCA_ZSH_FIM = '# <<< jangada <<<'
+
+
+class ErroPerfil(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Ambiente:
+    home: Path
+    xdg_config: Path
+    jangada_config: Path
+    jangada_path: Path
+    pasta_padrao: Path
+    papel: str
+    simular: bool
+
+
+@dataclass(frozen=True)
+class ItemExportar:
+    rel_perfil: str
+    origem: Path
+    conteudo: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class PapelExportar:
+    nome: str
+    rel_perfil: str
+    origem_marcada: str
+    conteudo: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class EstadoDestino:
+    existe: bool
+    conteudo: bytes | None
+    modo: int | None
+
+
+@dataclass(frozen=True)
+class ItemPlano:
+    rel_perfil: str
+    destino: Path
+    base_destino: Path
+    eh_texto: bool
+    conteudo_final: bytes
+    texto_final: str | None
+    estado_antes: EstadoDestino
+    modo_alvo: int
+    status: str  # 'novo', 'alterado', 'inalterado'
+
+
+def limpar_nome(texto: str) -> str:
+    seguro = texto.encode('utf-8', errors='replace').decode('utf-8', errors='replace')
+    return RE_CONTROLE_NOME.sub('?', seguro)
+
+
+def limpar_diff(texto: str) -> str:
+    seguro = texto.encode('utf-8', errors='replace').decode('utf-8', errors='replace')
+    return RE_CONTROLE_DIFF.sub('?', seguro)
+
+
+def aviso(msg: str) -> None:
+    print(f' !! {msg}', file=sys.stderr)
+
+
+def info(msg: str) -> None:
+    print(f'==> {msg}')
+
+
+def eh_chave_maquina(chave: str) -> bool:
+    return chave in CHAVES_MAQUINA_EXATAS or chave.startswith('JANGADA_ISOLAR_')
+
+
+def eh_resto_antigo(nome: str) -> bool:
+    baixo = nome.lower()
+    if any(baixo.endswith(suf) for suf in SUFIXOS_RESTO_ANTIGO):
+        return True
+    return '.antes-' in baixo or '.jangada-' in baixo
+
+
+def nome_proibido(nome: str) -> bool:
+    baixo = nome.lower()
+    if baixo in NOMES_PROIBIDOS:
+        return True
+    if baixo.startswith('.env.'):
+        return True
+    return any(baixo.endswith(ext) for ext in EXTENSOES_PROIBIDAS)
+
+
+def caminho_contem_proibido(partes: tuple[str, ...]) -> bool:
+    return any(nome_proibido(p) or eh_resto_antigo(p) for p in partes)
+
+
+def dividir_linhas_n(texto: str) -> list[str]:
+    if not texto:
+        return []
+    if texto.endswith('\n'):
+        return texto[:-1].split('\n')
+    return texto.split('\n')
+
+
+def validar_nome_imagem(nome: str) -> str:
+    if not nome or '/' in nome or '\\' in nome or nome in ('.', '..'):
+        raise ErroPerfil(f'nome de imagem inválido: {limpar_nome(nome)}')
+    try:
+        nome.encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise ErroPerfil(f'nome de imagem fora de UTF-8: {limpar_nome(nome)}') from None
+    if RE_CONTROLE_NOME.search(nome) or RE_METACAR_IMAGEM.search(nome):
+        raise ErroPerfil(f'nome de imagem contém caractere proibido: {limpar_nome(nome)}')
+    ext = Path(nome).suffix.lower()
+    if ext not in EXTENSOES_IMAGEM:
+        raise ErroPerfil(f'extensão de imagem não reconhecida: {limpar_nome(nome)}')
+    return nome
+
+
+def validar_origem_papel(origem: object) -> str:
+    if not isinstance(origem, str) or not origem:
+        raise ErroPerfil('manifesto inválido: origem do papel inválida')
+    try:
+        origem.encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise ErroPerfil('manifesto inválido: origem do papel fora de UTF-8') from None
+    if RE_CONTROLE_NOME.search(origem) or '\\' in origem:
+        raise ErroPerfil('manifesto inválido: origem do papel contém caractere proibido')
+    if not (origem.startswith('/') or origem.startswith(MARCADOR_HOME + '/')):
+        raise ErroPerfil('manifesto inválido: origem do papel deve ser caminho completo')
+    partes = tuple(p for p in origem.split('/') if p)
+    if not partes or any(p in ('.', '..') for p in partes):
+        raise ErroPerfil('manifesto inválido: origem do papel inválida')
+    validar_nome_imagem(partes[-1])
+    return origem
+
+
+def caminho_sob(caminho: Path, base: Path) -> bool:
+    try:
+        caminho.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def verificar_cadeia_sem_link(
+    base: Path,
+    alvo: Path,
+    *,
+    esperar_arquivo: bool = False,
+    pode_nao_existir: bool = False,
+) -> None:
+    try:
+        rel = alvo.relative_to(base)
+    except ValueError:
+        raise ErroPerfil(
+            f'caminho fora da base permitida: {limpar_nome(str(alvo))}'
+        ) from None
+
+    atual = base
+    try:
+        st_base = os.lstat(atual)
+    except FileNotFoundError:
+        if not pode_nao_existir:
+            raise ErroPerfil(f'pasta ausente: {limpar_nome(str(atual))}') from None
+    else:
+        if stat.S_ISLNK(st_base.st_mode):
+            raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(atual))}')
+        if not stat.S_ISDIR(st_base.st_mode):
+            raise ErroPerfil(f'esperava pasta em {limpar_nome(str(atual))}')
+
+    partes = rel.parts
+    for idx, parte in enumerate(partes):
+        atual = atual / parte
+        eh_final = idx == len(partes) - 1
+        try:
+            st = os.lstat(atual)
+        except FileNotFoundError:
+            if pode_nao_existir:
+                continue
+            raise ErroPerfil(f'caminho ausente: {limpar_nome(str(atual))}') from None
+        if stat.S_ISLNK(st.st_mode):
+            raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(atual))}')
+        if eh_final and esperar_arquivo:
+            if not stat.S_ISREG(st.st_mode):
+                raise ErroPerfil(f'não é arquivo regular: {limpar_nome(str(atual))}')
+        else:
+            if not stat.S_ISDIR(st.st_mode):
+                raise ErroPerfil(f'esperava pasta em {limpar_nome(str(atual))}')
+
+
+def verificar_bases_locais(amb: Ambiente) -> None:
+    if amb.home.is_symlink():
+        raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(amb.home))}')
+    if not amb.home.is_dir():
+        raise ErroPerfil(f'pasta pessoal inválida: {limpar_nome(str(amb.home))}')
+
+    for base in (amb.xdg_config, amb.jangada_config, amb.home / '.local' / 'bin'):
+        if caminho_sob(base, amb.home):
+            verificar_cadeia_sem_link(amb.home, base, pode_nao_existir=True)
+        else:
+            try:
+                st = os.lstat(base)
+            except FileNotFoundError:
+                pass
+            else:
+                if stat.S_ISLNK(st.st_mode):
+                    raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(base))}')
+                if not stat.S_ISDIR(st.st_mode):
+                    raise ErroPerfil(f'pasta inválida: {limpar_nome(str(base))}')
+
+
+def ler_arquivo_unico(caminho: Path, limite: int) -> tuple[bytes, os.stat_result]:
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(caminho, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(caminho))}') from None
+        raise ErroPerfil(
+            f'não foi possível abrir {limpar_nome(str(caminho))}: {exc.strerror}'
+        ) from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ErroPerfil(f'não é arquivo regular: {limpar_nome(str(caminho))}')
+        if st.st_size > limite:
+            raise ErroPerfil(
+                f'arquivo acima do limite de {limite} bytes: {limpar_nome(str(caminho))}'
+            )
+        buf = bytearray()
+        with os.fdopen(fd, 'rb', closefd=False) as arq:
+            while True:
+                bloco = arq.read(65536)
+                if not bloco:
+                    break
+                buf.extend(bloco)
+                if len(buf) > limite:
+                    raise ErroPerfil(
+                        f'arquivo acima do limite de {limite} bytes: {limpar_nome(str(caminho))}'
+                    )
+        return bytes(buf), st
+    finally:
+        os.close(fd)
+
+
+def extrair_valor_atribuicao(bruto: str) -> tuple[str, bool]:
+    texto = bruto.strip()
+    if not texto:
+        return '', False
+    if texto[0] in ('"', "'"):
+        aspa = texto[0]
+        i = 1
+        chars = []
+        while i < len(texto):
+            ch = texto[i]
+            if ch == '\\' and aspa == '"' and i + 1 < len(texto):
+                chars.append(texto[i + 1])
+                i += 2
+                continue
+            if ch == aspa:
+                return ''.join(chars), True
+            chars.append(ch)
+            i += 1
+        return ''.join(chars), True
+    m = re.match(r'^([^\s;,}\]#)]+)', texto)
+    if not m:
+        return '', False
+    return m.group(1), False
+
+
+def detectar_segredo(texto: str) -> tuple[int, str] | None:
+    for num, linha in enumerate(dividir_linhas_n(texto), 1):
+        limpa = linha.strip()
+        if not limpa:
+            continue
+        if RE_CHAVE_PRIVADA.search(linha):
+            return num, 'chave privada'
+        for padrao in RE_TOKENS_CONHECIDOS:
+            if padrao.search(linha):
+                return num, 'token conhecido'
+        for m_url in RE_URL_SENHA.finditer(linha):
+            senha_url = m_url.group(1)
+            if not RE_REF_VAR.match(senha_url):
+                return num, 'senha em endereço'
+        if limpa.startswith(('#', '//', '--', ';', '/*', '*')):
+            continue
+        for m in RE_ATRIB_SEGREDO.finditer(linha):
+            resto = linha[m.end() :].strip()
+            if not resto:
+                continue
+            if not resto[0] in ('"', "'") and RE_CHAMADA_FUNC.match(resto):
+                continue
+            valor, com_aspas = extrair_valor_atribuicao(resto)
+            if len(valor) < 8:
+                continue
+            if RE_REF_VAR.match(valor):
+                continue
+            if not com_aspas and valor.lower() in ('true', 'false', 'null', 'none', 'nil'):
+                continue
+            if not com_aspas and (valor.startswith('$') or '${' in valor or '$(' in valor):
+                continue
+            return num, 'atribuição com possível segredo'
+    return None
+
+
+def substituir_home_por_marcador(texto: str, home_str: str) -> str:
+    home_norm = os.path.normpath(home_str)
+    if not home_norm or home_norm == '/':
+        return texto
+    padrao = re.compile(r'(?<![\w.-])' + re.escape(home_norm) + r'(?![\w.-])')
+    return padrao.sub(lambda _: MARCADOR_HOME, texto)
+
+
+def avisar_home_restante(caminho: Path, texto: str, home_str: str) -> None:
+    home_norm = os.path.normpath(home_str)
+    if not home_norm or home_norm == '/':
+        return
+    padrao = re.compile(re.escape(home_norm) + r'(?![\w.-])')
+    for num, linha in enumerate(dividir_linhas_n(texto), 1):
+        if padrao.search(linha):
+            aviso(
+                f'caminho da pasta pessoal permaneceu após substituição em '
+                f'{limpar_nome(str(caminho))}:{num}'
+            )
+
+
+def substituir_caminho_exato(texto: str, antigo: str, novo: str) -> str:
+    if not antigo:
+        return texto
+    padrao = re.compile(r'(?<![\w.-])' + re.escape(antigo) + r'(?![\w.-])')
+    return padrao.sub(lambda _: novo, texto)
+
+
+def preparar_texto_exportacao(caminho: Path, dados: bytes, home_str: str) -> bytes:
+    try:
+        texto = dados.decode('utf-8', errors='strict')
+    except UnicodeDecodeError:
+        raise ErroPerfil(
+            f'arquivo de texto não está em UTF-8: {limpar_nome(str(caminho))}'
+        ) from None
+    if MARCADOR_HOME in texto:
+        raise ErroPerfil(
+            f'arquivo já contém o marcador {MARCADOR_HOME}: {limpar_nome(str(caminho))}'
+        )
+    achado = detectar_segredo(texto)
+    if achado is not None:
+        num, motivo = achado
+        raise ErroPerfil(
+            f'possível segredo recusado ({motivo}) em {limpar_nome(str(caminho))}:{num}'
+        )
+    convertido = substituir_home_por_marcador(texto, home_str)
+    avisar_home_restante(caminho, convertido, home_str)
+    return convertido.encode('utf-8')
+
+
+def validar_utf8_nome_rel(rel: Path) -> str:
+    for parte in rel.parts:
+        try:
+            parte.encode('utf-8', errors='strict')
+        except UnicodeEncodeError:
+            raise ErroPerfil(
+                f'nome de arquivo fora de UTF-8: {limpar_nome(str(rel))}'
+            ) from None
+        if RE_CONTROLE_NOME.search(parte):
+            raise ErroPerfil(
+                f'nome de arquivo com caractere de controle: {limpar_nome(str(rel))}'
+            )
+    return rel.as_posix()
+
+
+def coletar_pasta_config(
+    amb: Ambiente, nome_pasta: str, itens: list[ItemExportar]
+) -> None:
+    pasta_raiz = amb.jangada_config / nome_pasta
+    try:
+        st = os.lstat(pasta_raiz)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(pasta_raiz))}')
+    if not stat.S_ISDIR(st.st_mode):
+        raise ErroPerfil(f'esperava pasta em {limpar_nome(str(pasta_raiz))}')
+
+    contagem = 0
+    restos_ignorados = 0
+    pilha: list[Path] = [pasta_raiz]
+    while pilha:
+        atual = pilha.pop()
+        try:
+            entradas = sorted(os.scandir(atual), key=lambda e: e.name)
+        except OSError as exc:
+            raise ErroPerfil(
+                f'falha ao listar {limpar_nome(str(atual))}: {exc.strerror}'
+            ) from None
+        subpastas: list[Path] = []
+        for entrada in entradas:
+            caminho = Path(entrada.path)
+            st_ent = os.lstat(caminho)
+            if stat.S_ISLNK(st_ent.st_mode):
+                raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(caminho))}')
+            rel_local = caminho.relative_to(amb.jangada_config)
+            if rel_local.as_posix() == 'hyprlock/papeis.conf':
+                aviso('arquivo gerado por máquina ignorado: hyprlock/papeis.conf')
+                continue
+            if eh_resto_antigo(entrada.name):
+                restos_ignorados += 1
+                continue
+            if nome_proibido(entrada.name):
+                aviso(f'arquivo proibido ignorado: {limpar_nome(str(rel_local))}')
+                continue
+            contagem += 1
+            if contagem > LIMITE_ITENS_PASTA:
+                raise ErroPerfil(
+                    f'pasta acima do limite de {LIMITE_ITENS_PASTA} itens: '
+                    f'{limpar_nome(str(pasta_raiz))}'
+                )
+            if stat.S_ISDIR(st_ent.st_mode):
+                subpastas.append(caminho)
+            elif stat.S_ISREG(st_ent.st_mode):
+                rel_posix = validar_utf8_nome_rel(rel_local)
+                brutos, _ = ler_arquivo_unico(caminho, LIMITE_TEXTO)
+                convertidos = preparar_texto_exportacao(caminho, brutos, str(amb.home))
+                itens.append(
+                    ItemExportar(
+                        rel_perfil=f'config/jangada/{rel_posix}',
+                        origem=caminho,
+                        conteudo=convertidos,
+                        sha256=hashlib.sha256(convertidos).hexdigest(),
+                    )
+                )
+            else:
+                raise ErroPerfil(f'tipo de arquivo recusado: {limpar_nome(str(caminho))}')
+        pilha.extend(reversed(subpastas))
+    if restos_ignorados == 1:
+        aviso(f'{limpar_nome(nome_pasta)}: 1 cópia ou resto antigo ignorado')
+    elif restos_ignorados > 1:
+        aviso(f'{limpar_nome(nome_pasta)}: {restos_ignorados} cópias ou restos antigos ignorados')
+
+
+def coletar_exportacao(amb: Ambiente) -> tuple[list[ItemExportar], PapelExportar | None]:
+    verificar_bases_locais(amb)
+    itens: list[ItemExportar] = []
+
+    def adicionar_arquivo(base: Path, alvo: Path, rel_perfil: str) -> None:
+        verificar_cadeia_sem_link(base, alvo, esperar_arquivo=True, pode_nao_existir=True)
+        try:
+            os.lstat(alvo)
+        except FileNotFoundError:
+            return
+        brutos, _ = ler_arquivo_unico(alvo, LIMITE_TEXTO)
+        convertidos = preparar_texto_exportacao(alvo, brutos, str(amb.home))
+        itens.append(
+            ItemExportar(
+                rel_perfil=rel_perfil,
+                origem=alvo,
+                conteudo=convertidos,
+                sha256=hashlib.sha256(convertidos).hexdigest(),
+            )
+        )
+
+    for rel in ARQUIVOS_CONFIG_JANGADA:
+        adicionar_arquivo(
+            amb.jangada_config,
+            amb.jangada_config / rel,
+            f'config/jangada/{rel}',
+        )
+
+    for pasta in PASTAS_CONFIG_JANGADA:
+        coletar_pasta_config(amb, pasta, itens)
+
+    adicionar_arquivo(amb.home, amb.home / '.zshrc', 'home/.zshrc')
+    adicionar_arquivo(amb.xdg_config, amb.xdg_config / 'starship.toml', 'config/starship.toml')
+
+    local_bin = amb.home / '.local' / 'bin'
+    for nome_script in SCRIPTS_LOCAL_BIN:
+        adicionar_arquivo(local_bin, local_bin / nome_script, f'local/bin/{nome_script}')
+
+    papel_exp: PapelExportar | None = None
+    if amb.papel:
+        papel_path = Path(os.path.abspath(os.path.expanduser(amb.papel)))
+        try:
+            st_papel = os.lstat(papel_path)
+        except FileNotFoundError:
+            aviso(f'papel de parede ausente, ignorado: {limpar_nome(str(papel_path))}')
+        else:
+            if stat.S_ISLNK(st_papel.st_mode):
+                raise ErroPerfil(f'link simbólico recusado no papel: {limpar_nome(str(papel_path))}')
+            if caminho_sob(papel_path, amb.home):
+                verificar_cadeia_sem_link(amb.home, papel_path, esperar_arquivo=True)
+            else:
+                if not stat.S_ISREG(st_papel.st_mode):
+                    raise ErroPerfil(f'papel não é arquivo regular: {limpar_nome(str(papel_path))}')
+                if papel_path.parent.is_symlink():
+                    raise ErroPerfil(
+                        f'link simbólico recusado na pasta do papel: {limpar_nome(str(papel_path.parent))}'
+                    )
+            nome_img = validar_nome_imagem(papel_path.name)
+            bytes_img, _ = ler_arquivo_unico(papel_path, LIMITE_IMAGEM)
+            origem_marcada = substituir_home_por_marcador(str(papel_path), str(amb.home))
+            papel_exp = PapelExportar(
+                nome=nome_img,
+                rel_perfil=f'papel/{nome_img}',
+                origem_marcada=origem_marcada,
+                conteudo=bytes_img,
+                sha256=hashlib.sha256(bytes_img).hexdigest(),
+            )
+
+    itens.sort(key=lambda item: item.rel_perfil)
+    return itens, papel_exp
+
+
+def contar_perfis_completos(pasta_perfil: Path) -> int:
+    if not pasta_perfil.exists():
+        return 0
+    total = 0
+    for entrada in os.scandir(pasta_perfil):
+        if not RE_SUBPASTA.match(entrada.name):
+            continue
+        p = Path(entrada.path)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        man = p / 'manifesto.json'
+        try:
+            st_m = os.lstat(man)
+        except OSError:
+            continue
+        if stat.S_ISREG(st_m.st_mode):
+            total += 1
+    return total
+
+
+def validar_pasta_destino_exportacao(
+    amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: bool
+) -> None:
+    if caminho_sob(pasta_perfil, amb.home):
+        verificar_cadeia_sem_link(amb.home, pasta_perfil, pode_nao_existir=True)
+    pai = pasta_perfil.parent
+    try:
+        st_pai = os.lstat(pai)
+    except FileNotFoundError:
+        raise ErroPerfil(
+            f'a pasta pai não existe: {limpar_nome(str(pai))}; '
+            'monte o Google Drive antes de exportar ou informe outra pasta'
+        ) from None
+    if stat.S_ISLNK(st_pai.st_mode):
+        raise ErroPerfil(f'link simbólico recusado na pasta pai: {limpar_nome(str(pai))}')
+    if not stat.S_ISDIR(st_pai.st_mode):
+        raise ErroPerfil(f'pasta pai inválida: {limpar_nome(str(pai))}')
+
+    drive_padrao = amb.home / 'GoogleDrive'
+    if not pasta_explicita and caminho_sob(pasta_perfil, drive_padrao):
+        if not os.path.ismount(drive_padrao):
+            raise ErroPerfil(
+                f'{limpar_nome(str(drive_padrao))} não é ponto de montagem; '
+                'monte o Google Drive antes de exportar ou informe uma pasta explícita'
+            )
+
+    try:
+        st_dest = os.lstat(pasta_perfil)
+    except FileNotFoundError:
+        if not os.access(pai, os.W_OK):
+            raise ErroPerfil(f'sem permissão de escrita em {limpar_nome(str(pai))}')
+    else:
+        if stat.S_ISLNK(st_dest.st_mode):
+            raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(pasta_perfil))}')
+        if not stat.S_ISDIR(st_dest.st_mode):
+            raise ErroPerfil(f'destino não é pasta: {limpar_nome(str(pasta_perfil))}')
+        if not os.access(pasta_perfil, os.W_OK):
+            raise ErroPerfil(f'sem permissão de escrita em {limpar_nome(str(pasta_perfil))}')
+
+
+def criar_subpasta_exportacao(pasta_perfil: Path) -> Path:
+    base_nome = datetime.now().strftime('%Y%m%d-%H%M%S')
+    for sufixo in range(0, 1000):
+        nome = base_nome if sufixo == 0 else f'{base_nome}-{sufixo:02d}'
+        candidato = pasta_perfil / nome
+        try:
+            os.mkdir(candidato, 0o700)
+            return candidato
+        except FileExistsError:
+            continue
+    raise ErroPerfil('não foi possível criar uma subpasta nova para a exportação')
+
+
+def gravar_bytes_atomico(destino: Path, dados: bytes, modo: int) -> None:
+    fd, tmp_str = tempfile.mkstemp(prefix='.jangada-perfil-', suffix='.tmp', dir=destino.parent)
+    tmp_path = Path(tmp_str)
+    try:
+        with os.fdopen(fd, 'wb') as arq:
+            arq.write(dados)
+            arq.flush()
+            os.fsync(arq.fileno())
+            os.fchmod(arq.fileno(), modo)
+        os.replace(tmp_path, destino)
+    except BaseException:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: bool) -> int:
+    validar_pasta_destino_exportacao(amb, pasta_perfil, pasta_explicita=pasta_explicita)
+    itens, papel_exp = coletar_exportacao(amb)
+
+    if not itens and papel_exp is None:
+        raise ErroPerfil('nenhum arquivo da lista de preferências foi encontrado para exportar')
+
+    existentes = contar_perfis_completos(pasta_perfil)
+    if amb.simular:
+        info(f'[simulação] exportaria {len(itens)} arquivo(s) de texto'
+             + (f' e o papel {limpar_nome(papel_exp.nome)}' if papel_exp else '')
+             + f' para uma nova subpasta em {limpar_nome(str(pasta_perfil))}')
+        for item in itens:
+            print(f'   {limpar_nome(item.rel_perfil)}')
+        if papel_exp:
+            print(f'   {limpar_nome(papel_exp.rel_perfil)}')
+        info(f'[simulação] há {existentes} exportação(ões) completa(s) na pasta')
+        return 0
+
+    if not pasta_perfil.exists():
+        os.mkdir(pasta_perfil, 0o700)
+
+    subpasta = criar_subpasta_exportacao(pasta_perfil)
+    for item in itens:
+        destino = subpasta / item.rel_perfil
+        destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        gravar_bytes_atomico(destino, item.conteudo, 0o600)
+
+    if papel_exp is not None:
+        destino_papel = subpasta / papel_exp.rel_perfil
+        destino_papel.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        gravar_bytes_atomico(destino_papel, papel_exp.conteudo, 0o600)
+
+    manifesto = {
+        'versao': 1,
+        'criado_em': datetime.now().isoformat(timespec='seconds'),
+        'marcador_home': MARCADOR_HOME,
+        'arquivos': [
+            {
+                'caminho': item.rel_perfil,
+                'sha256': item.sha256,
+                'tamanho': len(item.conteudo),
+            }
+            for item in itens
+        ],
+        'papel': (
+            {
+                'caminho': papel_exp.rel_perfil,
+                'nome': papel_exp.nome,
+                'origem': papel_exp.origem_marcada,
+                'sha256': papel_exp.sha256,
+                'tamanho': len(papel_exp.conteudo),
+            }
+            if papel_exp is not None
+            else None
+        ),
+    }
+    dados_manifesto = (json.dumps(manifesto, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    gravar_bytes_atomico(subpasta / 'manifesto.json', dados_manifesto, 0o600)
+
+    total = contar_perfis_completos(pasta_perfil)
+    info(f'perfil exportado em {limpar_nome(str(subpasta))}')
+    info(
+        f'{len(itens)} arquivo(s) de texto'
+        + (f' + papel {limpar_nome(papel_exp.nome)}' if papel_exp else '')
+        + f'; {total} exportação(ões) completa(s) em {limpar_nome(str(pasta_perfil))}'
+    )
+    return 0
+
+
+def chave_subpasta(nome: str) -> tuple[str, int] | None:
+    m = RE_SUBPASTA.match(nome)
+    if not m:
+        return None
+    return m.group(1), int(m.group(2)) if m.group(2) else 0
+
+
+def localizar_subpasta_recente(amb: Ambiente, pasta_perfil: Path) -> Path:
+    if caminho_sob(pasta_perfil, amb.home):
+        verificar_cadeia_sem_link(amb.home, pasta_perfil)
+    try:
+        st = os.lstat(pasta_perfil)
+    except FileNotFoundError:
+        raise ErroPerfil(f'pasta do perfil não encontrada: {limpar_nome(str(pasta_perfil))}') from None
+    if stat.S_ISLNK(st.st_mode):
+        raise ErroPerfil(f'link simbólico recusado: {limpar_nome(str(pasta_perfil))}')
+    if not stat.S_ISDIR(st.st_mode):
+        raise ErroPerfil(f'pasta do perfil inválida: {limpar_nome(str(pasta_perfil))}')
+
+    candidatas: list[tuple[tuple[str, int], Path]] = []
+    for entrada in os.scandir(pasta_perfil):
+        chave = chave_subpasta(entrada.name)
+        if chave is None:
+            continue
+        candidatas.append((chave, Path(entrada.path)))
+    candidatas.sort(key=lambda par: par[0], reverse=True)
+
+    for _, subpasta in candidatas:
+        st_sub = os.lstat(subpasta)
+        if stat.S_ISLNK(st_sub.st_mode):
+            raise ErroPerfil(f'link simbólico recusado na subpasta do perfil: {limpar_nome(str(subpasta))}')
+        if not stat.S_ISDIR(st_sub.st_mode):
+            continue
+        manifesto = subpasta / 'manifesto.json'
+        try:
+            st_man = os.lstat(manifesto)
+        except FileNotFoundError:
+            aviso(f'exportação incompleta ignorada (sem manifesto): {limpar_nome(subpasta.name)}')
+            continue
+        if stat.S_ISLNK(st_man.st_mode):
+            raise ErroPerfil(f'link simbólico recusado no manifesto: {limpar_nome(str(manifesto))}')
+        if not stat.S_ISREG(st_man.st_mode):
+            raise ErroPerfil(f'manifesto inválido em {limpar_nome(str(subpasta))}')
+        return subpasta
+
+    raise ErroPerfil(
+        f'nenhuma exportação completa encontrada em {limpar_nome(str(pasta_perfil))}'
+    )
+
+
+def json_sem_chaves_duplicadas(pares: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for chave, valor in pares:
+        if chave in obj:
+            raise ErroPerfil(f'manifesto contém chave repetida: {limpar_nome(chave)}')
+        obj[chave] = valor
+    return obj
+
+
+def eh_inteiro_exato(valor: object) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def validar_caminho_rel_manifesto(caminho: object) -> tuple[str, tuple[str, ...]]:
+    if not isinstance(caminho, str) or not caminho:
+        raise ErroPerfil('caminho inválido no manifesto')
+    try:
+        caminho.encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise ErroPerfil(f'caminho fora de UTF-8 no manifesto: {limpar_nome(caminho)}') from None
+    if caminho.startswith('/') or '\\' in caminho or '//' in caminho or caminho.endswith('/'):
+        raise ErroPerfil(f'caminho proibido no manifesto: {limpar_nome(str(caminho))}')
+    if RE_CONTROLE_NOME.search(caminho):
+        raise ErroPerfil(f'caminho com caractere de controle no manifesto: {limpar_nome(caminho)}')
+    partes = tuple(caminho.split('/'))
+    if any(p in ('', '.', '..') for p in partes):
+        raise ErroPerfil(f'caminho relativo inválido no manifesto: {limpar_nome(caminho)}')
+    return caminho, partes
+
+
+def mapear_item_permitido(
+    amb: Ambiente, caminho: str, partes: tuple[str, ...]
+) -> tuple[Path, Path, int]:
+    """Valida a lista fechada e retorna (destino_final, base_permitida, modo_novo)."""
+    if caminho_contem_proibido(partes):
+        raise ErroPerfil(f'arquivo proibido no manifesto: {limpar_nome(caminho)}')
+
+    if partes == ('home', '.zshrc'):
+        return amb.home / '.zshrc', amb.home, 0o644
+
+    if partes == ('config', 'starship.toml'):
+        return amb.xdg_config / 'starship.toml', amb.xdg_config, 0o644
+
+    if len(partes) == 3 and partes[:2] == ('local', 'bin') and partes[2] in SCRIPTS_LOCAL_BIN:
+        return amb.home / '.local' / 'bin' / partes[2], amb.home / '.local' / 'bin', 0o755
+
+    if len(partes) >= 3 and partes[:2] == ('config', 'jangada'):
+        rel_cfg = '/'.join(partes[2:])
+        if rel_cfg == 'hyprlock/papeis.conf':
+            raise ErroPerfil(f'item gerado por máquina fora da lista: {limpar_nome(caminho)}')
+        if rel_cfg in ARQUIVOS_CONFIG_JANGADA:
+            if rel_cfg == 'hypr/monitores.lua':
+                return (
+                    amb.jangada_config / 'hypr' / 'monitores.lua.importado',
+                    amb.jangada_config,
+                    0o644,
+                )
+            return amb.jangada_config / rel_cfg, amb.jangada_config, 0o644
+        if len(partes) >= 4 and partes[2] in PASTAS_CONFIG_JANGADA:
+            return amb.jangada_config.joinpath(*partes[2:]), amb.jangada_config, 0o644
+
+    raise ErroPerfil(f'item fora da lista permitida no manifesto: {limpar_nome(caminho)}')
+
+
+def carregar_e_validar_manifesto(subpasta: Path) -> dict[str, object]:
+    manifesto_path = subpasta / 'manifesto.json'
+    verificar_cadeia_sem_link(subpasta, manifesto_path, esperar_arquivo=True)
+    brutos, _ = ler_arquivo_unico(manifesto_path, LIMITE_TEXTO)
+    try:
+        texto = brutos.decode('utf-8', errors='strict')
+        dados = json.loads(texto, object_pairs_hook=json_sem_chaves_duplicadas)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ErroPerfil(f'manifesto inválido: {limpar_nome(str(exc))}') from None
+
+    if not isinstance(dados, dict):
+        raise ErroPerfil('manifesto inválido: raiz não é objeto')
+
+    chaves_topo = {'versao', 'criado_em', 'marcador_home', 'arquivos', 'papel'}
+    if set(dados.keys()) != chaves_topo:
+        raise ErroPerfil('manifesto inválido: chaves fora do esquema esperado')
+
+    if not eh_inteiro_exato(dados['versao']) or dados['versao'] != 1:
+        raise ErroPerfil('manifesto inválido: versão não suportada')
+
+    if not isinstance(dados['criado_em'], str) or RE_CONTROLE_NOME.search(dados['criado_em']):
+        raise ErroPerfil('manifesto inválido: criado_em inválido')
+    try:
+        dados['criado_em'].encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise ErroPerfil('manifesto inválido: criado_em fora de UTF-8') from None
+
+    if dados['marcador_home'] != MARCADOR_HOME:
+        raise ErroPerfil('manifesto inválido: marcador_home inesperado')
+
+    if not isinstance(dados['arquivos'], list):
+        raise ErroPerfil('manifesto inválido: arquivos deve ser lista')
+
+    vistos: set[str] = set()
+    contagem_pastas: dict[str, int] = {}
+    chaves_arq = {'caminho', 'sha256', 'tamanho'}
+    for entrada in dados['arquivos']:
+        if not isinstance(entrada, dict) or set(entrada.keys()) != chaves_arq:
+            raise ErroPerfil('manifesto inválido: entrada de arquivo fora do esquema')
+        caminho, partes = validar_caminho_rel_manifesto(entrada['caminho'])
+        if caminho in vistos:
+            raise ErroPerfil(f'manifesto inválido: caminho repetido: {limpar_nome(caminho)}')
+        vistos.add(caminho)
+        sha = entrada['sha256']
+        if not isinstance(sha, str) or not RE_SHA256.match(sha):
+            raise ErroPerfil(f'manifesto inválido: SHA-256 inválido para {limpar_nome(caminho)}')
+        tam = entrada['tamanho']
+        if not eh_inteiro_exato(tam) or tam < 0 or tam > LIMITE_TEXTO:
+            raise ErroPerfil(f'manifesto inválido: tamanho inválido para {limpar_nome(caminho)}')
+        if len(partes) >= 4 and partes[:2] == ('config', 'jangada') and partes[2] in PASTAS_CONFIG_JANGADA:
+            pasta = partes[2]
+            contagem_pastas[pasta] = contagem_pastas.get(pasta, 0) + 1
+            if contagem_pastas[pasta] > LIMITE_ITENS_PASTA:
+                raise ErroPerfil(
+                    f'manifesto excede o limite de {LIMITE_ITENS_PASTA} itens na pasta {pasta}'
+                )
+
+    papel = dados['papel']
+    if papel is not None:
+        chaves_papel = {'caminho', 'nome', 'origem', 'sha256', 'tamanho'}
+        if not isinstance(papel, dict) or set(papel.keys()) != chaves_papel:
+            raise ErroPerfil('manifesto inválido: seção papel fora do esquema')
+        nome_img = papel['nome']
+        if not isinstance(nome_img, str):
+            raise ErroPerfil('manifesto inválido: nome de imagem inválido')
+        validar_nome_imagem(nome_img)
+        cam_p, _ = validar_caminho_rel_manifesto(papel['caminho'])
+        if cam_p != f'papel/{nome_img}':
+            raise ErroPerfil(f'manifesto inválido: caminho de papel inesperado: {limpar_nome(cam_p)}')
+        validar_origem_papel(papel['origem'])
+        sha_p = papel['sha256']
+        if not isinstance(sha_p, str) or not RE_SHA256.match(sha_p):
+            raise ErroPerfil('manifesto inválido: SHA-256 inválido para o papel')
+        tam_p = papel['tamanho']
+        if not eh_inteiro_exato(tam_p) or tam_p < 0 or tam_p > LIMITE_IMAGEM:
+            raise ErroPerfil('manifesto inválido: tamanho inválido para o papel')
+
+    return dados
+
+
+def avisar_arquivos_extras(subpasta: Path, esperados: set[str]) -> None:
+    pilha: list[Path] = [subpasta]
+    while pilha:
+        atual = pilha.pop()
+        for entrada in sorted(os.scandir(atual), key=lambda e: e.name):
+            caminho = Path(entrada.path)
+            rel = caminho.relative_to(subpasta).as_posix()
+            st = os.lstat(caminho)
+            if stat.S_ISLNK(st.st_mode):
+                if rel not in esperados and rel != 'manifesto.json':
+                    aviso(f'item fora do manifesto ignorado: {limpar_nome(rel)}')
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                pilha.append(caminho)
+            else:
+                if rel != 'manifesto.json' and rel not in esperados:
+                    aviso(f'arquivo fora do manifesto ignorado: {limpar_nome(rel)}')
+
+
+def extrair_bloco_jangada_zshrc(texto: str) -> tuple[str | None, list[str]]:
+    linhas = dividir_linhas_n(texto)
+    ini = None
+    fim = None
+    for idx, linha in enumerate(linhas):
+        if ini is None and linha == MARCA_ZSH_INI:
+            ini = idx
+        elif ini is not None and linha == MARCA_ZSH_FIM:
+            fim = idx
+            break
+    if ini is None or fim is None:
+        return None, linhas
+    bloco = '\n'.join(linhas[ini : fim + 1])
+    restante = linhas[:ini] + linhas[fim + 1 :]
+    return bloco, restante
+
+
+def mesclar_zshrc(texto_perfil: str, texto_local: str | None) -> str:
+    bloco_local = None
+    if texto_local is not None:
+        bloco_local, _ = extrair_bloco_jangada_zshrc(texto_local)
+
+    linhas_p = dividir_linhas_n(texto_perfil)
+    ini = None
+    fim = None
+    for idx, linha in enumerate(linhas_p):
+        if ini is None and linha == MARCA_ZSH_INI:
+            ini = idx
+        elif ini is not None and linha == MARCA_ZSH_FIM:
+            fim = idx
+            break
+
+    if ini is not None and fim is not None:
+        if bloco_local is not None:
+            saida = linhas_p[:ini] + dividir_linhas_n(bloco_local) + linhas_p[fim + 1 :]
+        else:
+            saida = linhas_p[:ini] + linhas_p[fim + 1 :]
+    else:
+        saida = list(linhas_p)
+        if bloco_local is not None:
+            if saida and saida[-1] != '':
+                saida.append('')
+            saida.extend(dividir_linhas_n(bloco_local))
+
+    if not saida:
+        return ''
+    return '\n'.join(saida) + '\n'
+
+
+def extrair_chaves_conf(texto: str) -> dict[str, tuple[str, str]]:
+    chaves: dict[str, tuple[str, str]] = {}
+    for linha in dividir_linhas_n(texto):
+        if linha.lstrip().startswith('#'):
+            continue
+        m = RE_CHAVE_CONF.match(linha)
+        if m:
+            chaves[m.group(1)] = (m.group(2), linha)
+    return chaves
+
+
+def mesclar_jangada_conf(
+    texto_perfil: str,
+    texto_local: str | None,
+    novo_papel: str | None,
+) -> tuple[str, list[str]]:
+    chaves_locais = extrair_chaves_conf(texto_local) if texto_local is not None else {}
+    diferencas: list[str] = []
+    vistas_maquina: set[str] = set()
+    papel_emitido = False
+    saida: list[str] = []
+
+    for linha in dividir_linhas_n(texto_perfil):
+        if linha.lstrip().startswith('#'):
+            saida.append(linha)
+            continue
+        m = RE_CHAVE_CONF.match(linha)
+        if not m:
+            saida.append(linha)
+            continue
+        chave, valor_perfil = m.group(1), m.group(2)
+        if chave == 'JANGADA_PAPEL' and novo_papel is not None:
+            saida.append(f'JANGADA_PAPEL={novo_papel}')
+            papel_emitido = True
+            continue
+        if eh_chave_maquina(chave):
+            vistas_maquina.add(chave)
+            if chave in chaves_locais:
+                valor_local, linha_local = chaves_locais[chave]
+                saida.append(linha_local)
+                if valor_local != valor_perfil:
+                    diferencas.append(
+                        f'{chave}: local={limpar_nome(valor_local)} | perfil={limpar_nome(valor_perfil)}'
+                    )
+            else:
+                if valor_perfil != '':
+                    diferencas.append(
+                        f'{chave}: local=(ausente) | perfil={limpar_nome(valor_perfil)}'
+                    )
+            continue
+        saida.append(linha)
+
+    for chave, (valor_local, linha_local) in chaves_locais.items():
+        if eh_chave_maquina(chave) and chave not in vistas_maquina:
+            saida.append(linha_local)
+            if valor_local != '':
+                diferencas.append(
+                    f'{chave}: local={limpar_nome(valor_local)} | perfil=(ausente)'
+                )
+
+    if novo_papel is not None and not papel_emitido:
+        saida.append(f'JANGADA_PAPEL={novo_papel}')
+
+    return ('\n'.join(saida) + '\n') if saida else '', diferencas
+
+
+def aplicar_substituicoes_texto(
+    texto: str,
+    home_destino: str,
+    papel_origem_marcada: str | None,
+    novo_papel: str | None,
+) -> str:
+    resultado = texto.replace(MARCADOR_HOME, home_destino)
+    if papel_origem_marcada and novo_papel:
+        candidatos: list[str] = []
+        expandido = papel_origem_marcada.replace(MARCADOR_HOME, home_destino)
+        candidatos.append(expandido)
+        if papel_origem_marcada.startswith(MARCADOR_HOME + '/'):
+            resto = papel_origem_marcada[len(MARCADOR_HOME) + 1 :]
+            candidatos.append(f'~/{resto}')
+            candidatos.append(f'$HOME/{resto}')
+            candidatos.append(f'${{HOME}}/{resto}')
+        elif papel_origem_marcada not in candidatos:
+            candidatos.append(papel_origem_marcada)
+        for antigo in sorted(set(candidatos), key=len, reverse=True):
+            resultado = substituir_caminho_exato(resultado, antigo, novo_papel)
+    return resultado
+
+
+def ler_estado_destino(base: Path, destino: Path) -> EstadoDestino:
+    verificar_cadeia_sem_link(base, destino, esperar_arquivo=True, pode_nao_existir=True)
+    try:
+        os.lstat(destino)
+    except FileNotFoundError:
+        return EstadoDestino(existe=False, conteudo=None, modo=None)
+    dados, st = ler_arquivo_unico(destino, LIMITE_IMAGEM)
+    return EstadoDestino(existe=True, conteudo=dados, modo=stat.S_IMODE(st.st_mode))
+
+
+def conferir_permissao_escrita_destino(destino: Path) -> None:
+    if destino.exists():
+        if not os.access(destino.parent, os.W_OK):
+            raise ErroPerfil(
+                f'sem permissão de escrita na pasta {limpar_nome(str(destino.parent))}'
+            )
+        return
+    atual = destino.parent
+    while not atual.exists():
+        if atual == atual.parent:
+            break
+        atual = atual.parent
+    if not os.access(atual, os.W_OK):
+        raise ErroPerfil(f'sem permissão de escrita na pasta {limpar_nome(str(atual))}')
+
+
+def revalidar_destino_inalterado(item: ItemPlano) -> None:
+    estado_atual = ler_estado_destino(item.base_destino, item.destino)
+    if estado_atual.existe != item.estado_antes.existe:
+        raise ErroPerfil(
+            f'destino mudou entre a conferência e a escrita: {limpar_nome(str(item.destino))}'
+        )
+    if estado_atual.existe:
+        if (
+            estado_atual.conteudo != item.estado_antes.conteudo
+            or estado_atual.modo != item.estado_antes.modo
+        ):
+            raise ErroPerfil(
+                f'destino mudou entre a conferência e a escrita: {limpar_nome(str(item.destino))}'
+            )
+
+
+def criar_copia_seguranca(jangada_path: Path, destino: Path) -> str:
+    lib_sh = jangada_path / 'install' / 'lib.sh'
+    verificar_cadeia_sem_link(jangada_path, lib_sh, esperar_arquivo=True)
+    script = 'set -euo pipefail\nsource "$1"\ncopia_seguranca "$2"\n'
+    res = subprocess.run(
+        ['bash', '-c', script, 'jangada-perfil', str(lib_sh), str(destino)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        close_fds=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        detalhe = limpar_nome((res.stderr or res.stdout).strip())
+        raise ErroPerfil(
+            f'falha ao criar cópia de segurança de {limpar_nome(str(destino))}: {detalhe}'
+        )
+    caminho_bak = ''
+    for linha in dividir_linhas_n(res.stdout):
+        m = re.search(r'cópia de segurança(?: já existente)?: (.+)$', linha)
+        if m:
+            caminho_bak = m.group(1).strip()
+    return caminho_bak
+
+
+def linhas_para_diff(texto: str) -> list[str]:
+    if not texto:
+        return []
+    if texto.endswith('\n'):
+        return texto[:-1].split('\n')
+    return texto.split('\n') + ['\\ Sem quebra de linha no final']
+
+
+def prioridade_escrita(item: ItemPlano) -> tuple[int, str]:
+    if not item.eh_texto:
+        return 0, item.rel_perfil
+    if item.rel_perfil == 'config/jangada/jangada.conf':
+        return 2, item.rel_perfil
+    return 1, item.rel_perfil
+
+
+def exibir_diff_item(item: ItemPlano) -> None:
+    nome_seguro = limpar_nome(str(item.destino))
+    if not item.eh_texto:
+        tam = len(item.conteudo_final)
+        sha = hashlib.sha256(item.conteudo_final).hexdigest()[:12]
+        print(f'--- {nome_seguro} ({item.status}, imagem {tam} bytes, sha256 {sha}...)')
+        return
+
+    if item.estado_antes.existe and item.estado_antes.conteudo is not None:
+        antes_txt = item.estado_antes.conteudo.decode('utf-8', errors='replace')
+    else:
+        antes_txt = ''
+    depois_txt = item.texto_final if item.texto_final is not None else ''
+    linhas_diff = list(
+        difflib.unified_diff(
+            linhas_para_diff(antes_txt),
+            linhas_para_diff(depois_txt),
+            fromfile=f'a/{nome_seguro}',
+            tofile=f'b/{nome_seguro}',
+            lineterm='',
+        )
+    )
+    if not linhas_diff:
+        print(f'--- {nome_seguro} ({item.status}, vazio)')
+        return
+    for linha in linhas_diff:
+        print(limpar_diff(linha))
+
+
+def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
+    verificar_bases_locais(amb)
+    subpasta = localizar_subpasta_recente(amb, pasta_perfil)
+    manifesto = carregar_e_validar_manifesto(subpasta)
+
+    arquivos_manifesto: list[dict[str, object]] = manifesto['arquivos']  # type: ignore[assignment]
+    papel_manifesto: dict[str, object] | None = manifesto['papel']  # type: ignore[assignment]
+
+    esperados: set[str] = set()
+    lidos_texto: list[tuple[str, Path, Path, int, str]] = []
+    destinos_vistos: set[Path] = set()
+
+    for entrada in arquivos_manifesto:
+        rel_str = str(entrada['caminho'])
+        partes = tuple(rel_str.split('/'))
+        destino, base_dest, modo_novo = mapear_item_permitido(amb, rel_str, partes)
+        if destino in destinos_vistos:
+            raise ErroPerfil(f'dois itens apontam para o mesmo destino: {limpar_nome(str(destino))}')
+        destinos_vistos.add(destino)
+
+        origem = subpasta.joinpath(*partes)
+        verificar_cadeia_sem_link(subpasta, origem, esperar_arquivo=True)
+        brutos, _ = ler_arquivo_unico(origem, LIMITE_TEXTO)
+        if len(brutos) != entrada['tamanho']:
+            raise ErroPerfil(f'tamanho diverge do manifesto: {limpar_nome(rel_str)}')
+        if hashlib.sha256(brutos).hexdigest() != entrada['sha256']:
+            raise ErroPerfil(f'SHA-256 diverge do manifesto: {limpar_nome(rel_str)}')
+        try:
+            texto = brutos.decode('utf-8', errors='strict')
+        except UnicodeDecodeError:
+            raise ErroPerfil(f'arquivo no perfil fora de UTF-8: {limpar_nome(rel_str)}') from None
+        esperados.add(rel_str)
+        lidos_texto.append((rel_str, destino, base_dest, modo_novo, texto))
+
+    papel_bytes: bytes | None = None
+    papel_destino: Path | None = None
+    papel_origem_marcada: str | None = None
+    if papel_manifesto is not None:
+        rel_p = str(papel_manifesto['caminho'])
+        nome_img = str(papel_manifesto['nome'])
+        papel_origem_marcada = str(papel_manifesto['origem'])
+        origem_p = subpasta / 'papel' / nome_img
+        verificar_cadeia_sem_link(subpasta, origem_p, esperar_arquivo=True)
+        bytes_p, _ = ler_arquivo_unico(origem_p, LIMITE_IMAGEM)
+        if len(bytes_p) != papel_manifesto['tamanho']:
+            raise ErroPerfil(f'tamanho do papel diverge do manifesto: {limpar_nome(rel_p)}')
+        if hashlib.sha256(bytes_p).hexdigest() != papel_manifesto['sha256']:
+            raise ErroPerfil(f'SHA-256 do papel diverge do manifesto: {limpar_nome(rel_p)}')
+        papel_bytes = bytes_p
+        papel_destino = amb.jangada_config / 'papeis' / nome_img
+        esperados.add(rel_p)
+
+    avisar_arquivos_extras(subpasta, esperados)
+
+    novo_papel_str = str(papel_destino) if papel_destino is not None else None
+    plano: list[ItemPlano] = []
+    diferencas_maquina: list[str] = []
+    tem_jangada_conf = False
+
+    for rel_str, destino, base_dest, modo_novo, texto_bruto in lidos_texto:
+        estado_antes = ler_estado_destino(base_dest, destino)
+        conferir_permissao_escrita_destino(destino)
+        texto_proc = aplicar_substituicoes_texto(
+            texto_bruto, str(amb.home), papel_origem_marcada, novo_papel_str
+        )
+        if rel_str == 'config/jangada/jangada.conf':
+            tem_jangada_conf = True
+            local_txt = (
+                estado_antes.conteudo.decode('utf-8', errors='replace')
+                if estado_antes.existe and estado_antes.conteudo is not None
+                else None
+            )
+            texto_proc, diferencas_maquina = mesclar_jangada_conf(
+                texto_proc, local_txt, novo_papel_str
+            )
+        elif rel_str == 'home/.zshrc':
+            local_txt = (
+                estado_antes.conteudo.decode('utf-8', errors='replace')
+                if estado_antes.existe and estado_antes.conteudo is not None
+                else None
+            )
+            texto_proc = mesclar_zshrc(texto_proc, local_txt)
+
+        bytes_finais = texto_proc.encode('utf-8')
+        modo_alvo = estado_antes.modo if estado_antes.existe and estado_antes.modo is not None else modo_novo
+        if estado_antes.existe and estado_antes.conteudo == bytes_finais:
+            status = 'inalterado'
+        elif estado_antes.existe:
+            status = 'alterado'
+        else:
+            status = 'novo'
+
+        plano.append(
+            ItemPlano(
+                rel_perfil=rel_str,
+                destino=destino,
+                base_destino=base_dest,
+                eh_texto=True,
+                conteudo_final=bytes_finais,
+                texto_final=texto_proc,
+                estado_antes=estado_antes,
+                modo_alvo=modo_alvo,
+                status=status,
+            )
+        )
+
+    if papel_bytes is not None and papel_destino is not None:
+        estado_papel = ler_estado_destino(amb.jangada_config, papel_destino)
+        conferir_permissao_escrita_destino(papel_destino)
+        modo_papel = estado_papel.modo if estado_papel.existe and estado_papel.modo is not None else 0o644
+        if estado_papel.existe and estado_papel.conteudo == papel_bytes:
+            status_p = 'inalterado'
+        elif estado_papel.existe:
+            status_p = 'alterado'
+        else:
+            status_p = 'novo'
+        plano.append(
+            ItemPlano(
+                rel_perfil=str(papel_manifesto['caminho']),  # type: ignore[index]
+                destino=papel_destino,
+                base_destino=amb.jangada_config,
+                eh_texto=False,
+                conteudo_final=papel_bytes,
+                texto_final=None,
+                estado_antes=estado_papel,
+                modo_alvo=modo_papel,
+                status=status_p,
+            )
+        )
+        if not tem_jangada_conf:
+            conf_dest = amb.jangada_config / 'jangada.conf'
+            estado_conf = ler_estado_destino(amb.jangada_config, conf_dest)
+            conferir_permissao_escrita_destino(conf_dest)
+            local_txt = (
+                estado_conf.conteudo.decode('utf-8', errors='replace')
+                if estado_conf.existe and estado_conf.conteudo is not None
+                else ''
+            )
+            texto_conf, _ = mesclar_jangada_conf(local_txt, local_txt or None, str(papel_destino))
+            bytes_conf = texto_conf.encode('utf-8')
+            modo_conf = estado_conf.modo if estado_conf.existe and estado_conf.modo is not None else 0o644
+            if estado_conf.existe and estado_conf.conteudo == bytes_conf:
+                st_c = 'inalterado'
+            elif estado_conf.existe:
+                st_c = 'alterado'
+            else:
+                st_c = 'novo'
+            plano.append(
+                ItemPlano(
+                    rel_perfil='config/jangada/jangada.conf',
+                    destino=conf_dest,
+                    base_destino=amb.jangada_config,
+                    eh_texto=True,
+                    conteudo_final=bytes_conf,
+                    texto_final=texto_conf,
+                    estado_antes=estado_conf,
+                    modo_alvo=modo_conf,
+                    status=st_c,
+                )
+            )
+
+    mudancas = sorted(
+        (item for item in plano if item.status != 'inalterado'),
+        key=prioridade_escrita,
+    )
+    iguais = len(plano) - len(mudancas)
+
+    info(f'perfil selecionado: {limpar_nome(str(subpasta))}')
+    if diferencas_maquina:
+        info('chaves próprias desta máquina preservadas em jangada.conf:')
+        for dif in diferencas_maquina:
+            print(f'   {dif}')
+
+    if not mudancas:
+        info(f'nenhuma mudança a aplicar ({iguais} arquivo(s) já igual(is))')
+        return 0
+
+    info(f'resumo: {len(mudancas)} arquivo(s) a gravar, {iguais} inalterado(s)')
+    for item in mudancas:
+        print(f'   [{item.status}] {limpar_nome(str(item.destino))}')
+
+    print()
+    for item in mudancas:
+        exibir_diff_item(item)
+    print()
+
+    if amb.simular:
+        info('[simulação] nenhuma cópia ou gravação realizada')
+        return 0
+
+    if not sys.stdin.isatty():
+        aviso('sem terminal interativo; importação cancelada, nada alterado')
+        return 1
+
+    try:
+        sys.stdout.write('Aplicar estas mudanças? [s/N] ')
+        sys.stdout.flush()
+        resposta = sys.stdin.readline()
+    except KeyboardInterrupt:
+        print()
+        aviso('importação cancelada; nada alterado')
+        return 0
+
+    if resposta.strip().lower() not in ('s', 'sim'):
+        info('importação cancelada; nada alterado')
+        return 0
+
+    # Reconfere cada destino antes de criar cópias de segurança ou escrever.
+    for item in mudancas:
+        revalidar_destino_inalterado(item)
+
+    # Todas as cópias de segurança precedem a primeira escrita.
+    copias: list[tuple[Path, str]] = []
+    for item in mudancas:
+        if item.estado_antes.existe:
+            caminho_bak = criar_copia_seguranca(amb.jangada_path, item.destino)
+            copias.append((item.destino, caminho_bak))
+            if caminho_bak:
+                info(f'cópia de segurança: {limpar_nome(caminho_bak)}')
+
+    # Garante que nenhum destino mudou durante a etapa de cópias.
+    for item in mudancas:
+        revalidar_destino_inalterado(item)
+
+    alterados: list[Path] = []
+    try:
+        for item in mudancas:
+            verificar_cadeia_sem_link(item.base_destino, item.destino, esperar_arquivo=True, pode_nao_existir=True)
+            item.destino.parent.mkdir(parents=True, exist_ok=True)
+            revalidar_destino_inalterado(item)
+            gravar_bytes_atomico(item.destino, item.conteudo_final, item.modo_alvo)
+            alterados.append(item.destino)
+    except BaseException as exc:
+        print(
+            f'ERRO falha durante a publicação: {limpar_nome(str(exc))}',
+            file=sys.stderr,
+        )
+        if alterados:
+            print('ERRO arquivos já alterados antes da falha:', file=sys.stderr)
+            for caminho in alterados:
+                print(f'   {limpar_nome(str(caminho))}', file=sys.stderr)
+        else:
+            print('ERRO nenhum arquivo de destino chegou a ser alterado', file=sys.stderr)
+        if copias:
+            print('ERRO cópias de segurança criadas:', file=sys.stderr)
+            for orig, bak in copias:
+                print(
+                    f'   {limpar_nome(str(orig))} -> {limpar_nome(bak or "(sem caminho)")}',
+                    file=sys.stderr,
+                )
+        return 1
+
+    info(f'importação concluída: {len(alterados)} arquivo(s) gravado(s)')
+    if papel_destino is not None:
+        info(
+            'para aplicar o papel de parede e o bloqueio, execute na sessão jangada: '
+            'jangada-tema --aplicar-papel'
+        )
+    return 0
+
+
+def montar_ambiente() -> Ambiente:
+    home_env = os.environ.get('HOME', '')
+    if not home_env or not os.path.isabs(home_env):
+        raise ErroPerfil('HOME inválido ou ausente')
+    home = Path(os.path.normpath(home_env))
+    xdg_env = os.environ.get('XDG_CONFIG_HOME') or str(home / '.config')
+    if not os.path.isabs(xdg_env):
+        raise ErroPerfil('XDG_CONFIG_HOME deve ser caminho absoluto')
+    xdg_config = Path(os.path.normpath(xdg_env))
+    cfg_env = os.environ.get('JANGADA_CONFIG') or str(xdg_config / 'jangada')
+    if not os.path.isabs(cfg_env):
+        raise ErroPerfil('JANGADA_CONFIG deve ser caminho absoluto')
+    jangada_config = Path(os.path.normpath(cfg_env))
+    path_env = os.environ.get('JANGADA_PATH') or str(home / '.local' / 'share' / 'jangada')
+    if not os.path.isabs(path_env):
+        raise ErroPerfil('JANGADA_PATH deve ser caminho absoluto')
+    jangada_path = Path(os.path.normpath(path_env))
+    padrao_env = os.environ.get('JANGADA_PERFIL_PASTA') or str(home / 'GoogleDrive' / 'Jangada-perfil')
+    pasta_padrao = Path(os.path.normpath(os.path.expanduser(padrao_env)))
+    papel = os.environ.get('JANGADA_PAPEL', '').strip()
+    simular = os.environ.get('JANGADA_SIMULAR') == '1'
+    return Ambiente(
+        home=home,
+        xdg_config=xdg_config,
+        jangada_config=jangada_config,
+        jangada_path=jangada_path,
+        pasta_padrao=pasta_padrao,
+        papel=papel,
+        simular=simular,
+    )
+
+
+def main(argv: list[str]) -> int:
+    # Evita que processos filhos herdem o descritor 3 usado pelo heredoc do bash.
+    try:
+        os.set_inheritable(3, False)
+    except OSError:
+        pass
+
+    if os.environ.get('JANGADA_ISOLADO') or any(
+        os.path.ismount(p) for p in ('/tmp/.jangada-isolado', '/tmp/.jangada-sem-autoridade')
+    ):
+        raise ErroPerfil('recusado dentro do isolamento; execute em um terminal comum')
+
+    if len(argv) not in (1, 2) or argv[0] not in ('exportar', 'importar'):
+        raise ErroPerfil('uso: jangada-perfil exportar|importar [PASTA]')
+
+    acao = argv[0]
+    amb = montar_ambiente()
+    pasta_explicita = len(argv) == 2
+    if pasta_explicita:
+        if not argv[1]:
+            raise ErroPerfil('pasta do perfil vazia')
+        pasta_perfil = Path(os.path.abspath(os.path.expanduser(argv[1])))
+    else:
+        pasta_perfil = amb.pasta_padrao
+
+    if acao == 'exportar':
+        return executar_exportar(amb, pasta_perfil, pasta_explicita=pasta_explicita)
+    return executar_importar(amb, pasta_perfil)
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except ErroPerfil as erro:
+        print(f'jangada-perfil: {erro}', file=sys.stderr)
+        raise SystemExit(1)
+PY
