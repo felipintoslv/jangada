@@ -546,68 +546,162 @@ class TestePerfil(unittest.TestCase):
         self.assertIn('UTF-8', r_utf.stderr)
         self.assertIn('alacritty.toml', r_utf.stderr)
 
-        # 5. Segredos recusados sem vazar o valor, com arquivo e linha (inclusive chave/token comentados).
+        # 5. Segredos em dois níveis: certos (recusa sempre), suspeitos (pergunta [s/N]) e sem pergunta.
         cab_rsa = montar_cabecalho_chave('RSA')
         cab_ssh = montar_cabecalho_chave('OPENSSH')
         tok_gh = montar_token_gh()
-        val_senha = 'Minha' + 'Falsa' + '99'
         val_api = 'valor_' + 'falso_' + '12345'
+        val_api2 = 'outro_' + 'falso_' + '67890'
         val_url = 'Falsa$' + '987654'
         val_auth = 'cred_' + 'cabecalho_' + '987'
-        casos_segredo = [
+        val_esp = 'a b ' + 'c d e f'
+
+        # 5a. Certos: recusam sempre, sem pergunta e mesmo se "s" for enviado em pty.
+        casos_certos = [
             ('pem', f'linha1\n{cab_rsa}\nMIIEow\n', 2, 'MIIEow'),
             ('pem-comentada', f'# {cab_ssh}\n# b3BlbnNzaA\n', 1, 'b3BlbnNzaA'),
             ('openssh', f'{cab_ssh}\nb3BlbnNzaA\n', 1, 'b3BlbnNzaA'),
             ('token-prefixo', f'ok\nvalor = "{tok_gh}"\n', 2, tok_gh[:10]),
             ('token-comentado', f'ok\n-- {tok_gh}\n', 2, tok_gh[:10]),
-            ('atribuicao-senha', 'x=1\n' + 'sen' + f'ha="{val_senha}"\n', 2, val_senha),
-            ('atribuicao-api-key', 'export MY_' + 'API_' + f'KEY={val_api}\n', 1, val_api),
-            ('atribuicao-db-pass', 'export DB_' + 'PASS=' + f'{val_api}\n', 1, val_api),
-            ('atribuicao-mysql-pwd', 'export MYSQL_' + 'PWD="' + f'{val_api}"\n', 1, val_api),
-            ('atribuicao-passwd', 'pass' + f'wd = "{val_api}"\n', 1, val_api),
-            ('exp-padrao-dois-pontos-menos', 'export MY_' + 'TOK' + f'EN=${{OUTRA:-{val_api}}}\n', 1, val_api),
-            ('exp-padrao-menos-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA-{val_api}}}"\n', 1, val_api),
-            ('exp-padrao-dois-pontos-igual', 'export MY_' + 'TOK' + f'EN=${{OUTRA:={val_api}}}\n', 1, val_api),
-            ('exp-padrao-igual-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA={val_api}}}"\n', 1, val_api),
-            ('exp-aspas-internas', 'export TOK' + 'EN="${T:-"' + val_api + '"}"\n', 1, val_api),
-            ('cmd-com-sufixo-aspas', 'export TOK' + 'EN="$(echo ok)' + val_api + '"\n', 1, val_api),
-            ('cmd-com-sufixo-sem-aspas', 'export TOK' + 'EN=$(echo ok)' + val_api + '\n', 1, val_api),
-            ('exp-sozinha-dois-pontos-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, val_api),
-            ('exp-sozinha-dois-pontos-menos', 'echo "${' + 'DB_' + 'PASS:-' + val_api + '}"\n', 1, val_api),
-            ('exp-em-aspas-simples', "sh -c ': ${" + 'API_' + 'KEY:=' + val_api + "}'\n", 1, val_api),
-            ('crase-com-sufixo', 'TOK' + 'EN=`cat x`' + val_api + '\n', 1, val_api),
-            ('crase-com-sufixo-aspas', 'TOK' + 'EN="`cat x`' + val_api + '"\n', 1, val_api),
-            ('cli-mysql-password', 'mysql --pass' + 'word=' + val_api + ' -u root\n', 1, val_api),
-            ('cli-inicio-linha-password', '--pass' + 'word=' + val_api + '\n', 1, val_api),
-            ('password-store-sem-traco', 'pass' + 'word-store="' + val_api + '"\n', 1, val_api),
-            ('query-interrogacao', 'url="https://exemplo.invalid/api?api_' + 'key=' + val_api + '&outro=1"\n', 1, val_api),
-            ('query-ecomercial', 'url="https://exemplo.invalid/api?x=1&tok' + 'en=' + val_api + '&y=2"\n', 1, val_api),
-            ('caminho-com-token-conhecido', 'TOK' + 'EN_FILE=$HOME/' + f'{tok_gh}\n', 1, tok_gh[:10]),
+            ('caminho-home-com-token', 'TOK' + 'EN_FILE=$HOME/' + f'{tok_gh}\n', 1, tok_gh[:10]),
             ('caminho-til-com-token', 'TOK' + 'EN_FILE=~/' + f'{tok_gh}\n', 1, tok_gh[:10]),
             ('caminho-casa-com-token', 'TOK' + f'EN_FILE={self.casa_a}/{tok_gh}\n', 1, tok_gh[:10]),
-            ('var-sem-barra-sufixo', 'export MY_' + 'TOK' + f'EN="${{OUTRA}}{val_api}"\n', 1, val_api),
+            ('url-senha-cifrao', 'url = "https://' + f'user:{val_url}@exemplo.invalid"\n', 1, val_url),
+            ('url-redis-sem-usuario', 'url = "redis://:' + f'{val_api}@exemplo.invalid"\n', 1, val_api),
             ('auth-bearer', 'curl -H "Author' + 'ization: Bea' + f'rer {val_auth}"\n', 1, val_auth),
             ('auth-basic-min', 'author' + 'ization: ba' + f'sic {val_auth}\n', 1, val_auth),
-            ('url-senha-cifrao', 'url = "https://' + f'user:{val_url}@exemplo.invalid"\n', 1, val_url),
         ]
-        for nome, conteudo, linha_esp, trecho_sigiloso in casos_segredo:
-            with self.subTest(segredo=nome):
+        pasta_certos = self.drive_pai / 'PerfilCertos'
+        for nome, conteudo, linha_esp, trecho_sigiloso in casos_certos:
+            with self.subTest(certo=nome):
                 arq.write_text(conteudo, encoding='utf-8')
-                r_seg = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
+                r_seg = self.rodar(self.casa_a, 'exportar', str(pasta_certos))
                 self.assertNotEqual(r_seg.returncode, 0)
                 self.assertIn(f'alacritty.toml:{linha_esp}', r_seg.stderr)
+                self.assertNotIn('[s/N]', r_seg.stdout + r_seg.stderr)
                 self.assertNotIn(trecho_sigiloso, r_seg.stderr)
                 self.assertNotIn(trecho_sigiloso, r_seg.stdout)
+                self.assertFalse(pasta_certos.exists())
 
-        # 6. Falsos positivos permitidos: atribuição comentada, vazia, curta, referências,
-        # Authorization com variável e nomes como PWD/OLDPWD/blur_passes/compass/passthrough;
-        # também aviso se caminho da casa sobrar como componente inteiro (ex.: prefixado).
+        # Prova que certo recusa mesmo em pty (sem perguntar [s/N]).
+        arq.write_text('url = "redis://:' + f'{val_api}@exemplo.invalid"\n', encoding='utf-8')
+        rc_c_pty, out_c_pty = self.rodar_pty(self.casa_a, 'exportar', str(pasta_certos))
+        self.assertNotEqual(rc_c_pty, 0, out_c_pty)
+        self.assertNotIn('[s/N]', out_c_pty)
+        self.assertNotIn(val_api, out_c_pty)
+        self.assertFalse(pasta_certos.exists())
+
+        # Certo em outro arquivo recusa ANTES da pergunta de suspeito no primeiro arquivo.
+        (cfg / 'ghostty').mkdir(parents=True, exist_ok=True)
+        arq_g = cfg / 'ghostty/config'
+        arq.write_text('env = ' + 'API_' + f'KEY={val_api}\n', encoding='utf-8')
+        arq_g.write_text('url = "redis://:' + f'{val_api2}@exemplo.invalid"\n', encoding='utf-8')
+        rc_mix, out_mix = self.rodar_pty(self.casa_a, 'exportar', str(pasta_certos))
+        self.assertNotEqual(rc_mix, 0, out_mix)
+        self.assertNotIn('[s/N]', out_mix)
+        self.assertIn('ghostty/config:1', out_mix)
+        self.assertNotIn(val_api, out_mix)
+        self.assertNotIn(val_api2, out_mix)
+        arq_g.unlink()
+
+        # 5b. Suspeitos: pergunta única [s/N]; sem terminal, vazio e "não" recusam; "s" exporta.
+        casos_suspeitos = [
+            ('alias-aspas-simples', "alias ia='OPENAI_" + 'API_' + f"KEY={val_api} ia'\n", 1, 'OPENAI_' + 'API_' + 'KEY', val_api),
+            ('json-exec', '"exec": "' + 'API_' + f'KEY={val_api} ~/.local/bin/x.sh"\n', 1, 'API_' + 'KEY', val_api),
+            ('env-encadeado', 'env = ' + 'API_' + f'KEY={val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('args-lista-opcao', 'args = ["--pass' + f'word={val_api}"]\n', 1, 'pass' + 'word', val_api),
+            ('hl-env-virgula', 'hl.env("OPENAI_' + 'API_' + f'KEY", "{val_api}")\n', 1, 'OPENAI_' + 'API_' + 'KEY', val_api),
+            ('exp-caminho-padrao-literal', 'TOK' + f'EN="${{X:-{val_api}}}/y"\n', 1, 'TOK' + 'EN', val_api),
+            ('exp-aspas-internas', 'export TOK' + 'EN="${T:-"' + val_api + '"}"\n', 1, 'TOK' + 'EN', val_api),
+            ('opcao-com-espaco', 'mysql --pass' + f'word {val_api} -u root\n', 1, 'pass' + 'word', val_api),
+            ('cli-mysql-password', 'mysql --pass' + f'word={val_api} -u root\n', 1, 'pass' + 'word', val_api),
+            ('cli-inicio-linha-password', '--pass' + f'word={val_api}\n', 1, 'pass' + 'word', val_api),
+            ('password-store-sem-traco', 'pass' + f'word-store="{val_api}"\n', 1, 'pass' + 'word-store', val_api),
+            ('query-interrogacao', 'url="https://exemplo.invalid/api?api_' + f'key={val_api}&outro=1"\n', 1, 'api_' + 'key', val_api),
+            ('query-ecomercial', 'url="https://exemplo.invalid/api?x=1&tok' + f'en={val_api}&y=2"\n', 1, 'tok' + 'en', val_api),
+            ('atribuicao-db-pass', 'export DB_' + f'PASS={val_api}\n', 1, 'DB_' + 'PASS', val_api),
+            ('atribuicao-mysql-pwd', 'export MYSQL_' + f'PWD="{val_api}"\n', 1, 'MYSQL_' + 'PWD', val_api),
+            ('atribuicao-passwd', 'pass' + f'wd = "{val_api}"\n', 1, 'pass' + 'wd', val_api),
+            ('aspas-com-espacos', 'sen' + f'ha = "{val_esp}"\n', 1, 'sen' + 'ha', val_esp),
+            ('exp-sozinha-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, 'API_' + 'KEY', val_api),
+            ('exp-em-aspas-simples', "sh -c ': ${" + 'API_' + 'KEY:=' + val_api + "}'\n", 1, 'API_' + 'KEY', val_api),
+            ('crase-com-sufixo', 'TOK' + 'EN=`cat x`' + val_api + '\n', 1, 'TOK' + 'EN', val_api),
+            ('cmd-com-sufixo-aspas', 'export TOK' + 'EN="$(echo ok)' + val_api + '"\n', 1, 'TOK' + 'EN', val_api),
+            ('var-sem-barra-sufixo', 'export MY_' + 'TOK' + f'EN="${{OUTRA}}{val_api}"\n', 1, 'MY_' + 'TOK' + 'EN', val_api),
+        ]
+        pasta_susp = self.drive_pai / 'PerfilSuspeitos'
+        for nome, conteudo, linha_esp, nome_esp, trecho_sigiloso in casos_suspeitos:
+            with self.subTest(suspeito=nome):
+                arq.write_text(conteudo, encoding='utf-8')
+                # Sem terminal: recusa e não grava nada; nunca vaza o valor.
+                r_s = self.rodar(self.casa_a, 'exportar', str(pasta_susp), entrada='s\n')
+                self.assertNotEqual(r_s.returncode, 0)
+                self.assertIn(f'alacritty.toml:{linha_esp} {nome_esp}=***', r_s.stderr)
+                self.assertIn('remova a senha', r_s.stderr)
+                self.assertNotIn(trecho_sigiloso, r_s.stderr)
+                self.assertNotIn(trecho_sigiloso, r_s.stdout)
+                self.assertFalse(pasta_susp.exists())
+
+        # Testa fluxo interativo completo de suspeitos: simulação, vazio, "não", vários nomes na linha e "s" com leitura única.
+        arq.write_text(
+            'API_' + 'KEY=$OUTRA_REF DB_' + f'PASS={val_api} TOK' + f'EN="{val_api2}"\n',
+            encoding='utf-8',
+        )
+        # JANGADA_SIMULAR=1 lista e não pergunta.
+        r_sim_s = self.rodar(
+            self.casa_a, 'exportar', str(pasta_susp), extra={'JANGADA_SIMULAR': '1'}
+        )
+        self.assertEqual(r_sim_s.returncode, 0, r_sim_s.stdout + r_sim_s.stderr)
+        self.assertIn('DB_' + 'PASS=***', r_sim_s.stderr)
+        self.assertIn('TOK' + 'EN=***', r_sim_s.stderr)
+        self.assertNotIn('API_' + 'KEY=***', r_sim_s.stderr)
+        self.assertNotIn(val_api, r_sim_s.stdout + r_sim_s.stderr)
+        self.assertNotIn(val_api2, r_sim_s.stdout + r_sim_s.stderr)
+        self.assertFalse(pasta_susp.exists())
+
+        # Resposta vazia e "não" no pty: saída != 0, nada gravado.
+        for resp_s in ('\n', 'não\n'):
+            rc_sn, out_sn = self.rodar_pty(
+                self.casa_a, 'exportar', str(pasta_susp), resposta=resp_s
+            )
+            self.assertNotEqual(rc_sn, 0, out_sn)
+            self.assertIn('Estas 1 linhas podem conter senha.', out_sn)
+            self.assertIn('remova a senha', out_sn)
+            self.assertNotIn(val_api, out_sn)
+            self.assertFalse(pasta_susp.exists())
+
+        # Resposta "s" no pty exporta os bytes conferidos (mesmo se o arquivo mudar durante o prompt).
+        conteudo_conferido = arq.read_text(encoding='utf-8')
+
+        def mudar_durante_prompt() -> None:
+            arq.write_text('alterado_depois_da_conferencia = 1\n', encoding='utf-8')
+
+        rc_ss, out_ss = self.rodar_pty(
+            self.casa_a,
+            'exportar',
+            str(pasta_susp),
+            resposta='s\n',
+            ao_prompt=mudar_durante_prompt,
+        )
+        self.assertEqual(rc_ss, 0, out_ss)
+        self.assertNotIn(val_api, out_ss)
+        sub_s = next(p for p in pasta_susp.iterdir() if p.is_dir())
+        self.assertEqual(
+            (sub_s / 'config/jangada/alacritty/alacritty.toml').read_text(encoding='utf-8'),
+            conteudo_conferido,
+        )
+        shutil.rmtree(pasta_susp)
+
+        # 5c. Sem pergunta: exporta direto sem terminal e sem avisar suspeitos.
         arq.write_text(
             '# pass' + 'word = valor_' + 'comentado_123456\n'
             '// tok' + 'en = valor_' + 'duas_barras_12345\n'
             '-- api_' + 'key = valor_' + 'lua_12345678\n'
             'API_' + 'KEY=\n'
             'tok' + 'en = "curto7"\n'
+            'tok' + 'en = true\n'
+            'sec' + 'ret = null\n'
+            'pass' + 'word = nil\n'
             'export GITHUB_' + 'TOKEN=$OUTRO_REF\n'
             'export SEC' + 'RET_KEY="${MINHA_VAR:-}"\n'
             'export SEC' + 'RET_KEY=${MINHA_VAR:-$OUTRA_REF}\n'
@@ -615,6 +709,10 @@ class TestePerfil(unittest.TestCase):
             'export SEC' + 'RET_KEY=${MINHA_VAR-curto}\n'
             'export API_' + 'KEY=${API_' + 'KEY:-${OUTRA_REF}}\n'
             ': "${API_' + 'KEY:=${OUTRA_REF}}"\n'
+            'API_' + 'KEY="${API_' + 'KEY:?defina API_KEY}"\n'
+            'TOK' + 'EN_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/app/x"\n'
+            "alias ia='OPENAI_" + 'API_' + "KEY=$OUTRA_REF ia'\n"
+            'hl.env("API_' + 'KEY", os.getenv("X"))\n'
             'TOK' + 'EN_FILE=$HOME/.config/meu-app/x\n'
             'TOK' + 'EN_FILE="${HOME}/.segredos/y"\n'
             'TOK' + 'EN_FILE=~/.config/app/x\n'
@@ -631,6 +729,7 @@ class TestePerfil(unittest.TestCase):
             'chromium --pass' + 'word-store=gnome-libsecret\n'
             'url="https://exemplo.invalid/api?api_' + 'key=curto&outro=valor_muito_longo_123"\n'
             'url="https://exemplo.invalid/api?x=1&tok' + 'en=$MEU_REF&y=valor_muito_longo_123"\n'
+            'url="redis://:$MEU_REF@exemplo.invalid"\n'
             'curl -H "Author' + 'ization: Bea' + 'rer $MEU_REF"\n'
             'curl -H "Author' + 'ization: Ba' + 'sic ${MEU_REF}"\n'
             'PWD=/caminho/qualquer/muito/longo\n'
@@ -644,27 +743,27 @@ class TestePerfil(unittest.TestCase):
         )
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
-        self.assertIn('alacritty.toml:37', r_ok.stderr)
+        self.assertNotIn('linhas suspeitas', r_ok.stderr)
+        self.assertIn('alacritty.toml:45', r_ok.stderr)
 
-        # 6b. Desempenho em linhas patológicas (< 2 s cada): 200 mil chars, 20 mil ${TOKEN:- e $(.
+        # 6. Desempenho em linhas patológicas (< 1 s para 200 mil chars; < 2 s nas demais).
         casos_perf = [
-            ('200k-chars', 'x = "' + ('a' * 200_000) + '"\n', True),
-            ('20k-exp-abertas', ('${TOK' + 'EN:-') * 20_000 + '\n', False),
-            ('20k-exp-curtas', ('${TOK' + 'EN:-a ') * 20_000 + '\n', True),
-            ('20k-cmd', 'x=' + ('$('*20_000) + '\n', True),
-            ('20k-cmd-segredo', 'TOK' + 'EN=' + ('$('*20_000) + '\n', False),
+            ('200k-chars', 'x = "' + ('a' * 200_000) + '"\n', 1.0),
+            ('20k-exp-abertas', ('${TOK' + 'EN:-') * 20_000 + '\n', 2.0),
+            ('20k-exp-curtas', ('${TOK' + 'EN:-a ') * 20_000 + '\n', 2.0),
+            ('20k-cmd', 'x=' + ('$('*20_000) + '\n', 2.0),
+            ('20k-cmd-segredo', 'TOK' + 'EN=' + ('$('*20_000) + '\n', 2.0),
         ]
-        for nome_p, texto_p, deve_passar in casos_perf:
+        for nome_p, texto_p, limite_s in casos_perf:
             with self.subTest(perf=nome_p):
                 arq.write_text(texto_p, encoding='utf-8')
                 t0 = time.monotonic()
-                r_p = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil), extra={'JANGADA_SIMULAR': '1'})
+                r_p = self.rodar(
+                    self.casa_a, 'exportar', str(self.pasta_perfil), extra={'JANGADA_SIMULAR': '1'}
+                )
                 duracao = time.monotonic() - t0
-                self.assertLess(duracao, 2.0, f'{nome_p} demorou {duracao:.2f}s')
-                if deve_passar:
-                    self.assertEqual(r_p.returncode, 0, r_p.stdout + r_p.stderr)
-                else:
-                    self.assertNotEqual(r_p.returncode, 0)
+                self.assertLess(duracao, limite_s, f'{nome_p} demorou {duracao:.2f}s')
+                self.assertEqual(r_p.returncode, 0, r_p.stdout + r_p.stderr)
 
         # 7. Limite de 5 MiB em texto; 600 cópias ignoradas não contam no limite de 500 itens;
         # 501 arquivos válidos excedem o limite.
