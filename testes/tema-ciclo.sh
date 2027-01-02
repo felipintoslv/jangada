@@ -160,13 +160,28 @@ class TemaCiclo(unittest.TestCase):
         self.falsos.mkdir()
         # PATH fechado: só utilitários básicos e os comandos externos falsos.
         for util in (
-            'bash', 'sh', 'env', 'python3', 'flock', 'mktemp', 'cp', 'ln', 'mv',
+            'bash', 'sh', 'env', 'python3', 'mktemp', 'cp', 'ln', 'mv',
             'rm', 'mkdir', 'dirname', 'chmod', 'stat', 'cmp', 'date', 'sed',
             'grep', 'jq', 'realpath', 'sha1sum', 'cut', 'head', 'sleep', 'cat',
         ):
             real = shutil.which(util)
             if real:
                 (self.falsos / util).symlink_to(real)
+        flock_real = shutil.which('flock')
+        self.assertIsNotNone(flock_real, 'flock ausente')
+        self.comando('flock', f'''#!/bin/sh
+if [ -n "${{FLOCK_INICIO:-}}" ]; then
+  printf 'esperando\\n' >"$FLOCK_INICIO"
+fi
+if [ -n "${{FLOCK_LIBERAR:-}}" ]; then
+  i=0
+  while [ ! -e "$FLOCK_LIBERAR" ] && [ "$i" -lt 500 ]; do
+    sleep 0.02
+    i=$((i + 1))
+  done
+fi
+exec {flock_real} "$@"
+''')
         self.comando('matugen', MATUGEN_FALSO)
         self.comando('swaybg', SWAYBG_FALSO)
         self.comando('notify-send', NOTIFY_FALSO)
@@ -200,7 +215,7 @@ exec "$@"
         )
         for nome in ('JANGADA_PAPEL', 'JANGADA_PAPEL_BLOQUEIO', 'JANGADA_INTERFACE',
                      'JANGADA_CONFIG', 'JANGADA_ESTADO', 'FALHA', 'TRAVA_INICIO',
-                     'TRAVA_LIBERAR', 'SWAYBG_SEGURAR'):
+                     'TRAVA_LIBERAR', 'FLOCK_INICIO', 'FLOCK_LIBERAR', 'SWAYBG_SEGURAR'):
             self.ambiente.pop(nome, None)
         self.papel_inicial = self.raiz / 'inicial.png'
         png(self.papel_inicial)
@@ -577,6 +592,194 @@ exec "$@"
         tema_src = (RAIZ / 'bin/jangada-tema').read_text(encoding='utf-8')
         self.assertIn('jangada_notificar', tema_src)
         self.assertNotIn('notify-send', tema_src)
+
+    def test_falha_no_registro_vira_aviso_em_imagem_cor_e_paleta(self):
+        foto = self.raiz / 'foto-aviso.png'
+        png(foto)
+        recargas_arq = self.raiz / 'recargas'
+        pasta_tema = self.estado / 'tema'
+
+        def limpar_estado():
+            if self.estado.is_symlink():
+                self.estado.unlink()
+            elif self.estado.exists():
+                for p in [pasta_tema, self.estado]:
+                    if p.exists() and not p.is_symlink():
+                        p.chmod(0o755)
+                shutil.rmtree(self.estado)
+
+        # IMAGEM e --cor nunca falham por problema no registro.
+        for modo, args in (('imagem', (str(foto),)), ('cor', ('--cor', '#4f8fba'))):
+            for cenario in ('estado-link', 'arquivo-link', 'sem-escrita', 'json-estragado'):
+                with self.subTest(modo=modo, cenario=cenario):
+                    limpar_estado()
+                    if recargas_arq.exists():
+                        recargas_arq.unlink()
+                    alvo_fora = self.raiz / f'fora-{modo}-{cenario}'
+                    if cenario == 'estado-link':
+                        self.estado.parent.mkdir(parents=True, exist_ok=True)
+                        self.estado.symlink_to(alvo_fora)
+                    elif cenario == 'arquivo-link':
+                        pasta_tema.mkdir(parents=True, exist_ok=True)
+                        alvo_fora.write_text('intacto\n', encoding='utf-8')
+                        (pasta_tema / 'estado.json').symlink_to(alvo_fora)
+                    elif cenario == 'sem-escrita':
+                        pasta_tema.mkdir(parents=True, exist_ok=True)
+                        pasta_tema.chmod(0o555)
+                        self.addCleanup(lambda p=pasta_tema: p.chmod(0o755) if p.exists() and not p.is_symlink() else None)
+                    elif cenario == 'json-estragado':
+                        pasta_tema.mkdir(parents=True, exist_ok=True)
+                        (pasta_tema / 'estado.json').write_text('{quebrado', encoding='utf-8')
+
+                    r = self.executar(*args)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    recargas = recargas_arq.read_text(encoding='utf-8').splitlines()
+                    self.assertIn('sinal waybar USR2', recargas)
+                    self.assertIn('mako', recargas)
+                    self.assertIn('hyprctl reload', recargas)
+                    if modo == 'imagem':
+                        self.assertIn(f'jangada-gancho pos-tema {foto}', recargas)
+                    if cenario == 'estado-link':
+                        self.assertIn('tema atual não registrado', r.stderr)
+                        self.assertFalse(alvo_fora.exists())
+                    elif cenario == 'arquivo-link':
+                        self.assertIn('tema atual não registrado', r.stderr)
+                        self.assertEqual(alvo_fora.read_text(encoding='utf-8'), 'intacto\n')
+                    elif cenario == 'sem-escrita':
+                        self.assertIn('tema atual não registrado', r.stderr)
+                    elif cenario == 'json-estragado':
+                        self.assertEqual(self.ler_estado()['atual'], '')
+        limpar_estado()
+
+        # Em paleta, falha só no registro após publicar vira aviso e segue para recarregar.
+        for cenario in ('arquivo-link', 'arquivo-diretorio'):
+            with self.subTest(modo='paleta', cenario=cenario):
+                limpar_estado()
+                if recargas_arq.exists():
+                    recargas_arq.unlink()
+                pasta_tema.mkdir(parents=True, exist_ok=True)
+                alvo_fora = self.raiz / f'fora-paleta-{cenario}'
+                if cenario == 'arquivo-link':
+                    alvo_fora.write_text('intacto\n', encoding='utf-8')
+                    (pasta_tema / 'estado.json').symlink_to(alvo_fora)
+                else:
+                    (pasta_tema / 'estado.json').mkdir()
+
+                r = self.executar('paleta', 'turquesa')
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('tema atual não registrado', r.stderr)
+                fichas = json.loads((self.config / 'fichas.json').read_text(encoding='utf-8'))
+                self.assertEqual(fichas['dark']['primaria'].lower(), '#84ffe1')
+                self.assertEqual(recargas_arq.read_text(encoding='utf-8').splitlines(),
+                                 ['sinal waybar USR2', 'mako', 'hyprctl reload'])
+                if cenario == 'arquivo-link':
+                    self.assertEqual(alvo_fora.read_text(encoding='utf-8'), 'intacto\n')
+
+    def test_paleta_guarda_papel_ao_sair_e_preserva_no_mesmo_tema(self):
+        # Sequência: proximo (crepusculo) -> IMAGEM -> paleta lumon -> volta até crepusculo.
+        r = self.executar('proximo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        foto_crep = self.raiz / 'escolhida-crepusculo.png'
+        png(foto_crep)
+        r = self.executar(str(foto_crep))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        r = self.executar('paleta', 'lumon')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        estado = self.ler_estado()
+        self.assertEqual(estado['atual'], 'lumon')
+        self.assertEqual(estado['ultimo_nomeado'], 'lumon')
+        self.assertEqual(estado['papeis'].get('crepusculo'), str(foto_crep))
+        self.assertEqual(self.papel_conf(), str(foto_crep))
+
+        # Volta completa: lumon -> tokyo-night -> crepusculo (recupera foto_crep).
+        for esperado in ('tokyo-night', 'crepusculo'):
+            r = self.executar('proximo')
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.ler_estado()['atual'], esperado)
+        self.assertEqual(self.papel_conf(), str(foto_crep))
+        self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_crep), '-m', 'fill'])
+
+        # Reaplicar paleta do próprio tema atual não mexe no papel guardado.
+        outra = self.raiz / 'outra-temporaria.png'
+        png(outra)
+        (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={outra}\n', encoding='utf-8')
+        r = self.executar('paleta', 'crepusculo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.ler_estado()['papeis'].get('crepusculo'), str(foto_crep))
+
+    def test_config_relida_depois_da_trava(self):
+        # Subcaso A: 2º processo lê config antes da trava; 1º troca crepusculo -> turquesa;
+        # ao adquirir a trava, 2º deve usar o papel já atualizado de turquesa, não o velho.
+        r = self.executar('proximo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        papel_a = self.raiz / 'papel-a.png'
+        png(papel_a)
+        (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={papel_a}\n', encoding='utf-8')
+
+        inicio = self.raiz / 'flock-inicio-a'
+        liberar = self.raiz / 'flock-liberar-a'
+        env2 = dict(self.ambiente, FLOCK_INICIO=str(inicio), FLOCK_LIBERAR=str(liberar))
+        p2 = subprocess.Popen(
+            [str(self.repo / 'bin/jangada-tema'), 'proximo'],
+            env=env2, cwd=self.raiz, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, stdin=subprocess.DEVNULL,
+        )
+        try:
+            limite = time.monotonic() + 10.0
+            while not inicio.exists() and time.monotonic() < limite:
+                time.sleep(0.02)
+            self.assertTrue(inicio.exists(), 'processo 2 não chegou ao flock')
+
+            # 1º toque roda inteiro enquanto o 2º espera antes do flock.
+            r1 = self.executar('proximo')
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertEqual(self.ler_estado()['atual'], 'turquesa')
+            papel_turquesa = str(self.repo / ORDEM[1][2])
+            self.assertEqual(self.papel_conf(), papel_turquesa)
+        finally:
+            liberar.write_text('ok\n', encoding='utf-8')
+            out2, err2 = p2.communicate(timeout=20)
+        self.assertEqual(p2.returncode, 0, out2 + err2)
+        estado = self.ler_estado()
+        self.assertEqual(estado['atual'], 'lumon')
+        self.assertEqual(estado['papeis'].get('crepusculo'), str(papel_a))
+        self.assertEqual(estado['papeis'].get('turquesa'), papel_turquesa)
+
+        # Subcaso B (chave vazia) e Subcaso C (sem jangada.conf) após a leitura inicial.
+        for cenario in ('chave-vazia', 'sem-conf'):
+            with self.subTest(cenario=cenario):
+                (self.estado / 'tema/estado.json').write_text(json.dumps({
+                    'versao': 1, 'atual': 'turquesa', 'ultimo_nomeado': 'turquesa', 'papeis': {},
+                }), encoding='utf-8')
+                (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={papel_a}\n', encoding='utf-8')
+                ini = self.raiz / f'flock-ini-{cenario}'
+                lib = self.raiz / f'flock-lib-{cenario}'
+                p = subprocess.Popen(
+                    [str(self.repo / 'bin/jangada-tema'), 'proximo'],
+                    env=dict(self.ambiente, FLOCK_INICIO=str(ini), FLOCK_LIBERAR=str(lib)),
+                    cwd=self.raiz, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, stdin=subprocess.DEVNULL,
+                )
+                try:
+                    limite = time.monotonic() + 10.0
+                    while not ini.exists() and time.monotonic() < limite:
+                        time.sleep(0.02)
+                    self.assertTrue(ini.exists(), f'{cenario}: processo não chegou ao flock')
+                    if cenario == 'chave-vazia':
+                        (self.config / 'jangada.conf').write_text('JANGADA_PAPEL=\n', encoding='utf-8')
+                    else:
+                        (self.config / 'jangada.conf').unlink()
+                finally:
+                    lib.write_text('ok\n', encoding='utf-8')
+                    out, err = p.communicate(timeout=20)
+                self.assertEqual(p.returncode, 0, out + err)
+                estado = self.ler_estado()
+                self.assertEqual(estado['atual'], 'lumon')
+                self.assertNotIn('turquesa', estado['papeis'])
+                if cenario == 'sem-conf':
+                    self.assertIn('não foi guardado', err)
+                    self.assertFalse((self.config / 'jangada.conf').exists())
 
 
 unittest.main(verbosity=2)

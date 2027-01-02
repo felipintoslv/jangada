@@ -120,8 +120,10 @@ No ciclo por atalho (`jangada-tema proximo`, em `SUPER + SHIFT + T`), cada tema
 usa o último papel lembrado para ele ou, se não houver ou o arquivo não puder
 ser lido, o padrão do repositório: `horizonte-mineral.png` (`crepusculo`),
 `vento.jpg` (`turquesa`), `montanhas-azuis.jpg` (`lumon`) e `arch-mar-luar.png`
-(`tokyo-night`). Ao sair de um tema nomeado, o `JANGADA_PAPEL` em uso é guardado
-como o último dele em `~/.local/state/jangada/tema/estado.json`.
+(`tokyo-night`). Ao sair de um tema nomeado (pelo ciclo ou por `jangada-tema
+paleta` de outro tema), o `JANGADA_PAPEL` em uso é guardado como o último dele
+em `~/.local/state/jangada/tema/estado.json`; reaplicar `paleta` do próprio tema
+atual não altera o papel guardado.
 
 ## Maré lunar na tela de bloqueio
 

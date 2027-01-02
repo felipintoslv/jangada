@@ -87,16 +87,19 @@ não muda e o aviso de `jangada-sddm aplicar` continua no terminal.
 
 O papel de cada tema é o último usado nele, se ainda existe e é legível; senão,
 entra o padrão do repositório (`horizonte-mineral.png`, `vento.jpg`,
-`montanhas-azuis.jpg` e `arch-mar-luar.png`). Ao sair de um tema nomeado, o
-`JANGADA_PAPEL` em uso é guardado em `~/.local/state/jangada/tema/estado.json`
-como o último dele, mesmo quando foi escolhido por `jangada-tema IMAGEM`.
-`paleta NOME` define o tema atual preservando o papel; `IMAGEM` e `--cor`
-deixam o tema atual sem nome, mas o próximo toque segue do último tema nomeado.
-Uma trava (`flock`) evita trocas simultâneas: um toque durante uma troca em
-andamento é ignorado sem fila nem notificação. Concluída a troca, uma
-notificação curta mostra o nome do tema substituindo a anterior; em caso de
-falha, a notificação avisa, o registro anterior é mantido e o comando sai com
-erro.
+`montanhas-azuis.jpg` e `arch-mar-luar.png`). Ao sair de um tema nomeado (por
+`proximo` ou por `paleta` de outro tema), o `JANGADA_PAPEL` em uso é guardado em
+`~/.local/state/jangada/tema/estado.json` como o último dele, mesmo quando foi
+escolhido por `jangada-tema IMAGEM`; reaplicar `paleta` do próprio tema atual
+não altera o papel guardado. `paleta NOME` define o tema atual preservando o
+papel; `IMAGEM` e `--cor` deixam o tema atual sem nome, mas o próximo toque
+segue do último tema nomeado. Em `paleta`, `IMAGEM` e `--cor`, uma falha ao
+gravar o registro gera aviso no terminal e não interrompe a recarga. Uma trava
+(`flock`) evita trocas simultâneas: um toque durante uma troca em andamento é
+ignorado sem fila nem notificação, e a configuração é relida depois da trava
+antes de decidir a troca. Concluída a troca, uma notificação curta mostra o nome
+do tema substituindo a anterior; em caso de falha, a notificação avisa, o
+registro anterior é mantido e o comando sai com erro.
 
 A paleta gera os dez arquivos numa pasta exclusiva em
 `$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação

@@ -326,6 +326,17 @@ def ler_dados(arquivo):
     return atual, ultimo, papeis
 
 
+def tema_nomeado_ativo(atual, ultimo):
+    if atual:
+        return atual if atual in ORDEM else ''
+    return ultimo if ultimo in ORDEM else ''
+
+
+def guardar_papel_saida(papeis, tema_saida, tema_novo, papel):
+    if tema_saida in ORDEM and tema_saida != tema_novo and caminho_papel_valido(papel):
+        papeis[tema_saida] = papel
+
+
 def main():
     acao, *args = sys.argv[1:]
     if acao == 'verificar':
@@ -337,27 +348,12 @@ def main():
         caminho_seguro(config / 'hyprlock/papeis.conf', arquivo=True)
         if conf.exists() or conf.is_symlink():
             caminho_seguro(conf, arquivo=True)
-    elif acao == 'verificar-registro':
-        estado = Path(args[0])
-        caminho_seguro(estado / 'tema')
-        caminho_seguro(estado / 'tema/estado.json', arquivo=True)
     elif acao == 'proximo':
         estado, jangada_path = Path(args[0]), Path(args[1])
         arquivo = caminho_seguro(estado / 'tema/estado.json', arquivo=True)
         atual, ultimo, papeis = ler_dados(arquivo)
-        if atual:
-            if atual in ORDEM:
-                anterior = atual
-                proximo = ORDEM[(ORDEM.index(atual) + 1) % len(ORDEM)]
-            else:
-                anterior = ''
-                proximo = ORDEM[0]
-        elif ultimo in ORDEM:
-            anterior = ultimo
-            proximo = ORDEM[(ORDEM.index(ultimo) + 1) % len(ORDEM)]
-        else:
-            anterior = ''
-            proximo = ORDEM[0]
+        anterior = tema_nomeado_ativo(atual, ultimo)
+        proximo = ORDEM[(ORDEM.index(anterior) + 1) % len(ORDEM)] if anterior else ORDEM[0]
         salvo = papeis.get(proximo, '')
         if salvo and os.path.isfile(salvo) and os.access(salvo, os.R_OK):
             papel = salvo
@@ -372,13 +368,13 @@ def main():
         papel_anterior = args[4] if len(args) > 4 else ''
         pasta = caminho_seguro(estado / 'tema')
         arquivo = caminho_seguro(pasta / 'estado.json', arquivo=True)
-        _, ultimo, papeis = ler_dados(arquivo)
+        atual_lido, ultimo, papeis = ler_dados(arquivo)
         if modo == 'proximo':
+            guardar_papel_saida(papeis, anterior, novo, papel_anterior)
             atual = novo
             ultimo = novo
-            if anterior in ORDEM and caminho_papel_valido(papel_anterior):
-                papeis[anterior] = papel_anterior
         elif modo == 'paleta':
+            guardar_papel_saida(papeis, tema_nomeado_ativo(atual_lido, ultimo), novo, papel_anterior)
             atual = novo
             ultimo = novo
         elif modo == 'sem-nome':
@@ -526,9 +522,8 @@ if (( modo_paleta )); then
     info "SDDM: o dono precisa executar jangada-sddm aplicar"
     exit 0
   fi
-  tema_estado verificar-registro "$JANGADA_ESTADO"
   ( aplicar_paleta "$2" "$JANGADA_PAPEL" )
-  tema_estado gravar "$JANGADA_ESTADO" paleta "$2"
+  tema_estado gravar "$JANGADA_ESTADO" paleta "$2" "" "$JANGADA_PAPEL" || aviso "tema atual não registrado"
   recarregar
   info "paleta $2 aplicada nos dez arquivos; papel de parede preservado"
   info "SDDM: o dono precisa executar jangada-sddm aplicar"
@@ -581,6 +576,16 @@ if (( modo_proximo )); then
   if ! flock -n 9; then
     exit 0
   fi
+  # Releia a configuração sob a trava, antes de qualquer decisão.
+  if ! tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario" 9>&-; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema" 9>&-
+    exit 1
+  fi
+  # shellcheck source=bin/jangada-shell-config
+  source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config" 9>&-
+  conf_usuario="$JANGADA_CONFIG/jangada.conf"
+  cache_papel="$JANGADA_ESTADO/papel"
+  papeis_hyprlock="$JANGADA_CONFIG/hyprlock/papeis.conf"
   if ! leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH" 9>&-)"; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao ler estado do tema" 9>&-
     exit 1
@@ -653,7 +658,7 @@ case "${1:-}" in
     # Sem a imagem do bloqueio, o bloqueio fica só com a cor, como o hyprlock.conf.
     gravar_bloqueio ""
     "$JANGADA_PATH/bin/jangada-vidro" --tema
-    tema_estado gravar "$JANGADA_ESTADO" sem-nome ""
+    tema_estado gravar "$JANGADA_ESTADO" sem-nome "" || aviso "tema atual não registrado"
     recarregar
     aviso_sddm ""
     ;;
@@ -680,7 +685,7 @@ case "${1:-}" in
     salvar_papel "$img"
     aplicar_papel "$img"
     "$JANGADA_PATH/bin/jangada-vidro" --tema
-    tema_estado gravar "$JANGADA_ESTADO" sem-nome ""
+    tema_estado gravar "$JANGADA_ESTADO" sem-nome "" || aviso "tema atual não registrado"
     recarregar
     aviso_sddm "$img"
     # O jangada-gancho é do Core: sem ele, os ganchos do usuário não rodam.
