@@ -47,8 +47,14 @@ try:
     from PyQt6.QtCore import Qt, QThread, pyqtSignal
     from PyQt6.QtGui import QColor, QKeyEvent
     TEM_QT = True
+    _QMESSAGEBOX_ORIG = {
+        "info": QMessageBox.information,
+        "aviso": QMessageBox.warning,
+        "critico": QMessageBox.critical,
+    }
 except ImportError:
     TEM_QT = False
+    _QMESSAGEBOX_ORIG = {}
     QWidget = object
     QKeyEvent = object
 
@@ -1418,9 +1424,10 @@ def obter_pasta_downloads():
 def encontrar_arquivo_agenda_mais_novo(pasta_downloads=None):
     """Retorna o caminho do arquivo regular mais novo entre *.ical*.zip e *.ics na pasta."""
     pasta = pasta_downloads if pasta_downloads is not None else obter_pasta_downloads()
+    pasta_segura = sanitizar_texto_evento(pasta, limite=200) or "Downloads"
     if not os.path.isdir(pasta):
         raise ErroAgenda(
-            f"pasta de downloads não encontrada: {pasta}. A agenda anterior foi mantida."
+            f"pasta de downloads não encontrada: {pasta_segura}. A agenda anterior foi mantida."
         )
     melhor = None
     melhor_chave = None
@@ -1447,11 +1454,11 @@ def encontrar_arquivo_agenda_mais_novo(pasta_downloads=None):
                     melhor = entrada.path
     except OSError as e:
         raise ErroAgenda(
-            f"não consegui ler a pasta {pasta}: {e}. A agenda anterior foi mantida."
+            f"não consegui ler a pasta {pasta_segura}: {e.strerror or e}. A agenda anterior foi mantida."
         ) from e
     if melhor is None:
         raise ErroAgenda(
-            f"nenhum arquivo .ical*.zip ou .ics encontrado em {pasta}. "
+            f"nenhum arquivo .ical*.zip ou .ics encontrado em {pasta_segura}. "
             "A agenda anterior foi mantida."
         )
     return melhor
@@ -1798,11 +1805,12 @@ def atualizar_agenda(
     hoje_ref = _hoje_referencia(hoje, fuso_local)
 
     alvo = os.path.expanduser(caminho) if caminho else encontrar_arquivo_agenda_mais_novo(pasta_downloads)
+    alvo_seguro = sanitizar_texto_evento(alvo, limite=200) or "arquivo"
     try:
         bruto, st = _ler_bytes_seguro(alvo, max_entrada)
     except FileNotFoundError:
         raise ErroAgenda(
-            f"arquivo não encontrado: {alvo}. A agenda anterior foi mantida."
+            f"arquivo não encontrado: {alvo_seguro}. A agenda anterior foi mantida."
         ) from None
     except OSError as e:
         if e.errno == errno.ELOOP:
@@ -1818,7 +1826,7 @@ def atualizar_agenda(
                 "o caminho informado não é um arquivo regular. A agenda anterior foi mantida."
             ) from None
         raise ErroAgenda(
-            f"não consegui ler o arquivo {alvo}: {e.strerror or e}. A agenda anterior foi mantida."
+            f"não consegui ler o arquivo {alvo_seguro}: {e.strerror or e}. A agenda anterior foi mantida."
         ) from None
 
     nome_exibicao = sanitizar_texto_evento(os.path.basename(alvo), limite=120) or "arquivo"
@@ -2052,6 +2060,28 @@ def cli_atualizar(args):
 
 
 if TEM_QT:
+    def _criar_caixa_texto_puro(parent, tipo, titulo, texto):
+        box = QMessageBox(parent)
+        box.setWindowTitle(titulo)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(texto)
+        if tipo == "info":
+            box.setIcon(QMessageBox.Icon.Information)
+        elif tipo == "critico":
+            box.setIcon(QMessageBox.Icon.Critical)
+        else:
+            box.setIcon(QMessageBox.Icon.Warning)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        return box
+
+    def _mostrar_mensagem_qt(parent, tipo, titulo, texto):
+        mapa = {"info": "information", "aviso": "warning", "critico": "critical"}
+        metodo = mapa[tipo]
+        atual = getattr(QMessageBox, metodo)
+        if atual is not _QMESSAGEBOX_ORIG.get(tipo):
+            return atual(parent, titulo, texto)
+        return _criar_caixa_texto_puro(parent, tipo, titulo, texto).exec()
+
     class _ThreadAtualizarAgenda(QThread):
         concluida = pyqtSignal(dict)
         falhou = pyqtSignal(str)
@@ -2086,7 +2116,7 @@ class CalendarioJangada(QWidget):
             self.eventos = carregar_eventos()
         except ErroEventos as e:
             # Sem conseguir ler, a janela não abre: gravar por cima perderia dados.
-            QMessageBox.critical(None, "Calendário", str(e))
+            _mostrar_mensagem_qt(None, "critico", "Calendário", str(e))
             raise SystemExit(1)
 
         try:
@@ -2114,7 +2144,7 @@ class CalendarioJangada(QWidget):
 
     def mostrar_avisos(self):
         while AVISOS_PENDENTES:
-            QMessageBox.warning(self, "Calendário", AVISOS_PENDENTES.pop(0))
+            _mostrar_mensagem_qt(self, "aviso", "Calendário", AVISOS_PENDENTES.pop(0))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -2134,7 +2164,7 @@ class CalendarioJangada(QWidget):
             self.eventos = alterar_eventos(mudanca)
         except ErroEventos as e:
             print(f"jangada-calendario: {e}", file=sys.stderr)
-            QMessageBox.critical(self, "Calendário", str(e))
+            _mostrar_mensagem_qt(self, "critico", "Calendário", str(e))
             return False
         self.atualizar_calendario()
         self.atualizar_painel_eventos()
@@ -2363,12 +2393,12 @@ class CalendarioJangada(QWidget):
             self.atualizar_rotulo_agenda()
         if self._fechamento_pendente:
             return
-        QMessageBox.information(self, "Calendário", resultado["mensagem"])
+        _mostrar_mensagem_qt(self, "info", "Calendário", resultado["mensagem"])
 
     def _ao_atualizar_erro(self, mensagem):
         if self._fechamento_pendente:
             return
-        QMessageBox.warning(self, "Calendário", mensagem)
+        _mostrar_mensagem_qt(self, "aviso", "Calendário", mensagem)
 
     def _ao_terminar_atualizacao(self):
         self._atualizando = False

@@ -39,7 +39,37 @@ if [[ ! -e "$conf" ]]; then
     aviso "modelo $modelo ausente; não foi possível criar $conf e nada mudou"
     exit 0
   fi
-  copiar_se_ausente "$modelo" "$conf" || {
+  origem_conf="$modelo"
+  tmp_modelo=""
+  padrao_cfg="$(python3 -c 'import os, sys; print(os.path.normpath(os.path.join(os.path.expanduser("~"), ".config", "jangada")))')"
+  atual_cfg="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$JANGADA_CONFIG")"
+  if [[ "$atual_cfg" != "$padrao_cfg" ]]; then
+    tmp_modelo="$(mktemp)"
+    trap 'rm -f "$tmp_modelo"' EXIT
+    python3 - "$modelo" "$tmp_modelo" "$atual_cfg" <<'PY'
+import os, sys
+origem, destino, cfg_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+nova_linha = (
+    f"JANGADA_ISOLAR_OCULTAR_EXTRA="
+    f"{os.path.join(cfg_dir, 'agenda.json')}:{os.path.join(cfg_dir, 'eventos.json')}"
+)
+with open(origem, encoding="utf-8") as f:
+    linhas = f.readlines()
+trocou = False
+for i, linha in enumerate(linhas):
+    if linha.startswith("JANGADA_ISOLAR_OCULTAR_EXTRA="):
+        fim = "\r\n" if linha.endswith("\r\n") else "\n"
+        linhas[i] = nova_linha + fim
+        trocou = True
+        break
+if not trocou:
+    linhas.append("\n" + nova_linha + "\n")
+with open(destino, "w", encoding="utf-8") as f:
+    f.writelines(linhas)
+PY
+    origem_conf="$tmp_modelo"
+  fi
+  copiar_se_ausente "$origem_conf" "$conf" || {
     aviso "não consegui criar $conf; migração do cache adiada"
     exit 0
   }
@@ -374,9 +404,11 @@ for chave in sorted(dados.keys()):
         print(f"aviso\t{cache_path} contém data inválida ({chave}); nada mudou")
         sys.exit(0)
     itens = []
+    vistos = set()
     for item in dados[chave]:
         limpo = sanitizar(item)
-        if limpo and limpo not in itens:
+        if limpo and limpo not in vistos:
+            vistos.add(limpo)
             itens.append(limpo)
     if itens:
         eventos[chave] = itens
@@ -393,6 +425,10 @@ payload = {
     "sha256": None,
     "eventos": eventos,
 }
+serializado = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+if len(serializado.encode("utf-8")) > MAX_BYTES:
+    print(f"aviso\t{cache_path} excede o limite de tamanho ao converter; nada mudou")
+    sys.exit(0)
 
 if simular:
     print(f"simular\tmigraria {cache_path} para {agenda_path} e removeria {cache_path}")
@@ -431,8 +467,7 @@ try:
     try:
         os.fchmod(fd_tmp, 0o600)
         with os.fdopen(fd_tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+            f.write(serializado)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, agenda_path)

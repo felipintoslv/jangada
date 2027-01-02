@@ -552,6 +552,16 @@ else:
     raise AssertionError("zero eventos legíveis deveria falhar")
 assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
 
+# Mensagens de erro sanitizam sequências ANSI/OSC no caminho informado.
+caminho_sujo = os.path.join(tmp, "\x1b[31minexistente\x1b]0;titulo\x07.ics")
+try:
+    cal.atualizar_agenda(caminho=caminho_sujo, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    msg_err = str(e)
+    assert "\x1b" not in msg_err and "\x07" not in msg_err and "titulo" not in msg_err, msg_err
+else:
+    raise AssertionError("caminho inexistente deveria falhar")
+
 # 2g. Sem dateutil: atualizar falha citando python-dateutil; o resto funciona.
 orig_import = builtins.__import__
 def import_sem_dateutil(name, *args, **kwargs):
@@ -803,6 +813,44 @@ rodar_mig "$c3" 0 >"$tmp/m3.out" 2>"$tmp/m3.err"; rc=$?
 conferir "migração sem jangada.conf cria do padrão e migra cache" \
     test "$rc" -eq 0 -a -f "$c3/.config/jangada/jangada.conf" -a -f "$c3/.config/jangada/agenda.json" -a ! -e "$c3/.local/state/jangada/calendario-cache.json"
 
+# 4d2. Com XDG_CONFIG_HOME próprio (sem e com jangada.conf): linha aponta para $JANGADA_CONFIG em uso.
+c3x="$tmp/mig_xdg_proprio"
+xdg_alt="$c3x/cfg_proprio"
+mkdir -p "$c3x/.local/state/jangada"
+printf '{"2027-03-02": ["XDG proprio"]}\n' >"$c3x/.local/state/jangada/calendario-cache.json"
+env HOME="$c3x" XDG_CONFIG_HOME="$xdg_alt" XDG_STATE_HOME="$c3x/.local/state" \
+    JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
+    bash "$mig" >"$tmp/m3x.out" 2>"$tmp/m3x.err"; rc=$?
+conferir "migração sem jangada.conf e com XDG_CONFIG_HOME próprio grava caminho real em JANGADA_ISOLAR_OCULTAR_EXTRA" \
+    bash -c 'test "$1" -eq 0 && grep -qxF "JANGADA_ISOLAR_OCULTAR_EXTRA=$2/jangada/agenda.json:$2/jangada/eventos.json" "$2/jangada/jangada.conf" && test -f "$2/jangada/agenda.json"' _ \
+    "$rc" "$xdg_alt"
+
+xdg_alt2="$c3x/cfg_proprio2"
+mkdir -p "$xdg_alt2/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos\n' >"$xdg_alt2/jangada/jangada.conf"
+env HOME="$c3x" XDG_CONFIG_HOME="$xdg_alt2" XDG_STATE_HOME="$c3x/.local/state" \
+    JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
+    bash "$mig" >"$tmp/m3x2.out" 2>"$tmp/m3x2.err"; rc=$?
+conferir "migração com jangada.conf existente e XDG_CONFIG_HOME próprio acrescenta caminho real" \
+    bash -c 'test "$1" -eq 0 && grep -qxF "JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos:$2/jangada/agenda.json:$2/jangada/eventos.json" "$2/jangada/jangada.conf"' _ \
+    "$rc" "$xdg_alt2"
+
+# 4e2. Cache compacto (<10 MiB) que passa de 10 MiB ao indentar: avisa com 0, não grava agenda.json e mantém cache.
+c4g="$tmp/mig_cache_grande"
+mkdir -p "$c4g/.config/jangada" "$c4g/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c4g/.config/jangada/jangada.conf"
+python3 - "$c4g/.local/state/jangada/calendario-cache.json" <<'PY'
+import json, sys
+# ~7 MiB compacto (~11,5 MiB indentado com indent=2)
+dados = {"2027-01-01": [f"{i:06d}" for i in range(750000)]}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(dados, f, separators=(",", ":"))
+PY
+rodar_mig "$c4g" 0 >"$tmp/m4g.out" 2>"$tmp/m4g.err"; rc=$?
+conferir "migração recusa cache que excede 10 MiB após indentação sem criar agenda.json" \
+    test "$rc" -eq 0 -a -s "$tmp/m4g.err" -a ! -e "$c4g/.config/jangada/agenda.json" -a -f "$c4g/.local/state/jangada/calendario-cache.json"
+
 # 4e. Cache inválido: avisa com código 0, não cria agenda.json e mantém cache.
 c4="$tmp/mig_cache_inv"
 mkdir -p "$c4/.config/jangada" "$c4/.local/state/jangada"
@@ -917,6 +965,9 @@ assert w1.lbl_agenda_atualizada.text() == "Agenda atualizada em 01/01/2027 20:45
 assert not w1.lbl_agenda_atualizada.isHidden()
 hint1 = w1.minimumSizeHint()
 assert hint1.width() <= 820 and hint1.height() <= 520, (hint1.width(), hint1.height())
+caixa = cal._criar_caixa_texto_puro(w1, "info", "Calendário", "<b>literal</b>")
+assert caixa.textFormat() == cal.Qt.TextFormat.PlainText
+assert caixa.text() == "<b>literal</b>"
 
 # Botão "Atualizar agenda" executa atualizar_agenda na thread e mostra a mesma mensagem.
 ics_dl = os.path.join(dl, "nova.ics")
