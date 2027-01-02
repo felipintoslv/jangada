@@ -607,6 +607,153 @@ assert res_ext["eventos"].get("2029-01-05") == ["09:00 Anual sem fim"], res_ext[
 assert "2030-01-05" not in res_ext["eventos"]
 assert res_ext["eventos"].get("2027-01-07") == ["Normal"]
 
+# RDATE sem RRULE: horizonte (2035 cortado) e ano 9999 (não derruba a agenda).
+ics_rdate_so = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\nUID:rd-horiz\r\n"
+    "DTSTART;VALUE=DATE:20270105\r\n"
+    "RDATE;VALUE=DATE:20270108,20350105\r\n"
+    "SUMMARY:RDATE horizonte\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:rd-9999\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270105T220000\r\n"
+    "RDATE;VALUE=DATE:99991231\r\n"
+    "SUMMARY:RDATE 9999\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:rd-ok\r\n"
+    "DTSTART;VALUE=DATE:20270109\r\n"
+    "SUMMARY:Sobrevive\r\nEND:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+for fuso_rd in ("America/Sao_Paulo", "Asia/Tokyo"):
+    pares_rd, _, _ = cal._processar_calendario_linhas(
+        cal.desdobrar_ics(ics_rdate_so), hoje=HOJE, fuso=fuso_rd, recusar_excesso=True
+    )
+    mapa_rd = {}
+    for d, t in pares_rd:
+        mapa_rd.setdefault(d, []).append(t)
+    assert "RDATE horizonte" in mapa_rd.get("2027-01-05", []), mapa_rd
+    assert "RDATE horizonte" in mapa_rd.get("2027-01-08", []), mapa_rd
+    assert "2035-01-05" not in mapa_rd, mapa_rd
+    assert "Sobrevive" in mapa_rd.get("2027-01-09", []), mapa_rd
+
+# Exclusão por data (EXDATE e RECURRENCE-ID):
+# 1) Evento com hora (23:00 NY visto em SP): EXDATE/RECURRENCE-ID 20270105 remove só o dia 5 NY
+#    (mantém 4 NY -> 05/01 01:00 SP e 6 NY -> 07/01 01:00 SP).
+# 2) Dia inteiro com RECURRENCE-ID em Asia/Tokyo (20270105T000000): remove dia 5, mantém 4 e 6.
+ics_exc = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\nUID:ny-exdate\r\n"
+    "DTSTART;TZID=America/New_York:20270104T230000\r\n"
+    "RRULE:FREQ=DAILY;COUNT=3\r\n"
+    "EXDATE;VALUE=DATE:20270105\r\n"
+    "SUMMARY:Noturno NY\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny-recid\r\n"
+    "DTSTART;TZID=America/New_York:20270104T230000\r\n"
+    "RRULE:FREQ=DAILY;COUNT=3\r\n"
+    "SUMMARY:Noturno RecID\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny-recid\r\n"
+    "RECURRENCE-ID;VALUE=DATE:20270105\r\n"
+    "DTSTART;TZID=America/New_York:20270105T230000\r\n"
+    "STATUS:CANCELLED\r\n"
+    "SUMMARY:Noturno RecID\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:allday-tokyo\r\n"
+    "DTSTART;VALUE=DATE:20270104\r\n"
+    "RRULE:FREQ=DAILY;COUNT=3\r\n"
+    "SUMMARY:Feriado\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:allday-tokyo\r\n"
+    "RECURRENCE-ID;TZID=Asia/Tokyo:20270105T000000\r\n"
+    "DTSTART;VALUE=DATE:20270105\r\n"
+    "STATUS:CANCELLED\r\n"
+    "SUMMARY:Feriado\r\nEND:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+pares_exc, _, _ = cal._processar_calendario_linhas(
+    cal.desdobrar_ics(ics_exc), hoje=HOJE, fuso="America/Sao_Paulo", recusar_excesso=True
+)
+mapa_exc = {}
+for d, t in pares_exc:
+    mapa_exc.setdefault(d, []).append(t)
+assert "01:00 Noturno NY" in mapa_exc.get("2027-01-05", []), mapa_exc
+assert "01:00 Noturno NY" not in mapa_exc.get("2027-01-06", []), mapa_exc
+assert "01:00 Noturno NY" in mapa_exc.get("2027-01-07", []), mapa_exc
+assert "01:00 Noturno RecID" in mapa_exc.get("2027-01-05", []), mapa_exc
+assert "01:00 Noturno RecID" not in mapa_exc.get("2027-01-06", []), mapa_exc
+assert "01:00 Noturno RecID" in mapa_exc.get("2027-01-07", []), mapa_exc
+assert "Feriado" in mapa_exc.get("2027-01-04", []), mapa_exc
+assert "Feriado" not in mapa_exc.get("2027-01-05", []), mapa_exc
+assert "Feriado" in mapa_exc.get("2027-01-06", []), mapa_exc
+
+# Números anômalos (dígito sobrescrito ² e >4300 dígitos em SEQUENCE e DURATION)
+# nunca derrubam a agenda.
+ics_nums = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\nUID:seq-sup\r\nSEQUENCE:²\r\n"
+    "DTSTART;VALUE=DATE:20270210\r\nSUMMARY:Seq sobrescrito\r\nEND:VEVENT\r\n"
+    f"BEGIN:VEVENT\r\nUID:seq-big\r\nSEQUENCE:{'9'*5000}\r\n"
+    "DTSTART;VALUE=DATE:20270211\r\nSUMMARY:Seq grande\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:dur-sup\r\n"
+    "DTSTART;VALUE=DATE:20270212\r\nDURATION:P²D\r\nSUMMARY:Dur sobrescrito\r\nEND:VEVENT\r\n"
+    f"BEGIN:VEVENT\r\nUID:dur-big\r\n"
+    f"DTSTART;VALUE=DATE:20270213\r\nDURATION:P{'9'*5000}D\r\nSUMMARY:Dur grande\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ok-num\r\n"
+    "DTSTART;VALUE=DATE:20270214\r\nSUMMARY:Valido numeros\r\nEND:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+pares_num, lidos_num, ign_num = cal._processar_calendario_linhas(
+    cal.desdobrar_ics(ics_nums), hoje=HOJE, fuso=FUSO, recusar_excesso=True
+)
+assert ign_num == 2, (lidos_num, ign_num)
+assert ("2027-02-14", "Valido numeros") in pares_num, pares_num
+assert ("2027-02-10", "Seq sobrescrito") in pares_num, pares_num
+assert ("2027-02-11", "Seq grande") in pares_num, pares_num
+
+# Laço determinístico com semente fixa corrompendo um campo por vez em um VEVENT
+# ao lado de um evento sentinela válido: o sentinela sempre entra e nunca há exceção.
+import random
+rng = random.Random(20270102)
+valores_ruins = [
+    "",
+    "texto-invalido",
+    "²",
+    "9" * 5000,
+    "00010101T000000Z",
+    "99991231T235959",
+    "99991231",
+    "P²D",
+    f"P{'9' * 5000}D",
+    "FREQ=DAILY;COUNT=²",
+    f"FREQ=DAILY;COUNT={'9' * 5000}",
+    "FREQ=DAILY;UNTIL=99991231",
+    "FREQ=DAILY;UNTIL=00010101T000000",
+]
+campos_alvo = ["DTSTART", "DTEND", "DURATION", "SEQUENCE", "RRULE", "RDATE", "EXDATE", "RECURRENCE-ID"]
+combinacoes = [(c, v, tz) for c in campos_alvo for v in valores_ruins for tz in ("", ";TZID=Fuso/Ficticio")]
+rng.shuffle(combinacoes)
+t0_fuzz = time.monotonic()
+for campo, valor, param_tz in combinacoes:
+    base_campos = {
+        "UID": "alvo-fuzz",
+        "DTSTART": "20270301T090000",
+        "SUMMARY": "Fuzz",
+    }
+    linhas_ev = ["BEGIN:VEVENT"]
+    for k, v in base_campos.items():
+        if k == campo:
+            continue
+        linhas_ev.append(f"{k}:{v}")
+    linhas_ev.append(f"{campo}{param_tz}:{valor}")
+    linhas_ev.append("END:VEVENT")
+    ics_fuzz = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        + "\r\n".join(linhas_ev)
+        + "\r\nBEGIN:VEVENT\r\nUID:sentinela\r\nDTSTART;VALUE=DATE:20271111\r\n"
+        "SUMMARY:Sentinela\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    pares_f, lidos_f, _ = cal._processar_calendario_linhas(
+        cal.desdobrar_ics(ics_fuzz), hoje=HOJE, fuso=FUSO, recusar_excesso=True
+    )
+    assert lidos_f >= 1 and ("2027-11-11", "Sentinela") in pares_f, (campo, valor, param_tz, pares_f)
+assert time.monotonic() - t0_fuzz < 5.0, time.monotonic() - t0_fuzz
+
 # Interrupção (KeyboardInterrupt) encerra o grupo do filho sem deixá-lo órfão;
 # e RLIMIT_CPU é aplicado no filho.
 procs_capturados = []
@@ -752,8 +899,8 @@ assert ag_ny["eventos"].get("2027-01-15") == ["10:00 Inverno NY"], ag_ny["evento
 assert ag_ny["eventos"].get("2027-07-15") == ["11:00 Verao NY"], ag_ny["eventos"]
 
 # Confere também o fallback astimezone() sem ZoneInfo num processo com TZ=America/New_York:
-# tanto eventos em UTC quanto RRULE sem fuso (e TZID desconhecido) atravessando horário de verão,
-# com UNTIL em UTC convertido para hora local sem fuso.
+# eventos em UTC, RRULE sem fuso (e TZID desconhecido) e RDATE sem RRULE atravessando
+# horário de verão, com UNTIL em UTC convertido para hora local sem fuso.
 ics_dst_rrule = os.path.join(tmp, "dst_rrule_sem_fuso.ics")
 with open(ics_dst_rrule, "w", encoding="utf-8") as f:
     f.write(
@@ -766,6 +913,10 @@ with open(ics_dst_rrule, "w", encoding="utf-8") as f:
         "DTSTART;TZID=Fuso/Desconhecido:20270102T090000\r\n"
         "RRULE:FREQ=MONTHLY;COUNT=7\r\n"
         "SUMMARY:TZID desconhecido\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:rdate-sem-rrule-ny\r\n"
+        "DTSTART:20270103T090000\r\n"
+        "RDATE;VALUE=DATE:20270703\r\n"
+        "SUMMARY:RDATE sem fuso\r\nEND:VEVENT\r\n"
         "END:VCALENDAR\r\n"
     )
 subprocess.run(
@@ -783,7 +934,9 @@ subprocess.run(
         "assert mapa.get('2027-07-01') == ['09:00 Sem fuso'], mapa; "
         "assert '2027-08-01' not in mapa, mapa; "
         "assert mapa.get('2027-01-02') == ['09:00 TZID desconhecido'], mapa; "
-        "assert mapa.get('2027-07-02') == ['09:00 TZID desconhecido'], mapa",
+        "assert mapa.get('2027-07-02') == ['09:00 TZID desconhecido'], mapa; "
+        "assert mapa.get('2027-01-03') == ['09:00 RDATE sem fuso'], mapa; "
+        "assert mapa.get('2027-07-03') == ['09:00 RDATE sem fuso'], mapa",
         f"{tmp}/calendario_mod.py",
         ics_dst_sys,
         ics_dst_rrule,
@@ -838,6 +991,26 @@ env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_c
     >"$tmp/cli3.out" 2>"$tmp/cli3.err"; rc=$?
 conferir "CLI jangada-agenda com falha sai com código 1" test "$rc" -eq 1
 conferir "CLI jangada-agenda com falha diz que a agenda anterior foi mantida" grep -q "mantida" "$tmp/cli3.err"
+
+# Falha sem argumento (arquivo mais novo em Downloads é convite cancelado) informa nome e data do arquivo.
+cat >"$casa_cli/Downloads/convite_cancelado.ics" <<'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20270602
+STATUS:CANCELLED
+SUMMARY:Cancelado
+END:VEVENT
+END:VCALENDAR
+ICS
+touch -d '2027-01-02 15:45:00 -0300' "$casa_cli/Downloads/convite_cancelado.ics"
+env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" \
+    >"$tmp/cli_falha_auto.out" 2>"$tmp/cli_falha_auto.err"; rc=$?
+conferir "CLI jangada-agenda com falha sem argumento informa nome e data do arquivo usado" \
+    bash -c 'test "$1" -eq 1 && grep -q "convite_cancelado.ics" "$2" && grep -q "02/01/2027 15:45" "$2" && grep -q "mantida" "$2"' _ \
+    "$rc" "$tmp/cli_falha_auto.err"
+rm -f "$casa_cli/Downloads/convite_cancelado.ics"
 
 ln -s "$casa_cli/Downloads/export.ics" "$casa_cli/Downloads/atalho.ics"
 env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
@@ -1235,9 +1408,24 @@ try:
     app.processEvents()
     assert time.monotonic() - t0 < 3.0
     assert len(mensagens) == 1 and mensagens[0][0] == "aviso", mensagens
-    assert "prazo" in mensagens[0][1] and "mantida" in mensagens[0][1], mensagens[0][1]
+    assert "lenta_qt.ics" in mensagens[0][1] and "prazo" in mensagens[0][1] and "mantida" in mensagens[0][1], mensagens[0][1]
     assert open(cal.AGENDA_FILE, "rb").read() == snap_qt
     assert w1.btn_atualizar_agenda.isEnabled()
+
+    # Falha na janela sem argumento (arquivo mais novo truncado) mostra nome e data do arquivo.
+    mensagens.clear()
+    ics_trunc_qt = os.path.join(dl, "convite_truncado.ics")
+    with open(ics_trunc_qt, "w", encoding="utf-8") as f:
+        f.write("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270106\r\nSUMMARY:X\r\nEND:VEVENT\r\n")
+    ts_trunc = datetime.datetime(2027, 1, 2, 16, 20, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))).timestamp()
+    os.utime(ics_trunc_qt, (ts_trunc, ts_trunc))
+    w1.iniciar_atualizacao_agenda()
+    w1._thread_atualizar.finished.connect(app.quit)
+    QTimer.singleShot(5000, app.quit)
+    app.exec()
+    app.processEvents()
+    assert len(mensagens) == 1 and mensagens[0][0] == "aviso", mensagens
+    assert "convite_truncado.ics" in mensagens[0][1] and "02/01/2027 16:20" in mensagens[0][1] and "mantida" in mensagens[0][1], mensagens[0][1]
 finally:
     cal.obter_pasta_downloads = orig_dl
     cal._mostrar_mensagem_qt = orig_msg

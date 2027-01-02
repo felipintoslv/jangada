@@ -706,16 +706,32 @@ def _parsear_duracao_ics(valor):
         return None
     if sinal == "-":
         return datetime.timedelta(0)
-    total_seg = (
-        int(sem or 0) * 604800
-        + int(dias or 0) * 86400
-        + int(horas or 0) * 3600
-        + int(minutos or 0) * 60
-        + int(segundos or 0)
-    )
+    try:
+        total_seg = (
+            int(sem or 0) * 604800
+            + int(dias or 0) * 86400
+            + int(horas or 0) * 3600
+            + int(minutos or 0) * 60
+            + int(segundos or 0)
+        )
+    except ValueError:
+        return None
     if total_seg > MAX_DURACAO_DIAS * 86400:
         return None
     return datetime.timedelta(seconds=total_seg)
+
+
+def _parsear_sequence(valor):
+    """Converte SEQUENCE para inteiro não negativo; valor inválido vale 0."""
+    if not valor:
+        return 0
+    s = valor.strip()
+    if not (s.isascii() and s.isdigit()):
+        return 0
+    try:
+        return int(s)
+    except ValueError:
+        return 0
 
 
 def _filtro_mes_dia_impossivel(params_rrule):
@@ -800,7 +816,7 @@ def _normalizar_rrule(
         raise ValueError(f"frequência não suportada: {freq}")
 
     if "INTERVAL" in mapa:
-        if not mapa["INTERVAL"].isdigit():
+        if not (mapa["INTERVAL"].isascii() and mapa["INTERVAL"].isdigit()):
             raise ValueError("INTERVAL inválido")
         intervalo = int(mapa["INTERVAL"])
         if not (1 <= intervalo <= 10000):
@@ -808,7 +824,7 @@ def _normalizar_rrule(
 
     tem_count = "COUNT" in mapa
     if tem_count:
-        if not mapa["COUNT"].isdigit() or int(mapa["COUNT"]) < 1:
+        if not (mapa["COUNT"].isascii() and mapa["COUNT"].isdigit()) or int(mapa["COUNT"]) < 1:
             raise ValueError("COUNT inválido")
 
     if tem_count and "UNTIL" in mapa:
@@ -901,18 +917,14 @@ def _chave_ocorrencia(eh_dia_inteiro, val):
     return ("T", val.astimezone(datetime.timezone.utc))
 
 
-def _esta_excluida(occ, eh_dia_inteiro, fuso_local, excluidos_datas, excluidos_instantes):
+def _esta_excluida(occ, eh_dia_inteiro, excluidos_datas, excluidos_instantes):
     if eh_dia_inteiro:
         d = occ.date() if isinstance(occ, datetime.datetime) else occ
         return d in excluidos_datas
-    utc = occ.astimezone(datetime.timezone.utc)
-    if utc in excluidos_instantes:
+    if occ.astimezone(datetime.timezone.utc) in excluidos_instantes:
         return True
-    if occ.date() in excluidos_datas:
-        return True
-    if _para_fuso_local(occ, fuso_local).date() in excluidos_datas:
-        return True
-    return False
+    # Por data, compara só com a data da ocorrência no fuso do evento.
+    return occ.date() in excluidos_datas
 
 
 def _chave_ordenacao_evento(texto):
@@ -974,7 +986,7 @@ def _coletar_vevents_brutos(linhas, max_eventos=MAX_EVENTOS_ICS, recusar_excesso
             atual = {
                 "uid": None,
                 "status": None,
-                "sequence": 0,
+                "sequence_raw": None,
                 "summary": None,
                 "dtstart": None,
                 "dtend": None,
@@ -1010,8 +1022,7 @@ def _coletar_vevents_brutos(linhas, max_eventos=MAX_EVENTOS_ICS, recusar_excesso
             elif nome_prop == "STATUS":
                 atual["status"] = valor.strip().upper()
             elif nome_prop == "SEQUENCE":
-                if valor.strip().isdigit():
-                    atual["sequence"] = int(valor.strip())
+                atual["sequence_raw"] = valor
             elif nome_prop == "SUMMARY":
                 atual["summary"] = _desescapar_texto_ics(valor)
             elif nome_prop == "DTSTART":
@@ -1138,6 +1149,198 @@ def _expandir_ocorrencia(
     return pares
 
 
+def _montar_exclusoes(eh_dia_inteiro, exclusoes_brutas):
+    """Separa exclusões (EXDATE e RECURRENCE-ID) preservando o valor original."""
+    excluidos_datas = set()
+    excluidos_instantes = set()
+    for exc_dia_int, exc_val in exclusoes_brutas:
+        if eh_dia_inteiro:
+            excluidos_datas.add(exc_val if exc_dia_int else exc_val.date())
+        elif exc_dia_int:
+            excluidos_datas.add(exc_val)
+        else:
+            excluidos_instantes.add(exc_val.astimezone(datetime.timezone.utc))
+    return excluidos_datas, excluidos_instantes
+
+
+def _gerar_ocorrencias_vevent(
+    ev,
+    eh_dia_inteiro,
+    dtstart_val,
+    rdates_lista,
+    excluidos_datas,
+    excluidos_instantes,
+    fuso_local,
+    data_limite,
+    obter_rrule,
+):
+    """Monta a lista única de ocorrências (DTSTART, RRULE e RDATE) com horizonte e exclusões."""
+    sem_fuso_local = (
+        not eh_dia_inteiro
+        and fuso_local is None
+        and _dtstart_usa_fuso_local(ev["dtstart"][0], ev["dtstart"][1])
+    )
+
+    ocorrencias = []
+    chaves_vistas = set()
+    passos = 0
+
+    def aceitar(occ_valor, aplicar_horizonte):
+        if aplicar_horizonte:
+            if eh_dia_inteiro:
+                if occ_valor > data_limite:
+                    return False
+            else:
+                if _para_fuso_local(occ_valor, fuso_local).date() > data_limite:
+                    return False
+        chave = _chave_ocorrencia(eh_dia_inteiro, occ_valor)
+        if chave in chaves_vistas:
+            return True
+        chaves_vistas.add(chave)
+        if not _esta_excluida(occ_valor, eh_dia_inteiro, excluidos_datas, excluidos_instantes):
+            ocorrencias.append(occ_valor)
+        return True
+
+    if ev["rrule"] is not None:
+        rrule_mod = obter_rrule()
+        if eh_dia_inteiro:
+            dtstart_rrule = datetime.datetime(dtstart_val.year, dtstart_val.month, dtstart_val.day, 0, 0, 0)
+            tz_evento = fuso_local
+        elif sem_fuso_local:
+            dtstart_rrule = dtstart_val.replace(tzinfo=None)
+            tz_evento = None
+        else:
+            dtstart_rrule = dtstart_val
+            tz_evento = dtstart_val.tzinfo
+
+        norm = _normalizar_rrule(
+            ev["rrule"],
+            eh_dia_inteiro,
+            dtstart_rrule,
+            data_limite,
+            tz_evento,
+            sem_fuso_local=sem_fuso_local,
+        )
+        if norm is not None:
+            regra = rrule_mod.rrulestr(norm, dtstart=dtstart_rrule)
+            for occ in regra:
+                passos += 1
+                if passos > MAX_PASSOS_RRULE:
+                    break
+                if eh_dia_inteiro:
+                    if occ.date() > data_limite:
+                        break
+                    occ_valor = occ.date()
+                elif sem_fuso_local:
+                    if occ.date() > data_limite:
+                        break
+                    occ_valor = _em_fuso_local(occ, None)
+                else:
+                    if _para_fuso_local(occ, fuso_local).date() > data_limite:
+                        break
+                    occ_valor = occ
+                aceitar(occ_valor, False)
+    else:
+        passos = 1
+        aceitar(dtstart_val, False)
+
+    for rd_dia_int, rd_item in rdates_lista:
+        if passos >= MAX_PASSOS_RRULE:
+            break
+        passos += 1
+        if eh_dia_inteiro:
+            rd_valor = rd_item if rd_dia_int else rd_item.date()
+        elif rd_dia_int:
+            rd_naive = datetime.datetime(
+                rd_item.year, rd_item.month, rd_item.day,
+                dtstart_val.hour, dtstart_val.minute, dtstart_val.second,
+            )
+            rd_valor = (
+                _em_fuso_local(rd_naive, None)
+                if sem_fuso_local
+                else rd_naive.replace(tzinfo=dtstart_val.tzinfo)
+            )
+        else:
+            rd_valor = rd_item
+        aceitar(rd_valor, True)
+
+    return ocorrencias
+
+
+def _processar_um_vevent(
+    ev,
+    eh_sobrescrita,
+    sobrescritas_por_uid,
+    fuso_local,
+    data_limite,
+    max_titulo,
+    incluir_hora,
+    obter_rrule,
+):
+    """Lê e expande um único VEVENT; levanta exceção de valor/data se ilegível."""
+    if ev["status"] == "CANCELLED":
+        return None
+    if ev["dtstart"] is None:
+        raise ValueError("DTSTART ausente")
+    parsed_start = _parsear_valor_data_hora(ev["dtstart"][0], ev["dtstart"][1], fuso_local)
+    if parsed_start is None:
+        raise ValueError("DTSTART inválido")
+    eh_dia_inteiro, dtstart_val = parsed_start
+    duracao = _calcular_duracao_vevent(eh_dia_inteiro, dtstart_val, ev, fuso_local)
+    if duracao is None:
+        raise ValueError("DTEND ou DURATION inválido")
+
+    resumo = sanitizar_texto_evento(ev["summary"] or "", limite=max_titulo)
+    if not resumo:
+        resumo = TITULO_SEM_TITULO
+
+    exclusoes_brutas = []
+    for ex_params, ex_val in ev["exdates"]:
+        lista_ex = _parsear_lista_datas(ex_params, ex_val, fuso_local)
+        if lista_ex is None:
+            raise ValueError("EXDATE inválido")
+        exclusoes_brutas.extend(lista_ex)
+
+    if not eh_sobrescrita and ev["uid"]:
+        exclusoes_brutas.extend(sobrescritas_por_uid.get(ev["uid"], ()))
+
+    excluidos_datas, excluidos_instantes = _montar_exclusoes(eh_dia_inteiro, exclusoes_brutas)
+
+    rdates_lista = []
+    for rd_params, rd_val in ev["rdates"]:
+        lista_rd = _parsear_lista_datas(rd_params, rd_val, fuso_local)
+        if lista_rd is None:
+            raise ValueError("RDATE inválido")
+        rdates_lista.extend(lista_rd)
+
+    ocorrencias = _gerar_ocorrencias_vevent(
+        ev,
+        eh_dia_inteiro,
+        dtstart_val,
+        rdates_lista,
+        excluidos_datas,
+        excluidos_instantes,
+        fuso_local,
+        data_limite,
+        obter_rrule,
+    )
+
+    pares_ev = []
+    for occ_valor in ocorrencias:
+        pares_ev.extend(
+            _expandir_ocorrencia(
+                eh_dia_inteiro,
+                occ_valor,
+                duracao,
+                resumo,
+                incluir_hora,
+                max_titulo,
+                fuso_local,
+            )
+        )
+    return pares_ev
+
+
 def _processar_calendario_linhas(
     linhas,
     max_eventos=MAX_EVENTOS_ICS,
@@ -1161,8 +1364,7 @@ def _processar_calendario_linhas(
         linhas, max_eventos=max_eventos, recusar_excesso=recusar_excesso
     )
 
-    sobrescritas_datas = {}
-    sobrescritas_instantes = {}
+    sobrescritas_por_uid = {}
     mestres = []
     sobrescritos_mapa = {}
     sobrescritos_sem_uid = []
@@ -1172,266 +1374,75 @@ def _processar_calendario_linhas(
             ignorados += 1
             continue
         if ev["recurrence_id"] is not None:
-            rec_parsed = _parsear_valor_data_hora(ev["recurrence_id"][0], ev["recurrence_id"][1], fuso_local)
-            if rec_parsed is None:
+            try:
+                rec_parsed = _parsear_valor_data_hora(
+                    ev["recurrence_id"][0], ev["recurrence_id"][1], fuso_local
+                )
+                if rec_parsed is None:
+                    raise ValueError("RECURRENCE-ID inválido")
+                rec_dia_int, rec_val = rec_parsed
+                seq = _parsear_sequence(ev["sequence_raw"])
+                uid = ev["uid"]
+                if uid:
+                    chave_rec = (uid, _chave_ocorrencia(rec_dia_int, rec_val))
+                    anterior = sobrescritos_mapa.get(chave_rec)
+                    if anterior is None or seq >= anterior[0]:
+                        sobrescritos_mapa[chave_rec] = (seq, idx, ev)
+                    sobrescritas_por_uid.setdefault(uid, []).append((rec_dia_int, rec_val))
+                else:
+                    sobrescritos_sem_uid.append((idx, ev))
+            except (ValueError, OverflowError, OSError, TypeError, KeyError):
                 ignorados += 1
                 continue
-            rec_dia_int, rec_val = rec_parsed
-            uid = ev["uid"]
-            if uid:
-                chave_rec = (uid, _chave_ocorrencia(rec_dia_int, rec_val))
-                anterior = sobrescritos_mapa.get(chave_rec)
-                if anterior is None or ev["sequence"] >= anterior[0]:
-                    sobrescritos_mapa[chave_rec] = (ev["sequence"], idx, ev, rec_dia_int, rec_val)
-                if rec_dia_int:
-                    sobrescritas_datas.setdefault(uid, set()).add(rec_val)
-                else:
-                    sobrescritas_instantes.setdefault(uid, set()).add(
-                        rec_val.astimezone(datetime.timezone.utc)
-                    )
-            else:
-                sobrescritos_sem_uid.append((idx, ev))
         else:
             mestres.append((idx, ev))
 
     selecionados = []
     for idx, ev in mestres:
         selecionados.append((idx, ev, False))
-    for _, idx, ev, _, _ in sobrescritos_mapa.values():
+    for _, idx, ev in sobrescritos_mapa.values():
         selecionados.append((idx, ev, True))
     for idx, ev in sobrescritos_sem_uid:
         selecionados.append((idx, ev, True))
     selecionados.sort(key=lambda item: item[0])
 
-    rrule_mod = None
+    rrule_cache = [None]
+
+    def obter_rrule():
+        if rrule_cache[0] is None:
+            rrule_cache[0] = _importar_rrule()
+        return rrule_cache[0]
+
     pares_lidos = []
     eventos_lidos = 0
 
     for _, ev, eh_sobrescrita in selecionados:
-        if ev["status"] == "CANCELLED":
-            continue
-        if ev["dtstart"] is None:
-            ignorados += 1
-            continue
-        parsed_start = _parsear_valor_data_hora(ev["dtstart"][0], ev["dtstart"][1], fuso_local)
-        if parsed_start is None:
-            ignorados += 1
-            continue
-        eh_dia_inteiro, dtstart_val = parsed_start
-        duracao = _calcular_duracao_vevent(eh_dia_inteiro, dtstart_val, ev, fuso_local)
-        if duracao is None:
-            ignorados += 1
-            continue
-
-        resumo = sanitizar_texto_evento(ev["summary"] or "", limite=max_titulo)
-        if not resumo:
-            resumo = TITULO_SEM_TITULO
-
-        excluidos_datas = set()
-        excluidos_instantes = set()
-        ex_invalido = False
-        for ex_params, ex_val in ev["exdates"]:
-            lista_ex = _parsear_lista_datas(ex_params, ex_val, fuso_local)
-            if lista_ex is None:
-                ex_invalido = True
-                break
-            for ex_dia_int, ex_item in lista_ex:
-                if ex_dia_int:
-                    excluidos_datas.add(ex_item)
-                else:
-                    if eh_dia_inteiro:
-                        excluidos_datas.add(ex_item.date())
-                    else:
-                        excluidos_instantes.add(ex_item.astimezone(datetime.timezone.utc))
-        if ex_invalido:
-            ignorados += 1
-            continue
-
-        if not eh_sobrescrita and ev["uid"]:
-            excluidos_datas |= sobrescritas_datas.get(ev["uid"], set())
-            inst_uid = sobrescritas_instantes.get(ev["uid"], set())
-            if eh_dia_inteiro:
-                excluidos_datas |= {inst.date() for inst in inst_uid}
-            else:
-                excluidos_instantes |= inst_uid
-
-        rdates_lista = []
-        rdate_invalido = False
-        for rd_params, rd_val in ev["rdates"]:
-            lista_rd = _parsear_lista_datas(rd_params, rd_val, fuso_local)
-            if lista_rd is None:
-                rdate_invalido = True
-                break
-            rdates_lista.extend(lista_rd)
-        if rdate_invalido:
-            ignorados += 1
-            continue
-
-        ocorrencias = []
-        chaves_vistas = set()
-
-        if ev["rrule"] is not None:
-            if rrule_mod is None:
-                rrule_mod = _importar_rrule()
-            sem_fuso_local = (
-                not eh_dia_inteiro
-                and fuso_local is None
-                and _dtstart_usa_fuso_local(ev["dtstart"][0], ev["dtstart"][1])
-            )
-            if eh_dia_inteiro:
-                dtstart_rrule = datetime.datetime(dtstart_val.year, dtstart_val.month, dtstart_val.day, 0, 0, 0)
-                tz_evento = fuso_local
-            elif sem_fuso_local:
-                dtstart_rrule = dtstart_val.replace(tzinfo=None)
-                tz_evento = None
-            else:
-                dtstart_rrule = dtstart_val
-                tz_evento = dtstart_val.tzinfo
-            try:
-                norm = _normalizar_rrule(
-                    ev["rrule"],
-                    eh_dia_inteiro,
-                    dtstart_rrule,
-                    data_limite,
-                    tz_evento,
-                    sem_fuso_local=sem_fuso_local,
-                )
-            except (ValueError, OverflowError, OSError):
-                ignorados += 1
-                continue
-
-            passos = 0
-            if norm is not None:
-                try:
-                    regra = rrule_mod.rrulestr(norm, dtstart=dtstart_rrule)
-                except (ValueError, TypeError):
-                    ignorados += 1
-                    continue
-                try:
-                    for occ in regra:
-                        passos += 1
-                        if passos > MAX_PASSOS_RRULE:
-                            break
-                        if eh_dia_inteiro:
-                            if occ.date() > data_limite:
-                                break
-                            occ_valor = occ.date()
-                        elif sem_fuso_local:
-                            if occ.date() > data_limite:
-                                break
-                            try:
-                                occ_valor = _em_fuso_local(occ, None)
-                            except (OverflowError, ValueError, OSError):
-                                continue
-                        else:
-                            try:
-                                occ_local = _para_fuso_local(occ, fuso_local)
-                            except (OverflowError, ValueError, OSError):
-                                continue
-                            if occ_local.date() > data_limite:
-                                break
-                            occ_valor = occ
-                        chave_occ = _chave_ocorrencia(eh_dia_inteiro, occ_valor)
-                        if chave_occ in chaves_vistas:
-                            continue
-                        chaves_vistas.add(chave_occ)
-                        if _esta_excluida(
-                            occ_valor, eh_dia_inteiro, fuso_local, excluidos_datas, excluidos_instantes
-                        ):
-                            continue
-                        ocorrencias.append(occ_valor)
-                except (ValueError, OverflowError, OSError):
-                    ignorados += 1
-                    continue
-
-            for rd_dia_int, rd_item in rdates_lista:
-                if passos >= MAX_PASSOS_RRULE:
-                    break
-                passos += 1
-                if eh_dia_inteiro:
-                    rd_valor = rd_item if rd_dia_int else _para_fuso_local(rd_item, fuso_local).date()
-                    if rd_valor > data_limite:
-                        continue
-                else:
-                    if rd_dia_int:
-                        rd_naive = datetime.datetime(
-                            rd_item.year, rd_item.month, rd_item.day,
-                            dtstart_val.hour, dtstart_val.minute, dtstart_val.second,
-                        )
-                        try:
-                            rd_valor = (
-                                _em_fuso_local(rd_naive, None)
-                                if sem_fuso_local
-                                else rd_naive.replace(tzinfo=dtstart_val.tzinfo)
-                            )
-                        except (OverflowError, ValueError, OSError):
-                            continue
-                    else:
-                        rd_valor = rd_item
-                    try:
-                        if _para_fuso_local(rd_valor, fuso_local).date() > data_limite:
-                            continue
-                    except (OverflowError, ValueError, OSError):
-                        continue
-                chave_rd = _chave_ocorrencia(eh_dia_inteiro, rd_valor)
-                if chave_rd in chaves_vistas:
-                    continue
-                chaves_vistas.add(chave_rd)
-                if _esta_excluida(
-                    rd_valor, eh_dia_inteiro, fuso_local, excluidos_datas, excluidos_instantes
-                ):
-                    continue
-                ocorrencias.append(rd_valor)
-        else:
-            passos = 1
-            chave_ini = _chave_ocorrencia(eh_dia_inteiro, dtstart_val)
-            chaves_vistas.add(chave_ini)
-            if not _esta_excluida(
-                dtstart_val, eh_dia_inteiro, fuso_local, excluidos_datas, excluidos_instantes
-            ):
-                ocorrencias.append(dtstart_val)
-            for rd_dia_int, rd_item in rdates_lista:
-                if passos >= MAX_PASSOS_RRULE:
-                    break
-                passos += 1
-                if eh_dia_inteiro:
-                    rd_valor = rd_item if rd_dia_int else _para_fuso_local(rd_item, fuso_local).date()
-                else:
-                    if rd_dia_int:
-                        rd_valor = datetime.datetime(
-                            rd_item.year, rd_item.month, rd_item.day,
-                            dtstart_val.hour, dtstart_val.minute, dtstart_val.second,
-                            tzinfo=dtstart_val.tzinfo,
-                        )
-                    else:
-                        rd_valor = rd_item
-                chave_rd = _chave_ocorrencia(eh_dia_inteiro, rd_valor)
-                if chave_rd in chaves_vistas:
-                    continue
-                chaves_vistas.add(chave_rd)
-                if _esta_excluida(
-                    rd_valor, eh_dia_inteiro, fuso_local, excluidos_datas, excluidos_instantes
-                ):
-                    continue
-                ocorrencias.append(rd_valor)
-
-        eventos_lidos += 1
-        for occ_valor in ocorrencias:
-            novos = _expandir_ocorrencia(
-                eh_dia_inteiro,
-                occ_valor,
-                duracao,
-                resumo,
-                incluir_hora,
-                max_titulo,
+        try:
+            pares_ev = _processar_um_vevent(
+                ev,
+                eh_sobrescrita,
+                sobrescritas_por_uid,
                 fuso_local,
+                data_limite,
+                max_titulo,
+                incluir_hora,
+                obter_rrule,
             )
-            pares_lidos.extend(novos)
-            if max_registros is not None and (registros_existentes + len(pares_lidos)) > max_registros:
-                raise ErroAgenda(
-                    f"a agenda excede o limite de {max_registros} registros. "
-                    "A agenda anterior foi mantida."
-                )
+        except ErroAgenda:
+            raise
+        except (ValueError, OverflowError, OSError, TypeError, KeyError):
+            ignorados += 1
+            continue
+
+        if pares_ev is None:
+            continue
+        if max_registros is not None and (registros_existentes + len(pares_lidos) + len(pares_ev)) > max_registros:
+            raise ErroAgenda(
+                f"a agenda excede o limite de {max_registros} registros. "
+                "A agenda anterior foi mantida."
+            )
+        pares_lidos.extend(pares_ev)
+        eventos_lidos += 1
 
     return pares_lidos, eventos_lidos, ignorados
 
@@ -1653,6 +1664,18 @@ def _garantir_aviso_mantida(mensagem):
     if not limpa.endswith("."):
         limpa += "."
     return f"{limpa} A agenda anterior foi mantida."
+
+
+def _erro_com_arquivo(mensagem, nome_exibicao, data_arq_str=None):
+    base = _garantir_aviso_mantida(mensagem)
+    prefixo = (
+        f"Arquivo usado: {nome_exibicao} ({data_arq_str})."
+        if data_arq_str
+        else f"Arquivo usado: {nome_exibicao}."
+    )
+    if base.startswith("Arquivo usado: "):
+        return base
+    return f"{prefixo} {base}"
 
 
 def _aplicar_limite_cpu_filho(segundos):
@@ -1908,30 +1931,32 @@ def atualizar_agenda(
 
     alvo = os.path.expanduser(caminho) if caminho else encontrar_arquivo_agenda_mais_novo(pasta_downloads)
     alvo_seguro = sanitizar_texto_evento(alvo, limite=200) or "arquivo"
+    nome_exibicao = sanitizar_texto_evento(os.path.basename(alvo), limite=120) or "arquivo"
+    data_arq_str = None
+    with contextlib.suppress(OSError, OverflowError, ValueError):
+        st_l = os.lstat(alvo)
+        data_arq_str = _para_fuso_local(
+            datetime.datetime.fromtimestamp(st_l.st_mtime, tz=datetime.timezone.utc),
+            fuso_local,
+        ).strftime("%d/%m/%Y %H:%M")
+
     try:
         bruto, st = _ler_bytes_seguro(alvo, max_entrada)
     except FileNotFoundError:
         raise ErroAgenda(
-            f"arquivo não encontrado: {alvo_seguro}. A agenda anterior foi mantida."
+            _erro_com_arquivo(f"arquivo não encontrado: {alvo_seguro}.", nome_exibicao, data_arq_str)
         ) from None
     except OSError as e:
         if e.errno == errno.ELOOP:
-            raise ErroAgenda(
-                "não é permitido ler a agenda de um link simbólico. A agenda anterior foi mantida."
-            ) from None
-        if e.errno == errno.EFBIG:
-            raise ErroAgenda(
-                "o arquivo informado excede o limite de 50 MiB. A agenda anterior foi mantida."
-            ) from None
-        if e.errno == errno.EINVAL:
-            raise ErroAgenda(
-                "o caminho informado não é um arquivo regular. A agenda anterior foi mantida."
-            ) from None
-        raise ErroAgenda(
-            f"não consegui ler o arquivo {alvo_seguro}: {e.strerror or e}. A agenda anterior foi mantida."
-        ) from None
+            motivo = "não é permitido ler a agenda de um link simbólico."
+        elif e.errno == errno.EFBIG:
+            motivo = "o arquivo informado excede o limite de 50 MiB."
+        elif e.errno == errno.EINVAL:
+            motivo = "o caminho informado não é um arquivo regular."
+        else:
+            motivo = f"não consegui ler o arquivo {alvo_seguro}: {e.strerror or e}."
+        raise ErroAgenda(_erro_com_arquivo(motivo, nome_exibicao, data_arq_str)) from None
 
-    nome_exibicao = sanitizar_texto_evento(os.path.basename(alvo), limite=120) or "arquivo"
     data_arq_dt = _para_fuso_local(
         datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.timezone.utc),
         fuso_local,
@@ -1939,65 +1964,64 @@ def atualizar_agenda(
     data_arq_str = data_arq_dt.strftime("%d/%m/%Y %H:%M")
     sha256_atual = hashlib.sha256(bruto).hexdigest()
 
-    # Confere se o arquivo é o mesmo da última atualização válida antes de processar.
-    if os.path.lexists(AGENDA_FILE):
-        try:
+    try:
+        # Confere se o arquivo é o mesmo da última atualização válida antes de processar.
+        if os.path.lexists(AGENDA_FILE):
             with trava_agenda():
                 agenda_atual = _carregar_agenda_travado(avisar_ilegivel=False)
-        except (ErroEventos, OSError) as e:
-            raise ErroAgenda(_garantir_aviso_mantida(e)) from None
-        if agenda_atual.get("sha256") and agenda_atual["sha256"] == sha256_atual:
-            msg = (
-                f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
-                "A agenda já está atualizada com este mesmo arquivo; "
-                "talvez falte baixar a agenda de novo."
-            )
-            return {
-                "arquivo": nome_exibicao,
-                "data_arquivo": data_arq_str,
-                "mesmo_arquivo": True,
-                "eventos_lidos": 0,
-                "registros_futuros": 0,
-                "ignorados": 0,
-                "atualizado_em": agenda_atual.get("atualizado_em"),
-                "eventos": agenda_atual.get("eventos", {}),
-                "mensagem": msg,
-            }
+            if agenda_atual.get("sha256") and agenda_atual["sha256"] == sha256_atual:
+                msg = (
+                    f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
+                    "A agenda já está atualizada com este mesmo arquivo; "
+                    "talvez falte baixar a agenda de novo."
+                )
+                return {
+                    "arquivo": nome_exibicao,
+                    "data_arquivo": data_arq_str,
+                    "mesmo_arquivo": True,
+                    "eventos_lidos": 0,
+                    "registros_futuros": 0,
+                    "ignorados": 0,
+                    "atualizado_em": agenda_atual.get("atualizado_em"),
+                    "eventos": agenda_atual.get("eventos", {}),
+                    "mensagem": msg,
+                }
 
-    eventos_ordenados, total_eventos_lidos, total_ignorados = _expandir_arquivo_agenda_com_prazo(
-        os.path.basename(alvo),
-        bruto,
-        hoje_ref,
-        fuso,
-        max_entrada=max_entrada,
-        max_descompactado=max_descompactado,
-        max_arquivos_ics=max_arquivos_ics,
-        max_entradas_zip=max_entradas_zip,
-        max_eventos_ics=max_eventos_ics,
-        max_registros=max_registros,
-        timeout=timeout,
-    )
-
-    hoje_str = hoje_ref.strftime("%Y-%m-%d")
-    registros_futuros = sum(
-        len(lista) for dia, lista in eventos_ordenados.items() if dia >= hoje_str
-    )
-
-    agora = _agora_local(fuso_local).replace(microsecond=0)
-    if hoje is not None:
-        agora = _em_fuso_local(
-            datetime.datetime(
-                hoje_ref.year, hoje_ref.month, hoje_ref.day,
-                agora.hour, agora.minute, agora.second,
-            ),
-            fuso_local,
+        eventos_ordenados, total_eventos_lidos, total_ignorados = _expandir_arquivo_agenda_com_prazo(
+            os.path.basename(alvo),
+            bruto,
+            hoje_ref,
+            fuso,
+            max_entrada=max_entrada,
+            max_descompactado=max_descompactado,
+            max_arquivos_ics=max_arquivos_ics,
+            max_entradas_zip=max_entradas_zip,
+            max_eventos_ics=max_eventos_ics,
+            max_registros=max_registros,
+            timeout=timeout,
         )
-    atualizado_em = agora.isoformat()
 
-    try:
+        hoje_str = hoje_ref.strftime("%Y-%m-%d")
+        registros_futuros = sum(
+            len(lista) for dia, lista in eventos_ordenados.items() if dia >= hoje_str
+        )
+
+        agora = _agora_local(fuso_local).replace(microsecond=0)
+        if hoje is not None:
+            agora = _em_fuso_local(
+                datetime.datetime(
+                    hoje_ref.year, hoje_ref.month, hoje_ref.day,
+                    agora.hour, agora.minute, agora.second,
+                ),
+                fuso_local,
+            )
+        atualizado_em = agora.isoformat()
+
         salvar_agenda(eventos_ordenados, atualizado_em=atualizado_em, sha256=sha256_atual)
+    except ErroAgenda as e:
+        raise ErroAgenda(_erro_com_arquivo(e, nome_exibicao, data_arq_str)) from None
     except (ErroEventos, OSError) as e:
-        raise ErroAgenda(_garantir_aviso_mantida(e)) from None
+        raise ErroAgenda(_erro_com_arquivo(e, nome_exibicao, data_arq_str)) from None
 
     msg = (
         f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
