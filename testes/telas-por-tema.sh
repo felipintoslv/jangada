@@ -875,28 +875,35 @@ for ultimo; do :; done
         self.assertNotIn('jangada-sddm aplicar', r.stderr)
 
     def test_tema_novo_so_por_dados_entra_no_ciclo_bloqueio_e_login(self):
-        # Acrescenta "oceano" só por paleta, imagens e linha em temas.json, sem tocar em código.
-        base_pal = json.loads((self.repo / f"default/paletas/{self.temas[0]['slug']}.json").read_text(encoding='utf-8'))
-        base_pal['nome'] = 'oceano'
-        base_pal['dark']['primary'] = '#66d9ef'
-        (self.repo / 'default/paletas/oceano.json').write_text(json.dumps(base_pal, indent=2), encoding='utf-8')
-        for nome_img in ('mar.png', 'abismo.jpg', 'farol.webp'):
-            png(self.repo / 'temas/papeis-de-parede/oceano' / nome_img, cor=(20, 90, 140))
-
+        # Escolhe um slug ausente da tabela para não colidir com temas reais futuros.
         tabela = self.repo / 'temas/temas.json'
         dados = json.loads(tabela.read_text(encoding='utf-8'))
+        existentes = {t['slug'] for t in dados}
+        slug_novo = 'tema-de-ensaio'
+        n = 2
+        while slug_novo in existentes:
+            slug_novo = f'tema-de-ensaio-{n}'
+            n += 1
+
+        base_pal = json.loads((self.repo / f"default/paletas/{self.temas[0]['slug']}.json").read_text(encoding='utf-8'))
+        base_pal['nome'] = slug_novo
+        base_pal['dark']['primary'] = '#66d9ef'
+        (self.repo / f'default/paletas/{slug_novo}.json').write_text(json.dumps(base_pal, indent=2), encoding='utf-8')
+        for nome_img in ('mar.png', 'abismo.jpg', 'farol.webp'):
+            png(self.repo / 'temas/papeis-de-parede' / slug_novo / nome_img, cor=(20, 90, 140))
+
         dados.append({
-            'slug': 'oceano',
-            'nome': 'Oceano',
-            'papel': 'oceano/mar.png',
-            'bloqueio': 'oceano/abismo.jpg',
-            'login': 'oceano/farol.webp',
+            'slug': slug_novo,
+            'nome': 'Tema de Ensaio',
+            'papel': f'{slug_novo}/mar.png',
+            'bloqueio': f'{slug_novo}/abismo.jpg',
+            'login': f'{slug_novo}/farol.webp',
             'brilho_bloqueio': 0.7,
         })
         tabela.write_text(json.dumps(dados, indent=2), encoding='utf-8')
 
         self.instalar_sddm()
-        self.assertTrue((self.sddm_dir / 'fundos/oceano.webp').is_file())
+        self.assertTrue((self.sddm_dir / f'fundos/{slug_novo}.webp').is_file())
 
         # Percorre todos os temas da tabela (incluindo o novo) no ciclo.
         for esperado in [t['slug'] for t in dados]:
@@ -906,10 +913,10 @@ for ultimo; do :; done
             self.assertEqual(estado['atual'], esperado)
 
         blocos = self.blocos_papeis()
-        self.assertEqual(blocos['DP-1']['path'], str(self.repo / 'temas/papeis-de-parede/oceano/abismo.jpg'))
+        self.assertEqual(blocos['DP-1']['path'], str(self.repo / f'temas/papeis-de-parede/{slug_novo}/abismo.jpg'))
         self.assertEqual(blocos['DP-1'].get('brightness'), '0.7')
         kv = self.parse_kv(self.ler_sddm_conf())
-        self.assertEqual(kv['fundo'], 'fundos/oceano.webp')
+        self.assertEqual(kv['fundo'], f'fundos/{slug_novo}.webp')
         self.assertEqual(kv['cor_destaque'].lower(), '#66d9ef')
 
     def test_main_qml_valida_fundo_ajuste_e_tamanho(self):
