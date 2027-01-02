@@ -248,6 +248,7 @@ class TestePerfil(unittest.TestCase):
                 f'JANGADA_PROJETOS={self.casa_a}/ProjetosA\n'
                 f'JANGADA_REPO={self.casa_a}/repoA\n'
                 f'JANGADA_WORKTREES={self.casa_a}/wtA\n'
+                f'JANGADA_PAPEL_BLOQUEIO={self.casa_a}/Imagens/bloq-a.png\n'
                 f'JANGADA_ISOLAR_ESCRITA={self.casa_a}/dadosA\n'
                 f'JANGADA_PAPEL={papel}\n'
             ),
@@ -376,10 +377,12 @@ class TestePerfil(unittest.TestCase):
         conf_b = cfg_b / 'jangada.conf'
         conf_b.write_text(
             f'JANGADA_VIDRO_ALPHA=0.90\n'
+            f'JANGADA_PERFIL_PASTA={self.casa_b}/DriveB/Jangada-perfil\n'
             f'JANGADA_GPU=/dev/dri/by-path/pci-maquina-b\n'
             f'JANGADA_PROJETOS={self.casa_b}/ProjetosB\n'
             f'JANGADA_REPO={self.casa_b}/repoB\n'
             f'JANGADA_WORKTREES={self.casa_b}/wtB\n'
+            f'JANGADA_PAPEL_BLOQUEIO={self.casa_b}/Imagens/bloq-b.png\n'
             f'JANGADA_ISOLAR_ESCRITA={self.casa_b}/dadosB\n'
             f'JANGADA_ISOLAR_CASA=minima\n',
             encoding='utf-8',
@@ -411,6 +414,8 @@ class TestePerfil(unittest.TestCase):
         self.assertIn('alacritty/alacritty.toml', saida)
         self.assertIn('starship.toml', saida)
         self.assertIn('JANGADA_GPU: local=/dev/dri/by-path/pci-maquina-b', saida)
+        self.assertIn('JANGADA_PAPEL_BLOQUEIO:', saida)
+        self.assertIn('JANGADA_PERFIL_PASTA:', saida)
         # Orienta a rodar jangada-tema --aplicar-papel quando há papel.
         self.assertIn('jangada-tema --aplicar-papel', saida)
         # Ordem do resumo/escrita: imagem primeiro, jangada.conf por último.
@@ -429,10 +434,12 @@ class TestePerfil(unittest.TestCase):
         self.assertEqual(papel_b.read_bytes(), img_bytes)
         conf_b_txt = conf_b.read_text(encoding='utf-8')
         self.assertIn('JANGADA_VIDRO_ALPHA=0.75', conf_b_txt)
+        self.assertIn(f'JANGADA_PERFIL_PASTA={self.casa_b}/DriveB/Jangada-perfil', conf_b_txt)
         self.assertIn('JANGADA_GPU=/dev/dri/by-path/pci-maquina-b', conf_b_txt)
         self.assertIn(f'JANGADA_PROJETOS={self.casa_b}/ProjetosB', conf_b_txt)
         self.assertIn(f'JANGADA_REPO={self.casa_b}/repoB', conf_b_txt)
         self.assertIn(f'JANGADA_WORKTREES={self.casa_b}/wtB', conf_b_txt)
+        self.assertIn(f'JANGADA_PAPEL_BLOQUEIO={self.casa_b}/Imagens/bloq-b.png', conf_b_txt)
         self.assertIn(f'JANGADA_ISOLAR_ESCRITA={self.casa_b}/dadosB', conf_b_txt)
         self.assertIn('JANGADA_ISOLAR_CASA=minima', conf_b_txt)
         self.assertIn(f'JANGADA_PAPEL={papel_b}', conf_b_txt)
@@ -546,6 +553,7 @@ class TestePerfil(unittest.TestCase):
         val_senha = 'Minha' + 'Falsa' + '99'
         val_api = 'valor_' + 'falso_' + '12345'
         val_url = 'Falsa$' + '987654'
+        val_auth = 'cred_' + 'cabecalho_' + '987'
         casos_segredo = [
             ('pem', f'linha1\n{cab_rsa}\nMIIEow\n', 2, 'MIIEow'),
             ('pem-comentada', f'# {cab_ssh}\n# b3BlbnNzaA\n', 1, 'b3BlbnNzaA'),
@@ -554,6 +562,15 @@ class TestePerfil(unittest.TestCase):
             ('token-comentado', f'ok\n-- {tok_gh}\n', 2, tok_gh[:10]),
             ('atribuicao-senha', 'x=1\n' + 'sen' + f'ha="{val_senha}"\n', 2, val_senha),
             ('atribuicao-api-key', 'export MY_' + 'API_' + f'KEY={val_api}\n', 1, val_api),
+            ('atribuicao-db-pass', 'export DB_' + 'PASS=' + f'{val_api}\n', 1, val_api),
+            ('atribuicao-mysql-pwd', 'export MYSQL_' + 'PWD="' + f'{val_api}"\n', 1, val_api),
+            ('atribuicao-passwd', 'pass' + f'wd = "{val_api}"\n', 1, val_api),
+            ('exp-padrao-dois-pontos-menos', 'export MY_' + 'TOK' + f'EN=${{OUTRA:-{val_api}}}\n', 1, val_api),
+            ('exp-padrao-menos-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA-{val_api}}}"\n', 1, val_api),
+            ('exp-padrao-dois-pontos-igual', 'export MY_' + 'TOK' + f'EN=${{OUTRA:={val_api}}}\n', 1, val_api),
+            ('exp-padrao-igual-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA={val_api}}}"\n', 1, val_api),
+            ('auth-bearer', 'curl -H "Author' + 'ization: Bea' + f'rer {val_auth}"\n', 1, val_auth),
+            ('auth-basic-min', 'author' + 'ization: ba' + f'sic {val_auth}\n', 1, val_auth),
             ('url-senha-cifrao', 'url = "https://' + f'user:{val_url}@exemplo.invalid"\n', 1, val_url),
         ]
         for nome, conteudo, linha_esp, trecho_sigiloso in casos_segredo:
@@ -565,7 +582,8 @@ class TestePerfil(unittest.TestCase):
                 self.assertNotIn(trecho_sigiloso, r_seg.stderr)
                 self.assertNotIn(trecho_sigiloso, r_seg.stdout)
 
-        # 6. Falsos positivos permitidos: atribuição comentada, vazia, curta e referência a variável;
+        # 6. Falsos positivos permitidos: atribuição comentada, vazia, curta, referências,
+        # Authorization com variável e nomes como PWD/OLDPWD/blur_passes/compass/passthrough;
         # também aviso se caminho da casa sobrar como componente inteiro (ex.: prefixado).
         arq.write_text(
             '# pass' + 'word = valor_' + 'comentado_123456\n'
@@ -575,13 +593,23 @@ class TestePerfil(unittest.TestCase):
             'tok' + 'en = "curto7"\n'
             'export GITHUB_' + 'TOKEN=$OUTRO_REF\n'
             'export SEC' + 'RET_KEY="${MINHA_VAR:-}"\n'
+            'export SEC' + 'RET_KEY=${MINHA_VAR:-$OUTRA_REF}\n'
+            'export SEC' + 'RET_KEY="${MINHA_VAR:-${OUTRA_REF:-}}"\n'
+            'export SEC' + 'RET_KEY=${MINHA_VAR-curto}\n'
+            'curl -H "Author' + 'ization: Bea' + 'rer $MEU_REF"\n'
+            'curl -H "Author' + 'ization: Ba' + 'sic ${MEU_REF}"\n'
+            'PWD=/caminho/qualquer/muito/longo\n'
+            'OLDPWD=/caminho/anterior/muito/longo\n'
+            'blur_passes = 1234567890\n'
+            'compass = "direcao_norte_longa"\n'
+            'passthrough = "modo_direto_longo"\n'
             'local pass' + 'word = os.getenv("SENHA")\n'
             f'backup = "/mnt/copia{self.casa_a}/resto"\n',
             encoding='utf-8',
         )
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
-        self.assertIn('alacritty.toml:9', r_ok.stderr)
+        self.assertIn('alacritty.toml:19', r_ok.stderr)
 
         # 7. Limite de 5 MiB em texto; 600 cópias ignoradas não contam no limite de 500 itens;
         # 501 arquivos válidos excedem o limite.
@@ -868,16 +896,11 @@ class TestePerfil(unittest.TestCase):
             '{"v": 1}\n',
         )
 
-        # 2. Falha no meio da publicação da importação:
-        # Ordem é: 1º imagem (papeis/topo.png), 2º fichas.json (falha), 3º jangada.conf (não tocado).
-        (self.casa_b / '.config/jangada/papeis/topo.png').unlink()
-        (self.casa_b / '.config/jangada/fichas.json').write_text('{"v": "antes-1"}\n', encoding='utf-8')
-        (self.casa_b / '.config/jangada/jangada.conf').write_text('JANGADA_VIDRO=0\n', encoding='utf-8')
-        for bak in list((self.casa_b / '.config/jangada').glob('*.bak')):
-            bak.unlink()
-
+        # 2. Falha real no meio da exportação (2º os.replace levanta OSError).
         codigo_py = (self.repo / 'bin/jangada-perfil').read_text(encoding='utf-8').split("3<<'PY'\n", 1)[1]
         codigo_py = codigo_py.rsplit('\nPY', 1)[0]
+        arq_codigo = self.raiz / 'miolo.py'
+        arq_codigo.write_text(codigo_py, encoding='utf-8')
 
         driver = self.raiz / 'simular_falha_meio.py'
         driver.write_text(
@@ -886,19 +909,146 @@ class TestePerfil(unittest.TestCase):
             'sys.modules[mod.__name__] = mod\n'
             'codigo = open(sys.argv[1], encoding="utf-8").read()\n'
             'exec(compile(codigo, sys.argv[1], "exec"), mod.__dict__)\n'
+            'modo = os.environ.get("MODO_FALHA", "oserror")\n'
             'orig_replace = os.replace\n'
             'chamadas = {"n": 0}\n'
             'def replace_falha_segundo(src, dst):\n'
             '    chamadas["n"] += 1\n'
             '    if chamadas["n"] == 2:\n'
+            '        if modo == "sigint":\n'
+            '            raise KeyboardInterrupt()\n'
             '        raise OSError("falha simulada no disco")\n'
             '    return orig_replace(src, dst)\n'
             'mod.os.replace = replace_falha_segundo\n'
-            'sys.exit(mod.main(sys.argv[2:]))\n',
+            'sys.exit(mod.executar_cli(sys.argv[2:]))\n',
             encoding='utf-8',
         )
-        arq_codigo = self.raiz / 'miolo.py'
-        arq_codigo.write_text(codigo_py, encoding='utf-8')
+
+        # Limpa a pasta incompleta manual anterior e cria falha real na exportação.
+        shutil.rmtree(incompleta)
+        (cfg_a / 'fichas.json').write_text('{"v": 2}\n', encoding='utf-8')
+        subs_antes = set(p.name for p in self.pasta_perfil.iterdir() if p.is_dir())
+        cmd_exp_f = self.comando_exec([
+            str(self.falsos / 'python3'),
+            '-I',
+            str(driver),
+            str(arq_codigo),
+            'exportar',
+            str(self.pasta_perfil),
+        ])
+        r_exp_f = subprocess.run(
+            cmd_exp_f,
+            env=self.env_casa(self.casa_a),
+            cwd=self.raiz,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertNotEqual(r_exp_f.returncode, 0)
+        self.assertNotIn('Traceback', r_exp_f.stderr + r_exp_f.stdout)
+        self.assertIn('subpasta incompleta', r_exp_f.stderr)
+        self.assertIn('exportações anteriores não mudaram', r_exp_f.stderr)
+        subs_depois = set(p.name for p in self.pasta_perfil.iterdir() if p.is_dir())
+        novas = subs_depois - subs_antes
+        self.assertEqual(len(novas), 1)
+        sub_nova = self.pasta_perfil / next(iter(novas))
+        self.assertFalse((sub_nova / 'manifesto.json').exists())
+        self.assertFalse(list(sub_nova.rglob('*.tmp')))
+
+        # KeyboardInterrupt na exportação: saída 130, sem Traceback, subpasta incompleta.
+        r_exp_int = subprocess.run(
+            cmd_exp_f,
+            env=self.env_casa(self.casa_a, {'MODO_FALHA': 'sigint'}),
+            cwd=self.raiz,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(r_exp_int.returncode, 130)
+        self.assertNotIn('Traceback', r_exp_int.stderr + r_exp_int.stdout)
+        self.assertIn('subpasta incompleta', r_exp_int.stderr)
+
+        # Importação seguinte usa a exportação completa anterior (v: 1), não a incompleta (v: 2).
+        (self.casa_b / '.config/jangada/fichas.json').write_text('{"v": 0}\n', encoding='utf-8')
+        rc_ant, out_ant = self.rodar_pty(self.casa_b, 'importar', str(self.pasta_perfil), resposta='s\n')
+        self.assertEqual(rc_ant, 0, out_ant)
+        self.assertIn('incompleta ignorada', out_ant)
+        self.assertEqual(
+            (self.casa_b / '.config/jangada/fichas.json').read_text(encoding='utf-8'),
+            '{"v": 1}\n',
+        )
+
+        # 3. Falha na segunda cópia de segurança: nenhum destino alterado e lista a primeira cópia.
+        (self.casa_b / '.config/jangada/fichas.json').write_text('{"v": "antes-bak"}\n', encoding='utf-8')
+        (self.casa_b / '.config/jangada/jangada.conf').write_text('JANGADA_VIDRO=0\n', encoding='utf-8')
+        for bak in list((self.casa_b / '.config/jangada').glob('*.bak')):
+            bak.unlink()
+        cp_real = shutil.which('cp')
+        self.assertIsNotNone(cp_real)
+        falsos_bak = self.raiz / 'falsos-bak'
+        falsos_bak.mkdir()
+        for item in self.falsos.iterdir():
+            if item.name != 'cp':
+                (falsos_bak / item.name).symlink_to(item.resolve())
+        contador_cp = self.raiz / 'cp-count'
+        cp_falso = falsos_bak / 'cp'
+        cp_falso.write_text(
+            f'#!/bin/sh\n'
+            f'n=0\n'
+            f'[ -f "{contador_cp}" ] && n="$(cat "{contador_cp}")"\n'
+            f'n=$((n + 1))\n'
+            f'printf "%s" "$n" >"{contador_cp}"\n'
+            f'if [ "$n" -eq 2 ]; then echo "cp falhou no teste" >&2; exit 1; fi\n'
+            f'exec "{cp_real}" "$@"\n',
+            encoding='utf-8',
+        )
+        cp_falso.chmod(0o755)
+        env_bak = self.env_casa(self.casa_b)
+        env_bak['PATH'] = str(falsos_bak)
+        mestre_b, escravo_b = pty.openpty()
+        cmd_bak = self.comando_exec([str(self.repo / 'bin/jangada-perfil'), 'importar', str(self.pasta_perfil)])
+        proc_b = subprocess.Popen(
+            cmd_bak,
+            env=env_bak,
+            cwd=self.raiz,
+            stdin=escravo_b,
+            stdout=escravo_b,
+            stderr=escravo_b,
+            close_fds=True,
+        )
+        os.close(escravo_b)
+        try:
+            out_bak = bytearray(ler_ate(mestre_b, b'[s/N] ', timeout=15.0))
+            os.write(mestre_b, b's\n')
+            out_bak.extend(ler_ate(mestre_b, None, timeout=15.0))
+            rc_bak = proc_b.wait(timeout=15)
+        finally:
+            try:
+                os.close(mestre_b)
+            except OSError:
+                pass
+        txt_bak = out_bak.decode('utf-8', errors='replace')
+        self.assertNotEqual(rc_bak, 0, txt_bak)
+        self.assertNotIn('Traceback', txt_bak)
+        self.assertIn('nenhum destino foi alterado', txt_bak)
+        self.assertIn('cópias de segurança já feitas', txt_bak)
+        self.assertIn('fichas.json', txt_bak)
+        self.assertEqual(
+            (self.casa_b / '.config/jangada/fichas.json').read_text(encoding='utf-8'),
+            '{"v": "antes-bak"}\n',
+        )
+        self.assertEqual(
+            (self.casa_b / '.config/jangada/jangada.conf').read_text(encoding='utf-8'),
+            'JANGADA_VIDRO=0\n',
+        )
+
+        # 4. Falha no meio da publicação da importação:
+        # Ordem é: 1º imagem (papeis/topo.png), 2º fichas.json (falha), 3º jangada.conf (não tocado).
+        (self.casa_b / '.config/jangada/papeis/topo.png').unlink()
+        (self.casa_b / '.config/jangada/fichas.json').write_text('{"v": "antes-1"}\n', encoding='utf-8')
+        (self.casa_b / '.config/jangada/jangada.conf').write_text('JANGADA_VIDRO=0\n', encoding='utf-8')
+        for bak in list((self.casa_b / '.config/jangada').glob('*.bak')):
+            bak.unlink()
 
         env_b = self.env_casa(self.casa_b)
         mestre, escravo = pty.openpty()
@@ -950,6 +1100,96 @@ class TestePerfil(unittest.TestCase):
         # Ambas as cópias de segurança já haviam sido criadas antes da primeira escrita.
         self.assertTrue(list((self.casa_b / '.config/jangada').glob('fichas.json.jangada-*.bak')))
         self.assertTrue(list((self.casa_b / '.config/jangada').glob('jangada.conf.jangada-*.bak')))
+
+    def test_perfil_sem_imagem_local_nao_utf8_e_zshrc_sem_fim(self) -> None:
+        # 1. Perfil sem imagem (imagem ausente na origem e chave vazia na origem).
+        for cenario, linha_papel in (
+            ('imagem-ausente', f'JANGADA_PAPEL={self.casa_a}/Imagens/nao-existe.png\n'),
+            ('chave-vazia', 'JANGADA_PAPEL=\n'),
+        ):
+            with self.subTest(papel_nulo=cenario):
+                pasta_p = self.drive_pai / f'PerfilSemImg-{cenario}'
+                cfg_a = self.casa_a / '.config/jangada'
+                cfg_a.mkdir(parents=True, exist_ok=True)
+                (cfg_a / 'jangada.conf').write_text(
+                    'JANGADA_VIDRO_ALPHA=0.80\n' + linha_papel, encoding='utf-8'
+                )
+                r_exp = self.rodar(self.casa_a, 'exportar', str(pasta_p))
+                self.assertEqual(r_exp.returncode, 0, r_exp.stdout + r_exp.stderr)
+                sub = next(p for p in pasta_p.iterdir() if p.is_dir())
+                man = json.loads((sub / 'manifesto.json').read_text(encoding='utf-8'))
+                self.assertIsNone(man['papel'])
+
+                # Destino COM JANGADA_PAPEL local: mantém a linha local.
+                casa_com = self.raiz / f'com-{cenario}'
+                cfg_com = casa_com / '.config/jangada'
+                cfg_com.mkdir(parents=True)
+                (cfg_com / 'jangada.conf').write_text(
+                    f'JANGADA_VIDRO_ALPHA=0.90\nJANGADA_PAPEL={casa_com}/meu-papel.png\n',
+                    encoding='utf-8',
+                )
+                rc1, out1 = self.rodar_pty(casa_com, 'importar', str(pasta_p), resposta='s\n')
+                self.assertEqual(rc1, 0, out1)
+                self.assertIn(
+                    f'JANGADA_PAPEL={casa_com}/meu-papel.png',
+                    (cfg_com / 'jangada.conf').read_text(encoding='utf-8'),
+                )
+
+                # Destino SEM linha JANGADA_PAPEL local: grava chave vazia.
+                casa_sem = self.raiz / f'sem-{cenario}'
+                casa_sem.mkdir()
+                rc2, out2 = self.rodar_pty(casa_sem, 'importar', str(pasta_p), resposta='s\n')
+                self.assertEqual(rc2, 0, out2)
+                linhas_sem = (casa_sem / '.config/jangada/jangada.conf').read_text(encoding='utf-8').splitlines()
+                self.assertIn('JANGADA_PAPEL=', linhas_sem)
+
+        # 2. Arquivo local fora de UTF-8 (.zshrc e jangada.conf) recusado sem alterar nada.
+        pasta_utf = self.drive_pai / 'PerfilUtfLocal'
+        cfg_a = self.casa_a / '.config/jangada'
+        (cfg_a / 'jangada.conf').write_text('JANGADA_VIDRO=1\n', encoding='utf-8')
+        (self.casa_a / '.zshrc').write_text('export OK=1\n', encoding='utf-8')
+        r_e = self.rodar(self.casa_a, 'exportar', str(pasta_utf))
+        self.assertEqual(r_e.returncode, 0, r_e.stdout + r_e.stderr)
+
+        casa_u1 = self.raiz / 'utf-conf'
+        (casa_u1 / '.config/jangada').mkdir(parents=True)
+        (casa_u1 / '.config/jangada/jangada.conf').write_bytes(b'JANGADA_GPU=\xff\xfe\n')
+        r_u1 = self.rodar(casa_u1, 'importar', str(pasta_utf))
+        self.assertNotEqual(r_u1.returncode, 0)
+        self.assertIn('UTF-8', r_u1.stderr)
+        self.assertIn('jangada.conf', r_u1.stderr)
+        self.assertFalse((casa_u1 / '.zshrc').exists())
+
+        casa_u2 = self.raiz / 'utf-zsh'
+        casa_u2.mkdir()
+        (casa_u2 / '.zshrc').write_bytes(b'export X=\xff\xfe\n')
+        r_u2 = self.rodar(casa_u2, 'importar', str(pasta_utf))
+        self.assertNotEqual(r_u2.returncode, 0)
+        self.assertIn('UTF-8', r_u2.stderr)
+        self.assertIn('.zshrc', r_u2.stderr)
+        self.assertFalse((casa_u2 / '.config/jangada/jangada.conf').exists())
+
+        # 3. .zshrc com "# >>> jangada >>>" sem fim correspondente (no local e no perfil).
+        casa_z1 = self.raiz / 'zsh-local-sem-fim'
+        casa_z1.mkdir()
+        (casa_z1 / '.zshrc').write_text('# >>> jangada >>>\nexport JANGADA_PATH="/opt/x"\n', encoding='utf-8')
+        r_z1 = self.rodar(casa_z1, 'importar', str(pasta_utf))
+        self.assertNotEqual(r_z1.returncode, 0)
+        self.assertIn('sem marca de fim', r_z1.stderr)
+        self.assertIn('# >>> jangada >>>', (casa_z1 / '.zshrc').read_text(encoding='utf-8'))
+        self.assertFalse((casa_z1 / '.config/jangada/jangada.conf').exists())
+
+        pasta_z2 = self.drive_pai / 'PerfilZshSemFim'
+        (self.casa_a / '.zshrc').write_text('# >>> jangada >>>\nexport JANGADA_PATH="/opt/y"\n', encoding='utf-8')
+        r_ez = self.rodar(self.casa_a, 'exportar', str(pasta_z2))
+        self.assertEqual(r_ez.returncode, 0, r_ez.stdout + r_ez.stderr)
+        casa_z2 = self.raiz / 'zsh-perfil-sem-fim'
+        casa_z2.mkdir()
+        (casa_z2 / '.zshrc').write_text('export LOCAL=1\n', encoding='utf-8')
+        r_z2 = self.rodar(casa_z2, 'importar', str(pasta_z2))
+        self.assertNotEqual(r_z2.returncode, 0)
+        self.assertIn('sem marca de fim', r_z2.stderr)
+        self.assertEqual((casa_z2 / '.zshrc').read_text(encoding='utf-8'), 'export LOCAL=1\n')
 
 
 unittest.main(verbosity=2)
