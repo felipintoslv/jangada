@@ -93,21 +93,31 @@ linha, para evitar execução parcial se o download for interrompido. O que ele
 faz em cada etapa:
 
 1. Confere Arch Linux, usuário comum, `sudo`, rede (`git ls-remote`) e instala
-   `git` e `base-devel` se faltarem. Sem `paru` nem `yay`, oferece compilar o
-   `yay` do AUR mediante confirmação.
+   `git`, `base-devel`, `python` e `jq` se faltarem (conferidos com
+   `pacman -T`). Sem `paru` nem `yay`, oferece compilar o `yay` do AUR mediante
+   confirmação.
 2. Clona Core (`~/.local/share/jangada-core`) e Shell (`~/.local/share/jangada`)
    quando ausentes, via pasta temporária ao lado do destino e `mv -T`. No
    primeiro clone não há conferência de assinatura: o script confia no HTTPS do
    GitHub. Quando os clones já existem, valida o remoto `origin` e a árvore
-   limpa, chama o atualizador existente (`bin/jangada-update` com ambos os
-   clones e `~/.local/share/jangada/bin` no `PATH`, `bin/jangada-update --so-core`
-   só com o Core, ou `bin/jangada-sistema-update` só com o Shell) sem fazer
-   merge nem reset, e confere o `HEAD` contra o upstream local e contra
-   `git ls-remote` na origem, parando com erro se o código continuar atrás ou a
-   origem não responder. Depois do atualizador do sistema, se `checkupdates`
-   existir e ainda apontar pacotes pendentes (por exemplo, se a atualização do
-   Hyprland foi cancelada), registra a pendência e oferece `sudo pacman -Syu`
-   antes do lote oficial.
+   limpa, sem fazer merge nem reset. Antes de atualizar o Shell, verifica em
+   `~/.local/state/jangada/migracoes` se já existe marca de alguma migração de
+   `~/.local/share/jangada/migrations/` (marcas gravadas só pelo Core na mesma
+   pasta não contam): com marca, chama o atualizador completo
+   (`bin/jangada-update` com ambos os clones e `~/.local/share/jangada/bin` no
+   `PATH`, ou `bin/jangada-sistema-update` só com o Shell); sem marca (execução
+   anterior interrompida antes da etapa 90 do `install.sh` do Shell), atualiza
+   apenas o código (`bin/jangada-update --so-core` quando o Core está presente e
+   `bin/jangada-sistema-update --somente-codigo` no Shell) e mantém a oferta de
+   `sudo pacman -Syu` antes dos pacotes; com só o Core presente, chama
+   `bin/jangada-update --so-core` e clona o Shell. Em todos os casos, confere o
+   `HEAD` contra o upstream local e contra `git ls-remote` na origem, parando
+   com erro se o código continuar atrás, a origem não responder ou
+   `--somente-codigo` recusar por sessão de agente ou processo ativo. Depois do
+   atualizador completo do sistema, se `checkupdates` existir e apontar pacotes
+   pendentes (por exemplo, se a atualização do Hyprland foi cancelada), oferece
+   `sudo pacman -Syu` antes do lote oficial e só registra pendência se ele for
+   recusado.
 3. Carrega `install/lib.sh` em subshell e instala os programas pessoais de
    `install/pacotes/pessoal-essenciais.txt`, `pessoal-trabalho.txt` e
    `pessoal-midia.txt` (listas que o `install.sh` comum não instala e sem
