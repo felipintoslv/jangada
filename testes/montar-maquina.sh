@@ -836,6 +836,73 @@ conferir "caminho relativo com espaço chega absoluto ao jangada-perfil com tty 
   grep -qxF "jangada-perfil argc=2 a1=[importar] a2=[$esperado_perfil] tty=tty jvars=[]" "$REGISTRO"
 conferir "execução sem pendências anuncia concluído sem pendências" grep -q 'concluído sem pendências' "$SAIDA"
 
+echo "== 15. --simular em clone antigo (sem listas pessoais/lib/install.sh) e pendência do install.sh 50"
+remoto_antigo="$tmp/remoto-shell-antigo"
+mkdir -p "$remoto_antigo/bin" "$remoto_antigo/install"
+cp "$remoto_shell/bin/jangada-sistema-update" "$remoto_antigo/bin/"
+cp "$repo/install/lib.sh" "$remoto_antigo/install/lib.sh"
+git_setup "$remoto_antigo" "feat(shell): versão antiga sem listas pessoais nem install.sh"
+
+preparar_ambiente
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_antigo" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+
+# Commit posterior no remoto que traz as listas pessoais e o install.sh.
+mkdir -p "$remoto_antigo/install/pacotes"
+cp "$repo/install/pacotes/pessoal-essenciais.txt" "$remoto_antigo/install/pacotes/"
+cp "$repo/install/pacotes/pessoal-trabalho.txt" "$remoto_antigo/install/pacotes/"
+cp "$repo/install/pacotes/pessoal-midia.txt" "$remoto_antigo/install/pacotes/"
+cp "$remoto_shell/install.sh" "$remoto_antigo/install.sh"
+git_commit "$remoto_antigo" "feat(shell): adiciona listas pessoais e install.sh"
+
+antes_home="$(retrato_arvore "$HOME_T")"
+antes_tmp="$(retrato_arvore "$TMPDIR_SIM")"
+rodar_sem_tty TESTE_REMOTO_SHELL="$remoto_antigo" --simular; rc=$?
+conferir "--simular em clone antigo sem listas pessoais nem install.sh sai com 0 ($rc)" test "$rc" -eq 0
+conferir "--simular avisa que lista pessoal ainda não está no clone antigo" \
+  grep -q 'o clone atual ainda não traz pessoal-essenciais.txt; ela chega com a atualização' "$SAIDA"
+conferir "--simular avisa que install.sh do Shell ainda não está no clone antigo" \
+  grep -q 'o clone atual do Shell ainda não traz install.sh; ele chega com a atualização' "$SAIDA"
+conferir "--simular em clone antigo chega até o resumo final" grep -q 'Etapa 7: resumo final' "$SAIDA"
+conferir "--simular em clone antigo não altera HOME nem TMPDIR" \
+  bash -c '[ "$1" = "$2" ] && [ "$3" = "$4" ]' _ \
+    "$antes_home" "$(retrato_arvore "$HOME_T")" "$antes_tmp" "$(retrato_arvore "$TMPDIR_SIM")"
+conferir "pendência dos clientes de IA instrui rodar install.sh 50 do Core" \
+  bash -c 'grep -q "Instalar claude.*install\.sh 50" "$1" && grep -q "Instalar codex.*install\.sh 50" "$1" && grep -q "Instalar agy.*install\.sh 50" "$1"' _ "$SAIDA"
+
+# Também cobre clone antigo sem install/lib.sh na simulação.
+remoto_sem_lib="$tmp/remoto-shell-sem-lib"
+mkdir -p "$remoto_sem_lib/bin"
+cp "$remoto_shell/bin/jangada-sistema-update" "$remoto_sem_lib/bin/"
+git_setup "$remoto_sem_lib" "feat(shell): versão muito antiga sem lib.sh"
+rm -rf "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_sem_lib" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+rodar_sem_tty TESTE_REMOTO_SHELL="$remoto_sem_lib" --simular; rc=$?
+conferir "--simular em clone antigo sem install/lib.sh sai com 0 ($rc)" test "$rc" -eq 0
+conferir "--simular avisa que install/lib.sh ainda não está no clone" \
+  grep -q 'o clone atual ainda não traz install/lib.sh; ela chega com a atualização' "$SAIDA"
+
+# Fora da simulação, lista ausente após atualização continua falhando com erro.
+remoto_quebrado="$tmp/remoto-shell-sem-lista"
+mkdir -p "$remoto_quebrado/bin" "$remoto_quebrado/install"
+cp "$remoto_shell/bin/jangada-sistema-update" "$remoto_quebrado/bin/"
+cp "$repo/install/lib.sh" "$remoto_quebrado/install/lib.sh"
+cp "$remoto_shell/install.sh" "$remoto_quebrado/install.sh"
+git_setup "$remoto_quebrado" "feat(shell): remoto sem listas pessoais"
+preparar_ambiente
+rodar_pty TESTE_REMOTO_SHELL="$remoto_quebrado" TESTE_RESPOSTA_SYU=n; rc=$?
+conferir "fora da simulação, lista pessoal ausente continua falhando ($rc)" test "$rc" -ne 0
+conferir "fora da simulação explica lista de pacotes ausente" grep -q 'lista de pacotes ausente' "$SAIDA"
+
 if ((falhas)); then
   echo "--- última saída"
   cat "$SAIDA"
