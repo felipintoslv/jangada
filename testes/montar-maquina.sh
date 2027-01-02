@@ -28,21 +28,27 @@ mkdir -p "$util" "$falsos"
 
 for cmd in bash sh env sed awk grep cat cp mv rm mkdir mktemp dirname basename \
   realpath timeout tr head tail wc cut chmod touch ln readlink stat cmp date \
-  sleep kill true false sort find sha256sum xargs; do
+  sleep kill true false sort find sha256sum xargs python3 jq; do
   alvo="$(command -v "$cmd" 2>/dev/null || true)"
   [[ -n "$alvo" ]] && ln -sf "$alvo" "$util/$cmd"
 done
 
 git_real="$(command -v git)"
 python_real="$(command -v python3)"
+shellcheck_real="$(command -v shellcheck 2>/dev/null || true)"
 [[ -n "$git_real" && -n "$python_real" ]] || { echo "git ou python3 ausente"; exit 1; }
 
 # Remotos locais que simulam GitHub (Core, Shell) e AUR (yay).
 remoto_core="$tmp/remoto-core"
 remoto_shell="$tmp/remoto-shell"
 remoto_yay="$tmp/remoto-yay"
-mkdir -p "$remoto_core/bin" "$remoto_shell/bin" "$remoto_shell/install/pacotes" "$remoto_yay"
+mkdir -p "$remoto_core/bin" "$remoto_core/migrations" \
+  "$remoto_shell/bin" "$remoto_shell/migrations" "$remoto_shell/install/pacotes" \
+  "$remoto_yay"
 printf 'pkgname=yay\npkgver=1\n' >"$remoto_yay/PKGBUILD"
+# Migração do Core e migração do Shell (Core grava marcas na mesma pasta de migracoes).
+printf '# migração do Core\n' >"$remoto_core/migrations/202610171200-ligar-hooks-e-skills-do-claude.sh"
+printf '# migração do Shell\n' >"$remoto_shell/migrations/202609211500-hooks-sessao-claude.sh"
 
 cp "$repo/install/lib.sh" "$remoto_shell/install/lib.sh"
 cp "$repo/install/pacotes/pessoal-essenciais.txt" "$remoto_shell/install/pacotes/"
@@ -62,9 +68,10 @@ set -euo pipefail
 $gravar_env_jangada
 printf 'core-install args=[%s] tty=%s jvars=[%s]\n' "\$*" "\$tty_st" "\$jvars" >>"\$REGISTRO"
 if [ "\${JANGADA_SIMULAR:-0}" != "1" ] && [ "\${TESTE_CORE_INSTALL_PARCIAL:-0}" != "1" ]; then
-  mkdir -p "\$HOME/.local/bin"
+  mkdir -p "\$HOME/.local/bin" "\${XDG_STATE_HOME:-\$HOME/.local/state}/jangada/migracoes"
   printf '#!/usr/bin/env bash\n# gerado pelo jangada-core; não edite\nexit 0\n' >"\$HOME/.local/bin/jangada-update"
   chmod +x "\$HOME/.local/bin/jangada-update"
+  : >"\${XDG_STATE_HOME:-\$HOME/.local/state}/jangada/migracoes/202610171200-ligar-hooks-e-skills-do-claude.sh"
 fi
 EOF
 
@@ -76,11 +83,15 @@ zshrc_st="ausente"
 [ -f "\$HOME/.zshrc" ] && zshrc_st="presente"
 printf 'shell-install args=[%s] tty=%s zshrc=%s jvars=[%s]\n' "\$*" "\$tty_st" "\$zshrc_st" "\$jvars" >>"\$REGISTRO"
 if [ "\${JANGADA_SIMULAR:-0}" != "1" ] && [ "\${TESTE_SHELL_INSTALL_PARCIAL:-0}" != "1" ]; then
-  mkdir -p "\${XDG_CONFIG_HOME:-\$HOME/.config}/jangada"
+  mkdir -p "\${XDG_CONFIG_HOME:-\$HOME/.config}/jangada" "\${XDG_STATE_HOME:-\$HOME/.local/state}/jangada/migracoes"
   : >"\${XDG_CONFIG_HOME:-\$HOME/.config}/jangada/jangada.conf"
   if [ -f "\$HOME/.zshrc" ] && ! grep -qF "# >>> jangada >>>" "\$HOME/.zshrc"; then
     printf '\n# >>> jangada >>>\n# <<< jangada <<<\n' >>"\$HOME/.zshrc"
   fi
+  for _m in "\$HOME/.local/share/jangada"/migrations/*.sh; do
+    [ -e "\$_m" ] || continue
+    : >"\${XDG_STATE_HOME:-\$HOME/.local/state}/jangada/migracoes/\$(basename "\$_m")"
+  done
 fi
 EOF
 
@@ -122,12 +133,23 @@ if [ "\$modo" = "recusar-erro" ]; then
   echo "atualização do shell recusada" >&2
   exit 1
 fi
+if [ "\$*" = "--somente-codigo" ] && [ "\${TESTE_SESSAO_ABERTA:-0}" = "1" ]; then
+  echo "interrompa as sessões de agentes antes de atualizar; nada atualizado" >&2
+  exit 1
+fi
 TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada" fetch --quiet origin
 if [ "\$modo" = "recusar-zero" ]; then
   echo "shell não avançou (saída 0)"
   exit 0
 fi
 TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada" merge --ff-only --quiet origin/main
+if [ "\$*" != "--somente-codigo" ]; then
+  marca="\${XDG_STATE_HOME:-\$HOME/.local/state}/jangada/migracoes/202609211500-hooks-sessao-claude.sh"
+  if [ ! -f "\$marca" ]; then
+    echo "ERRO: migração 202609211500-hooks-sessao-claude.sh falhou (default/claude/hooks.json ausente)" >&2
+    exit 1
+  fi
+fi
 EOF
 
 chmod +x "$remoto_core/install.sh" "$remoto_core/bin/jangada-update" \
@@ -181,14 +203,17 @@ if [ "${TESTE_LS_REMOTE_ORIGIN_FALHA:-0}" = "1" ]; then
   [ "$tem_ls" = "1" ] && [ "$tem_origin" = "1" ] && exit 128
 fi
 if [ "${TESTE_CLONE_INTERROMPIDO:-0}" = "1" ]; then
+  tem_clone=0; eh_yay=0
   for a in "$@"; do
-    if [ "$a" = "clone" ]; then
-      destino="${@: -1}"
-      mkdir -p "$destino"
-      echo "incompleto" >"$destino/parcial.tmp"
-      exit 1
-    fi
+    [ "$a" = "clone" ] && tem_clone=1
+    case "$a" in *aur.archlinux.org/yay.git*) eh_yay=1 ;; esac
   done
+  if [ "$tem_clone" = "1" ] && [ "$eh_yay" = "0" ]; then
+    destino="${@: -1}"
+    mkdir -p "$destino"
+    echo "incompleto" >"$destino/parcial.tmp"
+    exit 1
+  fi
 fi
 usar_insteadof=0
 for a in "$@"; do
@@ -370,6 +395,8 @@ PACOTES_AUR="$tmp/aur.txt"
 cat >"$PACOTES_OFICIAIS" <<'EOF'
 git
 base-devel
+python
+jq
 alacritty
 yazi
 neovim
@@ -542,10 +569,15 @@ preparar_ambiente() {
   rm -rf "$HOME_T" "$TMPDIR_SIM"
   mkdir -p "$HOME_T" "$TMPDIR_SIM"
   : >"$REGISTRO"
-  printf 'git\nbase-devel\n' >"$INSTALADOS"
+  printf 'git\nbase-devel\npython\njq\n' >"$INSTALADOS"
   : >"$PROVEDORES"
   : >"$AUR_QUEBRADOS"
   : >"$SAIDA"
+}
+
+marcar_shell_instalado() {
+  mkdir -p "$HOME_T/.local/state/jangada/migracoes"
+  : >"$HOME_T/.local/state/jangada/migracoes/202609211500-hooks-sessao-claude.sh"
 }
 
 retrato_arvore() {
@@ -619,9 +651,13 @@ rodar_sem_tty() {
     bash "$script" "$@" </dev/null >"$SAIDA" 2>&1
 }
 
-echo "== 1. Sintaxe e arquivo cortado (meio e últimos 60 bytes)"
+echo "== 1. Sintaxe, shellcheck -x e arquivo cortado (meio e últimos 60 bytes)"
 bash -n "$script"
 conferir "sintaxe bash válida" test $? -eq 0
+if [[ -n "$shellcheck_real" ]]; then
+  "$shellcheck_real" -x -S warning "$script" >"$SAIDA" 2>&1
+  conferir "shellcheck -x -S warning sem avisos em montar-maquina.sh" test $? -eq 0
+fi
 preparar_ambiente
 tam_bytes="$(wc -c <"$script")"
 cortes_ok=1
@@ -803,10 +839,11 @@ env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.fi
   clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
 env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
   remote set-url origin "https://github.com/felipintoslv/jangada.git"
+marcar_shell_instalado
 echo "v4-shell" >"$remoto_shell/v4.txt"
 git_commit "$remoto_shell" "feat(shell): v4"
 rodar_pty --sem-trabalho --sem-midia; rc=$?
-conferir "só Shell presente conclui ($rc)" test "$rc" -eq 0
+conferir "só Shell presente (instalado) conclui ($rc)" test "$rc" -eq 0
 conferir "só Shell clona Core e chama jangada-sistema-update" \
   bash -c '[ -d "$1/.local/share/jangada-core/.git" ] && grep -q "^shell-update args=\[\]" "$2"' _ "$HOME_T" "$REGISTRO"
 
@@ -985,7 +1022,7 @@ rodar_pty TESTE_REMOTO_SHELL="$remoto_quebrado" TESTE_RESPOSTA_SYU=n; rc=$?
 conferir "fora da simulação, lista pessoal ausente continua falhando ($rc)" test "$rc" -ne 0
 conferir "fora da simulação explica lista de pacotes ausente" grep -q 'lista de pacotes ausente' "$SAIDA"
 
-echo "== 16. Interrupção após clones: PATH do Shell no jangada-update encontra shell-update"
+echo "== 16. Interrupção após clones: retomada usa --somente-codigo, oferece -Syu e conclui"
 preparar_ambiente
 env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
   clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
@@ -998,11 +1035,22 @@ env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.l
 echo "avanco-pos-interrupcao" >"$remoto_shell/avanco-pos-interrupcao.txt"
 git_commit "$remoto_shell" "feat(shell): avanço após interrupção antes do install.sh"
 : >"$REGISTRO"
+rodar_pty TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
+conferir "retomada após clones (sem marca do Shell) conclui ($rc)" test "$rc" -eq 0
+conferir "retomada sem marca chama --so-core e --somente-codigo" \
+  bash -c 'grep -q "^core-update args=\[--so-core\]" "$1" && grep -q "^shell-update args=\[--somente-codigo\]" "$1"' _ "$REGISTRO"
+conferir "retomada sem marca oferece e roda pacman -Syu e chega ao install.sh" \
+  bash -c 'grep -qx "pacman -Syu" "$1" && grep -q "^shell-install " "$1"' _ "$REGISTRO"
+conferir "Shell avançou para o novo commit e gravou marca do Shell" \
+  bash -c '[ -f "$1/.local/share/jangada/avanco-pos-interrupcao.txt" ] && [ -f "$1/.local/state/jangada/migracoes/202609211500-hooks-sessao-claude.sh" ]' _ "$HOME_T"
+
+# Execução posterior (agora com marca gravada) usa o atualizador completo com PATH do Shell.
+echo "avanco-ja-instalado" >"$remoto_shell/avanco-ja-instalado.txt"
+git_commit "$remoto_shell" "feat(shell): avanço com Shell já instalado"
+: >"$REGISTRO"
 rodar_pty --sem-trabalho --sem-midia; rc=$?
-conferir "retomada após clones sem PATH do Shell conclui ($rc)" test "$rc" -eq 0
-conferir "core/bin/jangada-update encontrou e chamou jangada-sistema-update via PATH" \
-  grep -q '^shell-update args=\[\]' "$REGISTRO"
-conferir "Shell avançou para o novo commit" test -f "$HOME_T/.local/share/jangada/avanco-pos-interrupcao.txt"
+conferir "execução posterior com marca do Shell usa atualizador completo via PATH ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "^core-update args=\[\]" "$2" && grep -q "^shell-update args=\[\]" "$2" && [ -f "$3/.local/share/jangada/avanco-ja-instalado.txt" ]' _ "$rc" "$REGISTRO" "$HOME_T"
 
 echo "== 17. Construção do yay, sudo -v negado e pacman -Syu falhando"
 preparar_ambiente
@@ -1074,6 +1122,7 @@ clonar_dois() {
     clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
   env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
     remote set-url origin "https://github.com/felipintoslv/jangada.git"
+  marcar_shell_instalado
 }
 
 clonar_dois
@@ -1116,6 +1165,108 @@ conferir "install.sh parcial do Core não entra em Concluído e registra pendên
   bash -c '! grep -q "Core instalado (" "$1" && grep -q "Core: install.sh terminou sem instalar" "$1"' _ "$SAIDA"
 conferir "install.sh parcial do Shell não entra em Concluído e registra pendência" \
   bash -c '! grep -q "Shell instalado (" "$1" && grep -q "Shell: install.sh terminou sem concluir" "$1"' _ "$SAIDA"
+
+echo "== 21. Só marcas do Core na pasta: Shell não instalado; --simular, sessão ativa e só Shell sem marca"
+# Simula interrupção entre install.sh do Core e do Shell (e até com jangada.conf criado mas sem etapa 90).
+preparar_ambiente
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+mkdir -p "$HOME_T/.local/state/jangada/migracoes" "$HOME_T/.config/jangada"
+: >"$HOME_T/.local/state/jangada/migracoes/202610171200-ligar-hooks-e-skills-do-claude.sh"
+: >"$HOME_T/.config/jangada/jangada.conf"
+
+# --simular descreve o ramo --so-core + --somente-codigo sem escrever nada.
+antes_home="$(retrato_arvore "$HOME_T")"
+antes_tmp="$(retrato_arvore "$TMPDIR_SIM")"
+rodar_sem_tty --simular --sem-trabalho --sem-midia; rc=$?
+conferir "--simular só com marcas do Core descreve --so-core e --somente-codigo ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q -- "--so-core" "$2" && grep -q -- "--somente-codigo" "$2"' _ "$rc" "$SAIDA"
+conferir "--simular só com marcas do Core não escreve em HOME nem TMPDIR" \
+  bash -c '[ "$1" = "$2" ] && [ "$3" = "$4" ]' _ \
+    "$antes_home" "$(retrato_arvore "$HOME_T")" "$antes_tmp" "$(retrato_arvore "$TMPDIR_SIM")"
+
+# Recusa do --somente-codigo por sessão ativa mostra a mensagem dele e para.
+: >"$REGISTRO"
+rodar_pty TESTE_SESSAO_ABERTA=1 --sem-trabalho --sem-midia; rc=$?
+conferir "--somente-codigo recusado por sessão ativa para com erro e mostra mensagem ($rc)" \
+  bash -c '[ "$1" -ne 0 ] && grep -q "interrompa as sessões de agentes" "$2"' _ "$rc" "$SAIDA"
+
+# Retomada real só com marcas do Core e jangada.conf usa --somente-codigo, oferece -Syu e conclui.
+: >"$REGISTRO"
+rodar_pty TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
+conferir "só marcas do Core + jangada.conf usa --so-core e --somente-codigo e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "^core-update args=\[--so-core\]" "$2" && grep -q "^shell-update args=\[--somente-codigo\]" "$2" && grep -qx "pacman -Syu" "$2"' _ "$rc" "$REGISTRO"
+
+# Só o Shell presente sem marca do Shell: clona Core e chama --somente-codigo + oferece -Syu.
+preparar_ambiente
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+mkdir -p "$HOME_T/.local/state/jangada/migracoes"
+: >"$HOME_T/.local/state/jangada/migracoes/202610171200-ligar-hooks-e-skills-do-claude.sh"
+rodar_pty TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
+conferir "só Shell sem marca do Shell clona Core, chama --somente-codigo e oferece -Syu ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && [ -d "$2/.local/share/jangada-core/.git" ] && grep -q "^shell-update args=\[--somente-codigo\]" "$3" && grep -qx "pacman -Syu" "$3"' _ "$rc" "$HOME_T" "$REGISTRO"
+
+echo "== 22. Pré-requisitos python e jq + retomada após cada ponto de interrupção"
+# Arch só com grupo base (sem python nem jq nos instalados).
+preparar_ambiente
+printf 'git\nbase-devel\n' >"$INSTALADOS"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "etapa 1 instala python e jq quando faltam ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "^pacman -S --needed --noconfirm python jq$" "$2" && grep -qx "python" "$3" && grep -qx "jq" "$3"' _ "$rc" "$REGISTRO" "$INSTALADOS"
+
+# Ponto A: interrompido logo depois de compilar yay (antes dos clones) -> retomada conclui.
+yay_dest2="$tmp/bin-yay-retomada"
+rm -rf "$yay_dest2"; mkdir -p "$yay_dest2"
+preparar_ambiente
+rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$util" \
+  TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ok TESTE_YAY_DEST="$yay_dest2" TESTE_YAY_ORIGEM="$falsos/yay" \
+  TESTE_CLONE_INTERROMPIDO=1 --sem-trabalho --sem-midia; rc=$?
+conferir "ponto A (após yay, falha no clone) sai != 0 com yay já instalado ($rc)" \
+  bash -c '[ "$1" -ne 0 ] && [ -x "$2/yay" ]' _ "$rc" "$yay_dest2"
+: >"$REGISTRO"
+rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$util" TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "retomada do ponto A usa yay existente e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && ! grep -q "^makepkg " "$2" && grep -qx "yay -S --needed zen-browser-bin" "$2"' _ "$rc" "$REGISTRO"
+
+# Ponto B: interrompido entre os dois clones (Core clonado, Shell ausente) -> retomada conclui.
+preparar_ambiente
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "retomada do ponto B (entre clones) atualiza Core, clona Shell e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && [ -d "$2/.local/share/jangada/.git" ] && grep -q "^shell-install " "$3"' _ "$rc" "$HOME_T" "$REGISTRO"
+
+# Ponto D: interrompido por Ctrl+C no meio dos pacotes do AUR -> retomada pula o já instalado e conclui.
+preparar_ambiente
+rodar_pty TESTE_RESPOSTA_SYU=n TESTE_CTRLC_PACOTE=stably-orca-bin TESTE_ENVIAR_CTRLC_EM=PRONTO_CTRLC --sem-trabalho --sem-midia; rc=$?
+conferir "ponto D (Ctrl+C no meio dos pacotes) interrompe após zen-browser-bin ($rc)" \
+  bash -c '[ "$1" -ne 0 ] && grep -qx "zen-browser-bin" "$2"' _ "$rc" "$INSTALADOS"
+: >"$REGISTRO"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "retomada do ponto D usa --somente-codigo, pula zen-browser-bin e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "^shell-update args=\[--somente-codigo\]" "$2" && ! grep -qx "yay -S --needed zen-browser-bin" "$2" && grep -qx "yay -S --needed stably-orca-bin" "$2" && grep -q "^shell-install " "$2"' _ "$rc" "$REGISTRO"
+
+# Ponto F: interrompido no meio do install.sh do Shell (etapas 30/40 rodaram, etapa 90 não) -> retomada conclui.
+preparar_ambiente
+rodar_pty TESTE_RESPOSTA_SYU=n TESTE_SHELL_INSTALL_PARCIAL=1 --sem-trabalho --sem-midia; rc=$?
+mkdir -p "$HOME_T/.config/jangada"
+: >"$HOME_T/.config/jangada/jangada.conf"
+printf '\n# >>> jangada >>>\n# <<< jangada <<<\n' >>"$HOME_T/.zshrc"
+: >"$REGISTRO"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "retomada do ponto F (meio do install.sh do Shell, sem etapa 90) usa --somente-codigo e grava marca ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "^shell-update args=\[--somente-codigo\]" "$2" && [ -f "$3/.local/state/jangada/migracoes/202609211500-hooks-sessao-claude.sh" ]' _ "$rc" "$REGISTRO" "$HOME_T"
 
 if ((falhas)); then
   echo "--- última saída"
