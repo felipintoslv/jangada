@@ -158,6 +158,15 @@ class TemaCiclo(unittest.TestCase):
         png(self.repo / 'temas/papeis-de-parede/crepusculo/mare-lunar.png')
         self.falsos = self.raiz / 'falsos'
         self.falsos.mkdir()
+        # PATH fechado: só utilitários básicos e os comandos externos falsos.
+        for util in (
+            'bash', 'sh', 'env', 'python3', 'flock', 'mktemp', 'cp', 'ln', 'mv',
+            'rm', 'mkdir', 'dirname', 'chmod', 'stat', 'cmp', 'date', 'sed',
+            'grep', 'jq', 'realpath', 'sha1sum', 'cut', 'head', 'sleep', 'cat',
+        ):
+            real = shutil.which(util)
+            if real:
+                (self.falsos / util).symlink_to(real)
         self.comando('matugen', MATUGEN_FALSO)
         self.comando('swaybg', SWAYBG_FALSO)
         self.comando('notify-send', NOTIFY_FALSO)
@@ -183,7 +192,7 @@ exec "$@"
             XDG_CACHE_HOME=str(self.raiz / 'cache'),
             JANGADA_PATH=str(self.repo),
             ENSAIO=str(self.raiz),
-            PATH=str(self.falsos) + ':' + os.environ['PATH'],
+            PATH=str(self.falsos),
             HYPRLAND_INSTANCE_SIGNATURE='ensaio-confinado',
             WAYLAND_DISPLAY='ensaio-inexistente',
             JANGADA_SIMULAR='0',
@@ -227,6 +236,7 @@ exec "$@"
     def conferir_isolamento(self):
         self.config.resolve().relative_to(self.raiz)
         self.estado.resolve().relative_to(self.raiz)
+        self.assertEqual(self.ambiente['PATH'], str(self.falsos))
         for nome in ('matugen', 'swaybg', 'hyprctl', 'notify-send', 'magick',
                      'setsid', 'pgrep', 'makoctl', 'busctl', 'jangada-gancho'):
             self.assertEqual(shutil.which(nome, path=self.ambiente['PATH']), str(self.falsos / nome))
@@ -438,7 +448,7 @@ exec "$@"
         # 3. estado.json como link simbólico -> recusado sem gravar no alvo.
         alvo = self.raiz / 'fora.json'
         alvo.write_text('intacto', encoding='utf-8')
-        arq.unlink()
+        arq.unlink(missing_ok=True)
         arq.symlink_to(alvo)
         r = self.executar('proximo')
         self.assertNotEqual(r.returncode, 0)
@@ -451,7 +461,7 @@ exec "$@"
         alvo_conf = self.raiz / 'fora.conf'
         alvo_conf.write_text('JANGADA_PAPEL=/fora\n', encoding='utf-8')
         conf = self.config / 'jangada.conf'
-        conf.unlink()
+        conf.unlink(missing_ok=True)
         conf.symlink_to(alvo_conf)
         matugen_antes = len(self.ler_jsonl('matugen.jsonl'))
         r = self.executar('proximo')
@@ -465,6 +475,7 @@ exec "$@"
         alvo_papeis = self.raiz / 'fora-papeis.conf'
         alvo_papeis.write_text('intacto\n', encoding='utf-8')
         papeis_conf = self.config / 'hyprlock/papeis.conf'
+        papeis_conf.unlink(missing_ok=True)
         papeis_conf.symlink_to(alvo_papeis)
         r = self.executar('proximo')
         self.assertNotEqual(r.returncode, 0)
