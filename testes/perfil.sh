@@ -569,9 +569,19 @@ class TestePerfil(unittest.TestCase):
             ('exp-padrao-menos-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA-{val_api}}}"\n', 1, val_api),
             ('exp-padrao-dois-pontos-igual', 'export MY_' + 'TOK' + f'EN=${{OUTRA:={val_api}}}\n', 1, val_api),
             ('exp-padrao-igual-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA={val_api}}}"\n', 1, val_api),
+            ('exp-aspas-internas', 'export TOK' + 'EN="${T:-"' + val_api + '"}"\n', 1, val_api),
+            ('cmd-com-sufixo-aspas', 'export TOK' + 'EN="$(echo ok)' + val_api + '"\n', 1, val_api),
+            ('cmd-com-sufixo-sem-aspas', 'export TOK' + 'EN=$(echo ok)' + val_api + '\n', 1, val_api),
             ('exp-sozinha-dois-pontos-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, val_api),
             ('exp-sozinha-dois-pontos-menos', 'echo "${' + 'DB_' + 'PASS:-' + val_api + '}"\n', 1, val_api),
+            ('cli-mysql-password', 'mysql --pass' + 'word=' + val_api + ' -u root\n', 1, val_api),
+            ('cli-inicio-linha-password', '--pass' + 'word=' + val_api + '\n', 1, val_api),
+            ('password-store-sem-traco', 'pass' + 'word-store="' + val_api + '"\n', 1, val_api),
+            ('query-interrogacao', 'url="https://exemplo.invalid/api?api_' + 'key=' + val_api + '&outro=1"\n', 1, val_api),
+            ('query-ecomercial', 'url="https://exemplo.invalid/api?x=1&tok' + 'en=' + val_api + '&y=2"\n', 1, val_api),
             ('caminho-com-token-conhecido', 'TOK' + 'EN_FILE=$HOME/' + f'{tok_gh}\n', 1, tok_gh[:10]),
+            ('caminho-til-com-token', 'TOK' + 'EN_FILE=~/' + f'{tok_gh}\n', 1, tok_gh[:10]),
+            ('caminho-casa-com-token', 'TOK' + f'EN_FILE={self.casa_a}/{tok_gh}\n', 1, tok_gh[:10]),
             ('var-sem-barra-sufixo', 'export MY_' + 'TOK' + f'EN="${{OUTRA}}{val_api}"\n', 1, val_api),
             ('auth-bearer', 'curl -H "Author' + 'ization: Bea' + f'rer {val_auth}"\n', 1, val_auth),
             ('auth-basic-min', 'author' + 'ization: ba' + f'sic {val_auth}\n', 1, val_auth),
@@ -604,6 +614,16 @@ class TestePerfil(unittest.TestCase):
             ': "${API_' + 'KEY:=${OUTRA_REF}}"\n'
             'TOK' + 'EN_FILE=$HOME/.config/meu-app/x\n'
             'TOK' + 'EN_FILE="${HOME}/.segredos/y"\n'
+            'TOK' + 'EN_FILE=~/.config/app/x\n'
+            'TOK' + 'EN_FILE="~/.config/app/y"\n'
+            'TOK' + f'EN_FILE={self.casa_a}/.config/app/z\n'
+            'TOK' + f'EN_FILE="{self.casa_a}/.config/app/w"\n'
+            'API_' + 'KEY="$(secret-tool lookup service "x")"\n'
+            'TOK' + 'EN="$(jq -r .token "$cfg")"\n'
+            'SEN' + 'HA=$(pass show "$(hostname)")\n'
+            'chromium --pass' + 'word-store=gnome-libsecret\n'
+            'url="https://exemplo.invalid/api?api_' + 'key=curto&outro=valor_muito_longo_123"\n'
+            'url="https://exemplo.invalid/api?x=1&tok' + 'en=$MEU_REF&y=valor_muito_longo_123"\n'
             'curl -H "Author' + 'ization: Bea' + 'rer $MEU_REF"\n'
             'curl -H "Author' + 'ization: Ba' + 'sic ${MEU_REF}"\n'
             'PWD=/caminho/qualquer/muito/longo\n'
@@ -617,7 +637,26 @@ class TestePerfil(unittest.TestCase):
         )
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
-        self.assertIn('alacritty.toml:23', r_ok.stderr)
+        self.assertIn('alacritty.toml:33', r_ok.stderr)
+
+        # 6b. Desempenho em linhas patológicas (< 2 s cada): 200 mil chars, 20 mil ${TOKEN:- e $(.
+        casos_perf = [
+            ('200k-chars', 'x = "' + ('a' * 200_000) + '"\n', True),
+            ('20k-exp', ('${TOK' + 'EN:-') * 20_000 + '\n', True),
+            ('20k-cmd', 'x=' + ('$('*20_000) + '\n', True),
+            ('20k-cmd-segredo', 'TOK' + 'EN=' + ('$('*20_000) + '\n', False),
+        ]
+        for nome_p, texto_p, deve_passar in casos_perf:
+            with self.subTest(perf=nome_p):
+                arq.write_text(texto_p, encoding='utf-8')
+                t0 = time.monotonic()
+                r_p = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil), extra={'JANGADA_SIMULAR': '1'})
+                duracao = time.monotonic() - t0
+                self.assertLess(duracao, 2.0, f'{nome_p} demorou {duracao:.2f}s')
+                if deve_passar:
+                    self.assertEqual(r_p.returncode, 0, r_p.stdout + r_p.stderr)
+                else:
+                    self.assertNotEqual(r_p.returncode, 0)
 
         # 7. Limite de 5 MiB em texto; 600 cópias ignoradas não contam no limite de 500 itens;
         # 501 arquivos válidos excedem o limite.
