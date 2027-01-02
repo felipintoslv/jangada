@@ -75,6 +75,29 @@ por imagem, use `jangada-tema IMAGEM`. Uma imagem chamada `paleta`
 continua aceita como argumento único; `jangada-tema ./paleta` também explicita
 esse caminho.
 
+`jangada-tema proximo` (atalho `SUPER + SHIFT + T`) percorre os quatro temas na
+ordem fixa `crepusculo`, `turquesa`, `lumon` e `tokyo-night`, voltando ao
+começo. Sem registro ou com tema desconhecido, começa por `crepusculo`. Uma
+imagem chamada `proximo` só é aceita por caminho (`./proximo`). O comando aplica
+a paleta pelo mesmo fluxo de `paleta NOME`, sem recalcular as cores pela imagem,
+e só então grava `JANGADA_PAPEL` em `~/.config/jangada/jangada.conf` (com cópia
+de segurança antes), aplica o papel na tela e recarrega a interface. Sem
+`jangada.conf`, aplica o papel e avisa que ele não foi guardado. A tela de login
+não muda e o aviso de `jangada-sddm aplicar` continua no terminal.
+
+O papel de cada tema é o último usado nele, se ainda existe e é legível; senão,
+entra o padrão do repositório (`horizonte-mineral.png`, `vento.jpg`,
+`montanhas-azuis.jpg` e `arch-mar-luar.png`). Ao sair de um tema nomeado, o
+`JANGADA_PAPEL` em uso é guardado em `~/.local/state/jangada/tema/estado.json`
+como o último dele, mesmo quando foi escolhido por `jangada-tema IMAGEM`.
+`paleta NOME` define o tema atual preservando o papel; `IMAGEM` e `--cor`
+deixam o tema atual sem nome, mas o próximo toque segue do último tema nomeado.
+Uma trava (`flock`) evita trocas simultâneas: um toque durante uma troca em
+andamento é ignorado sem fila nem notificação. Concluída a troca, uma
+notificação curta mostra o nome do tema substituindo a anterior; em caso de
+falha, a notificação avisa, o registro anterior é mantido e o comando sai com
+erro.
+
 A paleta gera os dez arquivos numa pasta exclusiva em
 `$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação
 contém somente os modelos e seus destinos temporários, sem ganchos, cache ou
@@ -203,6 +226,7 @@ repositório, se ele faltar). As sessões `hyprland` e `hyprland-uwsm` não rece
 | `SUPER + Esc` | menu de energia: perfil, bateria, bloquear, suspender, sair, reiniciar e desligar |
 | `SUPER + V` | histórico da área de transferência |
 | `SUPER + SHIFT + M` | mostra ou esconde o [miniplayer](miniplayer.md) |
+| `SUPER + SHIFT + T` | próximo tema (paleta e papel de parede) |
 | `SUPER + CTRL + R` | recarregar e mostrar erros de configuração |
 | `SUPER + /` | mostra todos os atalhos ativos, pesquisáveis |
 

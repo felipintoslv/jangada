@@ -116,6 +116,13 @@ dela. O segundo aplica a paleta fixa por cima, sem trocar o papel de parede.
 Para voltar às cores geradas pela imagem, rode de novo `jangada-tema` com o
 caminho do arquivo.
 
+No ciclo por atalho (`jangada-tema proximo`, em `SUPER + SHIFT + T`), cada tema
+usa o último papel lembrado para ele ou, se não houver ou o arquivo não puder
+ser lido, o padrão do repositório: `horizonte-mineral.png` (`crepusculo`),
+`vento.jpg` (`turquesa`), `montanhas-azuis.jpg` (`lumon`) e `arch-mar-luar.png`
+(`tokyo-night`). Ao sair de um tema nomeado, o `JANGADA_PAPEL` em uso é guardado
+como o último dele em `~/.local/state/jangada/tema/estado.json`.
+
 ## Maré lunar na tela de bloqueio
 
 O bloqueio usa a Maré lunar quando `JANGADA_PAPEL_BLOQUEIO` está vazio ou
