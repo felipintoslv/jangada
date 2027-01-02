@@ -68,6 +68,65 @@ Roteiro para uma máquina nova: clonar e rodar `bin/jangada-mapear`;
 se a máquina usava niri; ajustar `monitores.lua` com os nomes de
 `hyprctl monitors`; `jangada-verificar` e entrar na sessão **jangada**.
 
+## Montar outro computador
+
+O script `montar-maquina.sh`, na raiz do repositório, prepara uma máquina Arch
+Linux nova ou atualiza uma máquina que já tem o Core e o Shell instalados. Ele
+roda num terminal comum, fora do isolamento de agentes, com o usuário padrão.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/felipintoslv/jangada/main/montar-maquina.sh
+bash montar-maquina.sh --simular
+bash montar-maquina.sh
+```
+
+Opções disponíveis:
+
+- `--simular`: descreve o que seria feito sem alterar arquivos, clones ou pacotes.
+- `--sem-trabalho`: pula `install/pacotes/pessoal-trabalho.txt`.
+- `--sem-midia`: pula `install/pacotes/pessoal-midia.txt`.
+- `--perfil PASTA`: pasta passada a `jangada-perfil importar` (padrão: `~/GoogleDrive/Jangada-perfil` ou `JANGADA_PERFIL_PASTA`).
+- `--so-perfil`: executa apenas a etapa de importação de preferências pessoais (sai com erro se o comando ou a pasta faltar).
+
+O corpo do script fica dentro de um único bloco composto chamado na última
+linha, para evitar execução parcial se o download for interrompido. O que ele
+faz em cada etapa:
+
+1. Confere Arch Linux, usuário comum, `sudo`, rede (`git ls-remote`) e instala
+   `git` e `base-devel` se faltarem. Sem `paru` nem `yay`, oferece compilar o
+   `yay` do AUR mediante confirmação.
+2. Clona Core (`~/.local/share/jangada-core`) e Shell (`~/.local/share/jangada`)
+   quando ausentes, via pasta temporária ao lado do destino e `mv -T`. No
+   primeiro clone não há conferência de assinatura: o script confia no HTTPS do
+   GitHub. Quando os clones já existem, valida o remoto `origin` e a árvore
+   limpa, chama o atualizador existente (`bin/jangada-update` com ambos os
+   clones, `bin/jangada-update --so-core` só com o Core, ou
+   `bin/jangada-sistema-update` só com o Shell) sem fazer merge nem reset, e
+   confere o `HEAD` contra o upstream local e contra `git ls-remote` na origem,
+   parando com erro se o código continuar atrás ou a origem não responder.
+3. Carrega `install/lib.sh` em subshell e instala os programas pessoais de
+   `install/pacotes/pessoal-essenciais.txt`, `pessoal-trabalho.txt` e
+   `pessoal-midia.txt` (listas que o `install.sh` comum não instala e sem
+   drivers de vídeo). Pacotes já atendidos por outro pacote (`pacman -T`) são
+   ignorados para evitar conflitos. Se o atualizador do sistema não rodou na
+   etapa anterior, oferece `sudo pacman -Syu`. Pacotes oficiais vão num lote
+   único; pacotes do AUR vão um a um acumulando eventuais falhas para o resumo.
+   Se `zotero-bin` já estiver instalado, o `zotero` oficial é pulado sem remover
+   nada.
+4. Cria `~/.zshrc` vazio se faltar e executa `install.sh` do Core e depois do
+   Shell, sem habilitar o serviço do SDDM automaticamente.
+5. Verifica se `claude`, `codex` e `agy` estão no `PATH` e indica as páginas
+   oficiais para os ausentes, sem executar instaladores remotos.
+6. Quando `bin/jangada-perfil` existe no clone do Shell e a pasta do perfil
+   está acessível, chama `jangada-perfil importar` no terminal. Sem a pasta,
+   orienta configurar o Drive com `rclone config` e rodar novamente com
+   `--so-perfil`.
+7. Mostra o resumo do que foi concluído, das pendências e dos passos manuais:
+   logins (Claude, Codex, agy, Drive, GitHub e Orca), ajuste de
+   `~/.config/jangada/hypr/monitores.lua`, `jangada-sddm aplicar` se desejar o
+   tema de login e entrada na sessão **jangada** (em sessão gráfica já aberta,
+   as mudanças valem no próximo login).
+
 ### Canal de atualização
 
 O `jangada-sistema-update` segue o ramo de `JANGADA_CANAL` (padrão `main`).

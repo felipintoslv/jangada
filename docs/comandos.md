@@ -55,3 +55,4 @@
 | `jangada-retomada` | observa cada retomada aos 3, 15 e 60 segundos e guarda até 300 entradas em `~/.local/state/jangada/retomadas.jsonl`; chamado pelo hypridle, sem opções |
 | `jangada-logo` | mostra o símbolo do jangada com as informações do sistema (fastfetch; neofetch como alternativa) |
 | `jangada-mapear` | inventário da configuração atual da máquina (Hyprland, Noctalia, terminal, agentes), sem alterar nada |
+| `montar-maquina.sh` | monta outro computador Arch Linux (ou atualiza clones existentes) com Core, Shell, listas pessoais de programas (`--sem-trabalho`, `--sem-midia`), conferência dos clientes de IA e importação de preferências (`--perfil PASTA`, `--so-perfil`, `--simular`) |

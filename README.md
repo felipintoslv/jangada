@@ -65,7 +65,9 @@ escolha **jangada** no gerenciador de login. A instalação efetiva recusa
 worktrees e a cópia de desenvolvimento, que são graváveis pelo agente.
 
 Consulte [instalação e uso](docs/instalacao-e-uso.md) para importar ajustes
-do niri, escolher GPU e preparar outras máquinas.
+do niri, escolher GPU, preparar outras máquinas ou usar o roteiro completo em
+[montar outro computador](docs/instalacao-e-uso.md#montar-outro-computador)
+(`montar-maquina.sh`).
 A interface alternativa do Noctalia ainda exige `qs -c noctalia-shell`;
 use `componentes` quando essa interface antiga não estiver disponível.
 
