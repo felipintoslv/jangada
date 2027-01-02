@@ -1,0 +1,7 @@
+# Programas pessoais de música e mídia, instalados pelo montar-maquina.sh.
+qobine
+spotify
+termusic
+obs-studio
+audacity
+krita

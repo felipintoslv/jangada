@@ -1,0 +1,23 @@
+# Programas essenciais pessoais, instalados apenas pelo montar-maquina.sh.
+zen-browser-bin
+stably-orca-bin
+alacritty
+yazi
+neovim
+zsh
+zsh-autosuggestions
+zsh-completions
+zsh-history-substring-search
+zsh-syntax-highlighting
+starship
+obsidian
+rclone
+github-cli
+keepassxc
+fcitx5
+fcitx5-configtool
+fcitx5-gtk
+fcitx5-qt
+nodejs
+npm
+sddm
