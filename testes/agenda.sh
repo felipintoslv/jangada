@@ -725,6 +725,28 @@ valores_ruins = [
     "FREQ=DAILY;UNTIL=99991231",
     "FREQ=DAILY;UNTIL=00010101T000000",
 ]
+# BYEASTER fora da faixa gera IndexError dentro da dateutil: eventos são pulados isoladamente.
+ics_byeaster = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\nUID:be-5000\r\nDTSTART;VALUE=DATE:20270101\r\n"
+    "RRULE:FREQ=YEARLY;BYEASTER=5000\r\nSUMMARY:Easter 5000\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:be-366\r\nDTSTART;VALUE=DATE:20270101\r\n"
+    "RRULE:FREQ=YEARLY;BYEASTER=366\r\nSUMMARY:Easter 366\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:be-ok\r\nDTSTART;VALUE=DATE:20270420\r\n"
+    "SUMMARY:Valido byeaster\r\nEND:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+pares_be, lidos_be, ign_be = cal._processar_calendario_linhas(
+    cal.desdobrar_ics(ics_byeaster), hoje=HOJE, fuso=FUSO, recusar_excesso=True
+)
+assert lidos_be == 1 and ign_be == 2, (lidos_be, ign_be)
+assert ("2027-04-20", "Valido byeaster") in pares_be, pares_be
+p_be = os.path.join(tmp, "byeaster.ics")
+with open(p_be, "w", encoding="utf-8") as f:
+    f.write(ics_byeaster)
+res_be_cli = subprocess.run([f"{repo}/bin/jangada-agenda", p_be], capture_output=True, text=True)
+assert res_be_cli.returncode == 0, res_be_cli.stderr
+assert json.load(open(cal.AGENDA_FILE, encoding="utf-8"))["eventos"].get("2027-04-20") == ["Valido byeaster"]
 campos_alvo = ["DTSTART", "DTEND", "DURATION", "SEQUENCE", "RRULE", "RDATE", "EXDATE", "RECURRENCE-ID"]
 combinacoes = [(c, v, tz) for c in campos_alvo for v in valores_ruins for tz in ("", ";TZID=Fuso/Ficticio")]
 rng.shuffle(combinacoes)

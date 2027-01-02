@@ -1391,7 +1391,11 @@ def _processar_calendario_linhas(
                     sobrescritas_por_uid.setdefault(uid, []).append((rec_dia_int, rec_val))
                 else:
                     sobrescritos_sem_uid.append((idx, ev))
-            except (ValueError, OverflowError, OSError, TypeError, KeyError):
+            except ErroAgenda:
+                raise
+            except Exception:
+                # A dateutil e o parser de datas levantam tipos variados (ex.: IndexError);
+                # erro isolado pula só o evento.
                 ignorados += 1
                 continue
         else:
@@ -1430,7 +1434,9 @@ def _processar_calendario_linhas(
             )
         except ErroAgenda:
             raise
-        except (ValueError, OverflowError, OSError, TypeError, KeyError):
+        except Exception:
+            # A dateutil levanta tipos variados (ex.: IndexError com BYEASTER fora da faixa);
+            # erro isolado descarta só este evento.
             ignorados += 1
             continue
 
