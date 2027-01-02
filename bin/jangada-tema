@@ -7,14 +7,825 @@
 #   jangada-tema proximo        passa ao próximo tema (paleta e papel de parede)
 #   jangada-tema --cor "#hex"   gera as cores a partir de uma cor
 #   jangada-tema --escolher     escolhe uma imagem em ~/Imagens/Papeis (ou ~/Pictures/Wallpapers)
-#   jangada-tema --aplicar-papel  só aplica o papel de parede e o do bloqueio (início da sessão)
+#   jangada-tema --aplicar-papel  só aplica o papel de parede, o bloqueio e o login
 set -euo pipefail
+
+# Só vale a variável de ambiente; o que vier de jangada.conf é ignorado.
+_sddm_tema_teste="${JANGADA_SDDM_TEMA_TESTE:-}"
+
 # shellcheck source=bin/jangada-shell-config
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
 # shellcheck source=bin/jangada-interface-processos
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-interface-processos"
 # shellcheck source=install/lib.sh
 source "$JANGADA_PATH/install/lib.sh"
+
+matugen_cfg="$JANGADA_PATH/default/matugen/config.toml"
+conf_usuario="$JANGADA_CONFIG/jangada.conf"
+
+cache_papel="$JANGADA_ESTADO/papel"
+papeis_hyprlock="$JANGADA_CONFIG/hyprlock/papeis.conf"
+hyprlock_conf="$JANGADA_CONFIG/hyprlock/hyprlock.conf"
+
+# Núcleo em Python isolado (-I): leitura validada de temas/temas.json,
+# estado do ciclo, escrita atômica do bloqueio e montagem/gravação do SDDM.
+tema_py() {
+  python3 -I - "$@" <<'PY'
+import json
+import math
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import sys
+import tempfile
+
+SDDM_REAL = '/usr/share/sddm/themes/jangada'
+SLUG_RE = re.compile(r'\A[a-z][a-z0-9_-]*\Z')
+CAMINHO_INVALIDO = re.compile(r'[\x00-\x1f\x7f#]')
+TEXTO_TABELA_INVALIDO = re.compile(r'[\x00-\x1f\x7f#{}]')
+COR_SDDM_RE = re.compile(r'\Acor_[a-z][a-z0-9_]*=#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\Z')
+AJUSTES_VALIDOS = ('espelho', 'desfoque', 'cor', 'cobrir')
+EXTS_VALIDAS = ('png', 'jpg', 'jpeg', 'webp')
+CAMPOS_OBRIGATORIOS = frozenset(('slug', 'nome', 'papel', 'bloqueio', 'login'))
+CAMPOS_PERMITIDOS = CAMPOS_OBRIGATORIOS | frozenset(('brilho_bloqueio',))
+
+
+def extensao_valida(caminho):
+    if not caminho or not isinstance(caminho, str):
+        return ''
+    base = os.path.basename(caminho)
+    if '.' not in base:
+        return ''
+    tronco, ext = base.rsplit('.', 1)
+    if not tronco:
+        return ''
+    ext = ext.lower()
+    return ext if ext in EXTS_VALIDAS else ''
+
+
+def caminho_seguro(caminho, arquivo=False):
+    caminho = Path(os.path.abspath(caminho))
+    for parte in [*reversed(caminho.parents), caminho]:
+        if parte.is_symlink():
+            raise ValueError(f'{parte}: link simbólico recusado')
+        if parte.exists():
+            final = parte == caminho and arquivo
+            if (final and not parte.is_file()) or (not final and not parte.is_dir()):
+                raise ValueError(f'{parte}: tipo de destino inválido')
+    pai = caminho.parent
+    while not pai.exists():
+        pai = pai.parent
+    for parte in (pai, caminho) if caminho.exists() else (pai,):
+        if not os.access(parte, os.W_OK):
+            raise ValueError(f'{parte}: destino sem permissão de escrita')
+    return caminho
+
+
+def caminho_papel_valido(valor):
+    return (isinstance(valor, str) and bool(valor)
+            and not CAMINHO_INVALIDO.search(valor)
+            and os.path.isabs(valor))
+
+
+def carregar_temas(jangada_path):
+    raiz = Path(jangada_path)
+    pasta_temas = raiz / 'temas'
+    tabela = pasta_temas / 'temas.json'
+    if pasta_temas.is_symlink() or tabela.is_symlink():
+        raise ValueError('temas/temas.json: link simbólico recusado')
+    if not tabela.is_file():
+        raise ValueError('temas/temas.json: arquivo ausente')
+    try:
+        bruto = json.loads(tabela.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as erro:
+        raise ValueError(f'temas/temas.json: JSON inválido ({erro})') from erro
+    if not isinstance(bruto, list) or not bruto:
+        raise ValueError('temas/temas.json: esperado lista não vazia')
+
+    papeis_raiz = pasta_temas / 'papeis-de-parede'
+    if papeis_raiz.is_symlink() or not papeis_raiz.is_dir():
+        raise ValueError('temas/papeis-de-parede: pasta ausente ou link simbólico')
+    paletas_raiz = raiz / 'default/paletas'
+
+    ordem = []
+    por_slug = {}
+    for idx, item in enumerate(bruto):
+        if not isinstance(item, dict):
+            raise ValueError(f'temas/temas.json[{idx}]: esperado objeto')
+        desconhecidos = set(item) - CAMPOS_PERMITIDOS
+        if desconhecidos:
+            raise ValueError(f'temas/temas.json[{idx}]: campo desconhecido: {", ".join(sorted(desconhecidos))}')
+        faltando = CAMPOS_OBRIGATORIOS - set(item)
+        if faltando:
+            raise ValueError(f'temas/temas.json[{idx}]: campo ausente: {", ".join(sorted(faltando))}')
+
+        slug = item['slug']
+        if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
+            raise ValueError(f'temas/temas.json[{idx}]: slug inválido: {slug!r}')
+        if slug in por_slug:
+            raise ValueError(f'temas/temas.json: slug repetido: {slug}')
+        paleta = paletas_raiz / f'{slug}.json'
+        if paleta.is_symlink() or not paleta.is_file():
+            raise ValueError(f'temas/temas.json: paleta ausente para {slug}: default/paletas/{slug}.json')
+
+        nome = item['nome']
+        if not isinstance(nome, str) or not nome.strip() or TEXTO_TABELA_INVALIDO.search(nome):
+            raise ValueError(f'temas/temas.json[{slug}]: nome inválido')
+
+        caminhos = {}
+        for campo in ('papel', 'bloqueio', 'login'):
+            rel = item[campo]
+            if (not isinstance(rel, str) or not rel or rel.startswith('/')
+                    or '\\' in rel or TEXTO_TABELA_INVALIDO.search(rel)):
+                raise ValueError(f'temas/temas.json[{slug}]: {campo} inválido: {rel!r}')
+            partes = Path(rel).parts
+            if not partes or any(p in ('', '.', '..') for p in partes):
+                raise ValueError(f'temas/temas.json[{slug}]: {campo} deve ser caminho relativo sem ".."')
+            atual = papeis_raiz
+            for parte in partes[:-1]:
+                atual = atual / parte
+                if atual.is_symlink() or not atual.is_dir():
+                    raise ValueError(f'temas/temas.json[{slug}]: pasta inválida em {campo}: {rel}')
+            arq = atual / partes[-1]
+            if arq.is_symlink() or not arq.is_file():
+                raise ValueError(f'temas/temas.json[{slug}]: imagem ausente ou link em {campo}: {rel}')
+            caminhos[campo] = str(arq)
+            caminhos[campo + '_rel'] = rel
+
+        brilho_str = ''
+        if 'brilho_bloqueio' in item:
+            brilho = item['brilho_bloqueio']
+            if isinstance(brilho, bool) or not isinstance(brilho, (int, float)) or not math.isfinite(brilho):
+                raise ValueError(f'temas/temas.json[{slug}]: brilho_bloqueio inválido: {brilho!r}')
+            if brilho < 0.1 or brilho > 1.0:
+                raise ValueError(f'temas/temas.json[{slug}]: brilho_bloqueio fora de 0.1 a 1: {brilho!r}')
+            brilho_str = f'{float(brilho):g}'
+
+        entrada = {
+            'slug': slug,
+            'nome': nome,
+            'papel': caminhos['papel'],
+            'papel_rel': caminhos['papel_rel'],
+            'bloqueio': caminhos['bloqueio'],
+            'bloqueio_rel': caminhos['bloqueio_rel'],
+            'login': caminhos['login'],
+            'login_rel': caminhos['login_rel'],
+            'brilho_bloqueio': brilho_str,
+        }
+        ordem.append(slug)
+        por_slug[slug] = entrada
+
+    return ordem, por_slug
+
+
+def ler_dados_estado(arquivo, ordem):
+    if not arquivo.exists() or arquivo.is_symlink() or not arquivo.is_file():
+        return '', '', {}
+    try:
+        bruto = json.loads(arquivo.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return '', '', {}
+    if not isinstance(bruto, dict):
+        return '', '', {}
+    atual_bruto = bruto.get('atual')
+    if atual_bruto is None or atual_bruto == '':
+        atual = ''
+    elif isinstance(atual_bruto, str) and not CAMINHO_INVALIDO.search(atual_bruto):
+        atual = atual_bruto
+    else:
+        atual = '__desconhecido__'
+    ultimo = bruto.get('ultimo_nomeado')
+    ultimo = ultimo if isinstance(ultimo, str) and not CAMINHO_INVALIDO.search(ultimo) else ''
+    papeis = {}
+    brutos = bruto.get('papeis')
+    if isinstance(brutos, dict):
+        for tema, caminho in brutos.items():
+            if tema in ordem and caminho_papel_valido(caminho):
+                papeis[tema] = caminho
+    return atual, ultimo, papeis
+
+
+def tema_nomeado_ativo(atual, ultimo, ordem):
+    if atual:
+        return atual if atual in ordem else ''
+    return ultimo if ultimo in ordem else ''
+
+
+def guardar_papel_saida(papeis, tema_saida, tema_novo, papel, ordem):
+    if tema_saida in ordem and tema_saida != tema_novo and caminho_papel_valido(papel):
+        papeis[tema_saida] = papel
+
+
+def gravar_atomico_seguro(arquivo, conteudo, preservar_modo=False):
+    alvo = caminho_seguro(arquivo, arquivo=True)
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    modo = None
+    if preservar_modo and alvo.exists():
+        modo = stat.S_IMODE(alvo.stat().st_mode)
+    fd, tmp = tempfile.mkstemp(prefix=alvo.name + '-', suffix='.tmp', dir=alvo.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(conteudo)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, modo if modo is not None else 0o644)
+        os.replace(tmp, alvo)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def atualizar_hyprlock_conf(caminho_conf, imagem, brilho):
+    arq = Path(caminho_conf)
+    if not arq.exists() and not arq.is_symlink():
+        return
+    alvo = caminho_seguro(arq, arquivo=True)
+    original = alvo.read_text(encoding='utf-8')
+    linhas = original.splitlines()
+    saida = []
+    em_bloco = False
+    bloco = []
+    geral = True
+    for linha in linhas:
+        if not em_bloco and re.match(r'^background\s*\{', linha):
+            em_bloco = True
+            bloco = [linha]
+            geral = True
+            continue
+        if em_bloco:
+            bloco.append(linha)
+            if re.match(r'^\s*monitor\s*=', linha):
+                geral = False
+            if re.match(r'^\s*\}', linha):
+                if geral:
+                    corpo = [
+                        l for l in bloco[1:-1]
+                        if not re.match(r'^\s*(path|brightness)\s*=', l)
+                    ]
+                    novo_bloco = [bloco[0]]
+                    if imagem:
+                        novo_bloco.append(f'    path = {imagem}')
+                    novo_bloco.extend(corpo)
+                    if imagem and brilho:
+                        novo_bloco.append(f'    brightness = {brilho}')
+                    novo_bloco.append(bloco[-1])
+                    saida.extend(novo_bloco)
+                else:
+                    saida.extend(bloco)
+                em_bloco = False
+                bloco = []
+            continue
+        saida.append(linha)
+    if em_bloco:
+        saida.extend(bloco)
+    novo = '\n'.join(saida) + ('\n' if saida else '')
+    if novo != original:
+        gravar_atomico_seguro(alvo, novo, preservar_modo=True)
+
+
+def destino_sddm_permitido(tema_teste, jangada_config):
+    """Retorna o caminho do tema SDDM somente se a escrita ali for permitida."""
+    if tema_teste:
+        return tema_teste
+    try:
+        casa_real = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return None
+    home_env = os.environ.get('HOME', '')
+    if not casa_real or home_env != casa_real:
+        return None
+    config_padrao = os.path.join(casa_real, '.config', 'jangada')
+    if os.path.abspath(jangada_config) != os.path.abspath(config_padrao):
+        return None
+    return SDDM_REAL
+
+
+def ler_cores_sddm(arquivo_gerado):
+    arq = Path(arquivo_gerado)
+    if arq.is_symlink() or not arq.is_file():
+        return []
+    try:
+        texto = arq.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [linha for linha in texto.splitlines() if COR_SDDM_RE.fullmatch(linha)]
+
+
+def montar_sddm_conf(arquivo_gerado, fundo, papel_origem, ajuste):
+    cores = ler_cores_sddm(arquivo_gerado)
+    ajuste_ok = ajuste if ajuste in AJUSTES_VALIDOS else 'espelho'
+    origem_ok = ''
+    if isinstance(papel_origem, str) and not re.search(r'[\x00-\x1f\x7f]', papel_origem):
+        origem_ok = papel_origem
+    fundo_ok = ''
+    if isinstance(fundo, str) and not re.search(r'[\x00-\x1f\x7f]', fundo):
+        fundo_ok = fundo
+    linhas = ['[General]', *cores, f'fundo={fundo_ok}', f'papel_origem={origem_ok}', f'ajuste={ajuste_ok}']
+    return '\n'.join(linhas) + '\n'
+
+
+def abrir_pasta_sem_link(caminho):
+    abs_path = os.path.abspath(caminho)
+    partes = [p for p in abs_path.split('/') if p]
+    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for parte in partes:
+            proximo = os.open(
+                parte,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=fd,
+            )
+            os.close(fd)
+            fd = proximo
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def arquivos_iguais_fd(fd_instalado, caminho_repo):
+    try:
+        with os.fdopen(os.dup(fd_instalado), 'rb') as f1, open(caminho_repo, 'rb') as f2:
+            while True:
+                b1 = f1.read(65536)
+                b2 = f2.read(65536)
+                if b1 != b2:
+                    return False
+                if not b1:
+                    return True
+    except OSError:
+        return False
+
+
+def extrair_papel_origem(texto):
+    valor = ''
+    for linha in texto.splitlines():
+        if linha.startswith('papel_origem='):
+            valor = linha.split('=', 1)[1]
+    if re.search(r'[\x00-\x1f\x7f]', valor):
+        return ''
+    return valor
+
+
+def existe_regular_sem_link(dir_fd, nome):
+    try:
+        st = os.stat(nome, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def atualizar_sddm(tema_teste, jangada_config, jangada_path, estado_dir, modo, tema_arg, papel_atual, ajuste):
+    destino = destino_sddm_permitido(tema_teste, jangada_config)
+    if destino is None:
+        return
+
+    try:
+        dir_fd = abrir_pasta_sem_link(destino)
+    except FileNotFoundError:
+        return
+    except OSError as erro:
+        print(f'AVISO\ttela de login não atualizada ({destino}: {erro}); rode jangada-sddm aplicar')
+        return
+
+    try:
+        try:
+            st_qml = os.stat('Main.qml', dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        except OSError as erro:
+            print(f'AVISO\ttela de login não atualizada ({erro}); rode jangada-sddm aplicar')
+            return
+        if not stat.S_ISREG(st_qml.st_mode):
+            print('AVISO\ttela de login inválida (Main.qml não é arquivo comum); rode jangada-sddm aplicar')
+            return
+
+        try:
+            ordem, temas = carregar_temas(jangada_path)
+        except ValueError:
+            return
+
+        if modo in ('proximo', 'paleta'):
+            slug = tema_arg if tema_arg in temas else ''
+        elif modo in ('imagem', 'cor'):
+            slug = ''
+        else:
+            atual, _, _ = ler_dados_estado(Path(estado_dir) / 'tema/estado.json', ordem)
+            slug = atual if atual in temas else ''
+
+        # Lê o theme.conf.user existente para manter papel_origem e comparar em --aplicar-papel.
+        conteudo_atual = None
+        st_leitura = None
+        try:
+            rfd = os.open(
+                'theme.conf.user',
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=dir_fd,
+            )
+            try:
+                st_leitura = os.fstat(rfd)
+                if not stat.S_ISREG(st_leitura.st_mode):
+                    print('AVISO\ttela de login não atualizada (theme.conf.user não é arquivo comum); rode jangada-sddm aplicar')
+                    return
+                blocos = []
+                total = 0
+                while total < 65536:
+                    pedaco = os.read(rfd, 8192)
+                    if not pedaco:
+                        break
+                    blocos.append(pedaco)
+                    total += len(pedaco)
+                conteudo_atual = b''.join(blocos).decode('utf-8', errors='replace')
+            finally:
+                os.close(rfd)
+        except OSError as erro:
+            print(f'AVISO\ttela de login não atualizada ({erro.strerror or erro}); rode jangada-sddm aplicar')
+            return
+
+        papel_origem = extrair_papel_origem(conteudo_atual)
+        aviso_motivo = None
+        fundo = ''
+
+        if slug:
+            login_rel = temas[slug]['login_rel']
+            login_repo = temas[slug]['login']
+            ext = extensao_valida(login_rel)
+            if not ext:
+                aviso_motivo = f'imagem de login do tema {slug} com extensão não aceita; tela de login só com as cores'
+            else:
+                nome_img = f'{slug}.{ext}'
+                fundos_fd = None
+                try:
+                    fundos_fd = os.open(
+                        'fundos',
+                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        dir_fd=dir_fd,
+                    )
+                    img_fd = os.open(
+                        nome_img,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                        dir_fd=fundos_fd,
+                    )
+                    try:
+                        st_img = os.fstat(img_fd)
+                        if not stat.S_ISREG(st_img.st_mode):
+                            aviso_motivo = f'imagem do tema {slug} ausente na tela de login; rode jangada-sddm aplicar'
+                        else:
+                            fundo = f'fundos/{nome_img}'
+                            if not arquivos_iguais_fd(img_fd, login_repo):
+                                aviso_motivo = f'imagem do tema {slug} na tela de login difere do repositório; rode jangada-sddm aplicar'
+                    finally:
+                        os.close(img_fd)
+                except OSError:
+                    aviso_motivo = f'imagem do tema {slug} ausente na tela de login; rode jangada-sddm aplicar'
+                finally:
+                    if fundos_fd is not None:
+                        os.close(fundos_fd)
+        elif modo != 'cor' and papel_atual:
+            ext_orig = extensao_valida(papel_origem)
+            if papel_origem and papel_atual == papel_origem and ext_orig and existe_regular_sem_link(dir_fd, f'fundo.{ext_orig}'):
+                fundo = f'fundo.{ext_orig}'
+            else:
+                aviso_motivo = 'a tela de login ficou só com as cores; para usar este papel lá também: jangada-sddm aplicar'
+
+        gerado = Path(jangada_config) / 'sddm/theme.conf.user'
+        conteudo_novo = montar_sddm_conf(gerado, fundo, papel_origem, ajuste)
+
+        uid = os.getuid()
+        aviso_escrita = None
+        precisa_gravar = not (modo == 'aplicar-papel' and conteudo_novo == conteudo_atual)
+        if not precisa_gravar:
+            if st_leitura.st_uid != uid or st_leitura.st_nlink != 1:
+                aviso_escrita = 'tela de login sem permissão de escrita; rode jangada-sddm aplicar'
+            else:
+                try:
+                    wfd = os.open(
+                        'theme.conf.user',
+                        os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                        dir_fd=dir_fd,
+                    )
+                    os.close(wfd)
+                except OSError:
+                    aviso_escrita = 'tela de login sem permissão de escrita; rode jangada-sddm aplicar'
+        else:
+            try:
+                wfd = os.open(
+                    'theme.conf.user',
+                    os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                    dir_fd=dir_fd,
+                )
+            except OSError as erro:
+                aviso_escrita = f'tela de login sem permissão de escrita ({erro.strerror or erro}); rode jangada-sddm aplicar'
+            else:
+                try:
+                    st_w = os.fstat(wfd)
+                    if not stat.S_ISREG(st_w.st_mode):
+                        aviso_escrita = 'tela de login recusada (theme.conf.user não é arquivo comum); rode jangada-sddm aplicar'
+                    elif st_w.st_uid != uid:
+                        aviso_escrita = 'tela de login recusada (theme.conf.user é de outro dono); rode jangada-sddm aplicar'
+                    elif st_w.st_nlink != 1:
+                        aviso_escrita = 'tela de login recusada (theme.conf.user tem mais de um vínculo); rode jangada-sddm aplicar'
+                    else:
+                        dados = conteudo_novo.encode('utf-8')
+                        os.ftruncate(wfd, 0)
+                        pos = 0
+                        while pos < len(dados):
+                            escritos = os.write(wfd, dados[pos:])
+                            if escritos <= 0:
+                                raise OSError('escrita interrompida')
+                            pos += escritos
+                except OSError as erro:
+                    aviso_escrita = f'falha ao atualizar tela de login ({erro.strerror or erro}); rode jangada-sddm aplicar'
+                finally:
+                    os.close(wfd)
+
+        # Um aviso só por comando, mesmo em tema antigo sem fundos/ e sem escrita.
+        if aviso_escrita:
+            print(f'AVISO\t{aviso_escrita}')
+        elif aviso_motivo:
+            print(f'AVISO\t{aviso_motivo}')
+    finally:
+        os.close(dir_fd)
+
+
+def status_sddm(destino, jangada_path, estado_dir):
+    try:
+        dir_fd = abrir_pasta_sem_link(destino)
+    except FileNotFoundError:
+        print('NAO_INSTALADO')
+        return
+    except OSError as erro:
+        print(f'NAO_ACOMPANHA\tpasta do tema inválida ({erro})')
+        return
+
+    try:
+        try:
+            st_qml = os.stat('Main.qml', dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            print('NAO_INSTALADO')
+            return
+        if not stat.S_ISREG(st_qml.st_mode):
+            print('NAO_ACOMPANHA\tMain.qml não é arquivo comum')
+            return
+
+        uid = os.getuid()
+        try:
+            rfd = os.open(
+                'theme.conf.user',
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=dir_fd,
+            )
+            try:
+                st_r = os.fstat(rfd)
+            finally:
+                os.close(rfd)
+        except OSError:
+            print('NAO_ACOMPANHA\ttheme.conf.user ausente ou inacessível')
+            return
+
+        if not stat.S_ISREG(st_r.st_mode) or st_r.st_uid != uid or st_r.st_nlink != 1:
+            print('NAO_ACOMPANHA\ttheme.conf.user fora das condições seguras de escrita')
+            return
+        if not (st_r.st_mode & stat.S_IWUSR) or not os.access('theme.conf.user', os.W_OK, dir_fd=dir_fd, follow_symlinks=False):
+            print('NAO_ACOMPANHA\ttheme.conf.user sem permissão de escrita pelo usuário')
+            return
+
+        try:
+            ordem, temas = carregar_temas(jangada_path)
+        except ValueError as erro:
+            print(f'NAO_ACOMPANHA\t{erro}')
+            return
+
+        try:
+            fundos_fd = os.open(
+                'fundos',
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=dir_fd,
+            )
+        except OSError:
+            print('NAO_ACOMPANHA\tpasta fundos/ ausente')
+            return
+
+        try:
+            faltando = []
+            diferentes = []
+            for slug in ordem:
+                ext = extensao_valida(temas[slug]['login_rel'])
+                if not ext:
+                    continue
+                nome_img = f'{slug}.{ext}'
+                try:
+                    img_fd = os.open(
+                        nome_img,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                        dir_fd=fundos_fd,
+                    )
+                except OSError:
+                    faltando.append(slug)
+                    continue
+                try:
+                    st_img = os.fstat(img_fd)
+                    if not stat.S_ISREG(st_img.st_mode):
+                        faltando.append(slug)
+                    elif not arquivos_iguais_fd(img_fd, temas[slug]['login']):
+                        diferentes.append(slug)
+                finally:
+                    os.close(img_fd)
+            if faltando:
+                print(f'NAO_ACOMPANHA\timagens ausentes para: {", ".join(faltando)}')
+                return
+            if diferentes:
+                print(f'NAO_ACOMPANHA\timagens desatualizadas para: {", ".join(diferentes)}')
+                return
+        finally:
+            os.close(fundos_fd)
+
+        print('ACOMPANHA')
+    finally:
+        os.close(dir_fd)
+
+
+def main():
+    acao, *args = sys.argv[1:]
+    if acao == 'validar-tabela':
+        carregar_temas(args[0])
+    elif acao == 'verificar':
+        estado, config, conf, jangada_path = Path(args[0]), Path(args[1]), Path(args[2]), args[3]
+        carregar_temas(jangada_path)
+        caminho_seguro(estado / 'tema')
+        caminho_seguro(estado / 'tema/estado.json', arquivo=True)
+        caminho_seguro(estado / 'tema/troca.lock', arquivo=True)
+        caminho_seguro(estado / 'papel')
+        caminho_seguro(config / 'hyprlock/papeis.conf', arquivo=True)
+        if conf.exists() or conf.is_symlink():
+            caminho_seguro(conf, arquivo=True)
+    elif acao == 'verificar-paleta':
+        config, jangada_path = Path(args[0]), args[1]
+        carregar_temas(jangada_path)
+        caminho_seguro(config / 'hyprlock/papeis.conf', arquivo=True)
+    elif acao == 'proximo':
+        estado, jangada_path = Path(args[0]), args[1]
+        ordem, temas = carregar_temas(jangada_path)
+        arquivo = caminho_seguro(estado / 'tema/estado.json', arquivo=True)
+        atual, ultimo, papeis = ler_dados_estado(arquivo, ordem)
+        anterior = tema_nomeado_ativo(atual, ultimo, ordem)
+        proximo = ordem[(ordem.index(anterior) + 1) % len(ordem)] if anterior else ordem[0]
+        salvo = papeis.get(proximo, '')
+        if salvo and os.path.isfile(salvo) and os.access(salvo, os.R_OK):
+            papel = salvo
+        else:
+            papel = temas[proximo]['papel']
+        print(proximo)
+        print(anterior)
+        print(papel)
+        print(temas[proximo]['nome'])
+    elif acao == 'gravar':
+        estado, jangada_path, modo, novo = Path(args[0]), args[1], args[2], args[3]
+        anterior = args[4] if len(args) > 4 else ''
+        papel_anterior = args[5] if len(args) > 5 else ''
+        ordem, _ = carregar_temas(jangada_path)
+        pasta = caminho_seguro(estado / 'tema')
+        arquivo = caminho_seguro(pasta / 'estado.json', arquivo=True)
+        atual_lido, ultimo, papeis = ler_dados_estado(arquivo, ordem)
+        if modo == 'proximo':
+            guardar_papel_saida(papeis, anterior, novo, papel_anterior, ordem)
+            atual = novo
+            ultimo = novo
+        elif modo == 'paleta':
+            guardar_papel_saida(papeis, tema_nomeado_ativo(atual_lido, ultimo, ordem), novo, papel_anterior, ordem)
+            if novo in ordem:
+                atual = novo
+                ultimo = novo
+            else:
+                atual = ''
+        elif modo == 'sem-nome':
+            atual = ''
+        else:
+            raise ValueError('modo de registro inválido')
+        pasta.mkdir(parents=True, exist_ok=True)
+        conteudo = json.dumps({
+            'versao': 1,
+            'atual': atual,
+            'ultimo_nomeado': ultimo,
+            'papeis': papeis,
+        }, ensure_ascii=False, indent=2) + '\n'
+        gravar_atomico_seguro(arquivo, conteudo)
+    elif acao == 'atualizar-conf':
+        conf, img, destino = Path(args[0]), args[1], Path(args[2])
+        if not caminho_papel_valido(img):
+            raise ValueError('caminho de papel inválido')
+        linhas = conf.read_text(encoding='utf-8').splitlines()
+        nova = 'JANGADA_PAPEL=' + img
+        achou = False
+        saida = []
+        for linha in linhas:
+            if linha.startswith('JANGADA_PAPEL='):
+                saida.append(nova)
+                achou = True
+            else:
+                saida.append(linha)
+        if not achou:
+            saida.append(nova)
+        destino.write_text('\n'.join(saida) + '\n', encoding='utf-8')
+    elif acao == 'bloqueio-tema':
+        estado, jangada_path, modo, tema_arg = Path(args[0]), args[1], args[2], args[3]
+        ordem, temas = carregar_temas(jangada_path)
+        if modo in ('proximo', 'paleta'):
+            slug = tema_arg if tema_arg in temas else ''
+        elif modo in ('imagem', 'cor'):
+            slug = ''
+        else:
+            atual, _, _ = ler_dados_estado(estado / 'tema/estado.json', ordem)
+            slug = atual if atual in temas else ''
+        if slug:
+            print(temas[slug]['bloqueio'])
+            print(temas[slug]['brilho_bloqueio'])
+        else:
+            print('')
+            print('')
+    elif acao == 'gravar-papeis':
+        papeis_arq, brilho = Path(args[0]), args[1]
+        linhas = ['# Gerado pelo jangada-tema: fundo de cada tela, sem corte. Não edite.']
+        for entrada in sys.stdin.read().splitlines():
+            if not entrada or '\t' not in entrada:
+                continue
+            nome, caminho = entrada.split('\t', 1)
+            if not nome or not caminho:
+                continue
+            linhas.append('background {')
+            linhas.append(f'    monitor = {nome}')
+            linhas.append(f'    path = {caminho}')
+            linhas.append('    blur_passes = 1')
+            linhas.append('    blur_size = 3')
+            if brilho:
+                linhas.append(f'    brightness = {brilho}')
+            linhas.append('}')
+        gravar_atomico_seguro(papeis_arq, '\n'.join(linhas) + '\n')
+    elif acao == 'limpar-bloqueio':
+        papeis_arq, conf_arq, img, brilho = Path(args[0]), Path(args[1]), args[2], args[3]
+        gravar_atomico_seguro(papeis_arq, '')
+        atualizar_hyprlock_conf(conf_arq, img, brilho)
+    elif acao == 'atualizar-sddm':
+        atualizar_sddm(*args)
+    elif acao == 'interno-temas':
+        ordem, temas = carregar_temas(args[0])
+        for slug in ordem:
+            item = temas[slug]
+            ext = extensao_valida(item['login_rel'])
+            print(f"{slug}\t{item['login']}\t{ext}")
+    elif acao == 'interno-sddm-conteudo':
+        jangada_path, jangada_config, estado_dir, papel_origem, fundo_base, ajuste = args
+        ordem, temas = carregar_temas(jangada_path)
+        atual, _, _ = ler_dados_estado(Path(estado_dir) / 'tema/estado.json', ordem)
+        slug = atual if atual in temas else ''
+        fundo = ''
+        if slug:
+            ext = extensao_valida(temas[slug]['login_rel'])
+            if ext:
+                fundo = f'fundos/{slug}.{ext}'
+            else:
+                sys.stderr.write(f'jangada-sddm: imagem de login do tema {slug} com extensão não aceita; sem imagem\n')
+        elif fundo_base:
+            fundo = fundo_base
+        gerado = Path(jangada_config) / 'sddm/theme.conf.user'
+        sys.stdout.write(montar_sddm_conf(gerado, fundo, papel_origem, ajuste))
+    elif acao == 'interno-sddm-status':
+        status_sddm(*args)
+    else:
+        raise ValueError('ação inválida')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError) as erro:
+        sys.exit(f'jangada-tema: {erro}')
+PY
+}
+
+# Subcomandos internos só de leitura, usados pelo jangada-sddm para compartilhar
+# a leitura validada de temas.json e a montagem do theme.conf.user.
+case "${1:-}" in
+  --interno-temas)
+    tema_py interno-temas "$JANGADA_PATH"
+    exit 0
+    ;;
+  --interno-sddm-conteudo)
+    [[ $# -eq 4 ]] || morrer "uso interno: --interno-sddm-conteudo PAPEL_ORIGEM FUNDO_BASE AJUSTE"
+    tema_py interno-sddm-conteudo "$JANGADA_PATH" "$JANGADA_CONFIG" "$JANGADA_ESTADO" "$2" "$3" "$4"
+    exit 0
+    ;;
+  --interno-sddm-status)
+    [[ $# -eq 2 ]] || morrer "uso interno: --interno-sddm-status DESTINO"
+    tema_py interno-sddm-status "$2" "$JANGADA_PATH" "$JANGADA_ESTADO"
+    exit 0
+    ;;
+esac
 
 # Um argumento único "paleta" continua sendo o nome de uma imagem.
 # "proximo" sozinho é sempre o ciclo; imagem com esse nome usa "./proximo".
@@ -26,12 +837,6 @@ if simulando && (( ! modo_paleta && ! modo_proximo )); then
   executar "$0" "$@"
   exit 0
 fi
-
-matugen_cfg="$JANGADA_PATH/default/matugen/config.toml"
-conf_usuario="$JANGADA_CONFIG/jangada.conf"
-
-cache_papel="$JANGADA_ESTADO/papel"
-papeis_hyprlock="$JANGADA_CONFIG/hyprlock/papeis.conf"
 
 # Cor de fundo do tema atual, para o ajuste "cor". Vem do modelo do SDDM, que
 # guarda a cor de superfície do matugen em cor_tela.
@@ -119,69 +924,115 @@ telas() {
     | @tsv'
 }
 
-# Blocos de fundo do hyprlock, um por tela, com a versão sem corte ou com a
-# própria imagem. O jangada-bloquear junta este arquivo ao hyprlock.conf gerado
-# pelo matugen e tira a imagem do fundo geral, para que cada tela desenhe e
-# desfoque uma imagem só.
-gravar_papeis_hyprlock() {
-  local nome caminho
-  mkdir -p "$(dirname "$papeis_hyprlock")"
-  {
-    echo "# Gerado pelo jangada-tema: fundo de cada tela, sem corte. Não edite."
-    while IFS=$'\t' read -r nome caminho; do
-      printf 'background {\n    monitor = %s\n    path = %s\n    blur_passes = 1\n    blur_size = 3\n}\n' \
-        "$nome" "$caminho"
-    done
-  } >"$papeis_hyprlock"
+imagem_bloqueio_valida() {
+  local cand="${1:-}"
+  [[ -n "$cand" && -f "$cand" && -r "$cand" ]] || return 1
+  [[ "$cand" != *[[:cntrl:]#\{\}]* ]] || return 1
+  if command -v magick >/dev/null; then
+    magick identify -ping "${cand}[0]" >/dev/null 2>&1 || return 1
+  fi
+  return 0
 }
 
-# Fundos do bloqueio de tela: JANGADA_PAPEL_BLOQUEIO ajustada a cada tela. O
-# argumento é o papel de parede da área de trabalho, usado quando a imagem do
-# bloqueio falta ou o ImageMagick não a lê.
+# Fundos do bloqueio de tela. Precedência:
+#   1) JANGADA_PAPEL_BLOQUEIO preenchida pelo usuário (sem escurecer);
+#   2) bloqueio do tema atual em temas/temas.json (com brilho_bloqueio);
+#   3) papel de parede em uso (argumento $1; vazio em --cor deixa só a cor).
 gravar_bloqueio() {
-  local img="$JANGADA_PAPEL_BLOQUEIO" nome lt at caminho escolhida largo="" li ai ll al d1 d2
-  local padrao="$JANGADA_PATH/temas/papeis-de-parede/crepusculo/mare-lunar.png"
-  # Sem o ImageMagick não há versões por tela; um arquivo antigo faria o
-  # bloqueio mostrar uma imagem anterior; vazio, vale o fundo do hyprlock.conf.
-  if ! command -v magick >/dev/null; then
-    : >"$papeis_hyprlock" 2>/dev/null || true
+  local reserva="${1:-}" modo="${2:-aplicar-papel}" tema_arg="${3:-}"
+  local img="" brilho="" leitura_tema="" tema_bloq="" tema_brilho=""
+  local tem_magick=0 lista_telas="" base="" largo="" li="" ai="" ll="" al=""
+  local nome lt at escolhida d1 d2 caminho linhas_saida=""
+
+  command -v magick >/dev/null && tem_magick=1
+
+  if imagem_bloqueio_valida "$JANGADA_PAPEL_BLOQUEIO"; then
+    img="$JANGADA_PAPEL_BLOQUEIO"
+    brilho=""
+  else
+    if [[ "$modo" != imagem && "$modo" != cor ]]; then
+      if leitura_tema="$(tema_py bloqueio-tema "$JANGADA_ESTADO" "$JANGADA_PATH" "$modo" "$tema_arg" 2>&1)"; then
+        {
+          IFS= read -r tema_bloq
+          IFS= read -r tema_brilho
+        } <<<"$leitura_tema"
+        if imagem_bloqueio_valida "$tema_bloq"; then
+          img="$tema_bloq"
+          brilho="$tema_brilho"
+        fi
+      elif [[ "$modo" == aplicar-papel ]]; then
+        aviso "$leitura_tema"
+      fi
+    fi
+    if [[ -z "$img" ]] && imagem_bloqueio_valida "$reserva"; then
+      img="$reserva"
+      brilho=""
+    fi
+  fi
+
+  lista_telas="$(telas || true)"
+  if [[ -z "$img" || -z "$lista_telas" ]]; then
+    tema_py limpar-bloqueio "$papeis_hyprlock" "$hyprlock_conf" "$img" "$brilho" \
+      || aviso "não foi possível atualizar a configuração do bloqueio"
     return 0
   fi
-  if [[ -z "$img" || ! -f "$img" || ! -r "$img" ]] \
-    || ! magick identify -ping "${img}[0]" >/dev/null 2>&1; then
-    img="${1:-}"
+
+  # Qualquer imagem com irmã NOME-21x9.EXT (não link) oferece a versão larga.
+  if (( tem_magick )); then
+    base="${img##*/}"
+    if [[ "$base" == *.* && "$base" != *-21x9.* ]]; then
+      largo="${img%.*}-21x9.${img##*.}"
+      if [[ ! -L "$largo" && -f "$largo" && -r "$largo" ]]; then
+        read -r li ai < <(magick identify -ping -format '%w %h\n' "${img}[0]" 2>/dev/null | head -n1) || true
+        read -r ll al < <(magick identify -ping -format '%w %h\n' "${largo}[0]" 2>/dev/null | head -n1) || true
+        [[ -n "${ai:-}" && -n "${al:-}" && "$ai" -gt 0 && "$al" -gt 0 ]] || largo=""
+      else
+        largo=""
+      fi
+    fi
   fi
-  if [[ -z "$img" || ! -f "$img" ]]; then
-    : >"$papeis_hyprlock" 2>/dev/null || true
-    return 0
-  fi
-  # O padrão tem uma versão 21:9 do mesmo desenho: o espelho da 16:9 refletiria
-  # a lua, que fica rente à borda. Cada tela recebe a de proporção mais perto.
-  if [[ "$img" == "$padrao" ]]; then
-    largo="${padrao%.png}-21x9.png"
-    read -r li ai < <(magick identify -ping -format '%w %h\n' "${img}[0]" 2>/dev/null | head -n1) || true
-    read -r ll al < <(magick identify -ping -format '%w %h\n' "${largo}[0]" 2>/dev/null | head -n1) || true
-    [[ -n "${ai:-}" && -n "${al:-}" && -r "$largo" ]] || largo=""
-  fi
+
   while IFS=$'\t' read -r nome lt at; do
     [[ -n "$nome" ]] || continue
     escolhida="$img"
-    if [[ -n "$largo" ]]; then
+    if (( tem_magick )) && [[ -n "$largo" ]]; then
       # |lt/at - l/a| das duas versões, sem divisão: multiplicado por at*ai*al.
       d1=$(( (lt * ai - at * li) * al )); d2=$(( (lt * al - at * ll) * ai ))
       (( d1 < 0 )) && d1=$(( -d1 ))
       (( d2 < 0 )) && d2=$(( -d2 ))
       (( d2 < d1 )) && escolhida="$largo"
     fi
-    caminho="$(papel_para_tela "$escolhida" "$lt" "$at")" || caminho="$escolhida"
-    printf '%s\t%s\n' "$nome" "$caminho"
-  done < <(telas) | gravar_papeis_hyprlock
+    if (( tem_magick )); then
+      caminho="$(papel_para_tela "$escolhida" "$lt" "$at")" || caminho="$escolhida"
+    else
+      caminho="$escolhida"
+    fi
+    linhas_saida+="${nome}"$'\t'"${caminho}"$'\n'
+  done <<<"$lista_telas"
+
+  if ! printf '%s' "$linhas_saida" | tema_py gravar-papeis "$papeis_hyprlock" "$brilho"; then
+    aviso "não foi possível atualizar $papeis_hyprlock"
+  fi
+}
+
+atualizar_sddm() {
+  local modo="$1" tema_arg="${2:-}" papel_atual="${3:-}" saida tipo msg
+  simulando && return 0
+  if ! saida="$(tema_py atualizar-sddm "$_sddm_tema_teste" "$JANGADA_CONFIG" "$JANGADA_PATH" \
+    "$JANGADA_ESTADO" "$modo" "$tema_arg" "$papel_atual" "$JANGADA_PAPEL_AJUSTE")"; then
+    aviso "falha ao atualizar a tela de login; rode jangada-sddm aplicar"
+    return 0
+  fi
+  while IFS=$'\t' read -r tipo msg; do
+    [[ "$tipo" == AVISO && -n "$msg" ]] && aviso "$msg"
+  done <<<"$saida"
 }
 
 aplicar_papel() {
-  local img="${1:-$JANGADA_PAPEL}" nome lt at caminho
+  local img="${1:-$JANGADA_PAPEL}" modo="${2:-aplicar-papel}" tema_arg="${3:-}"
+  local nome lt at caminho
   local -a args=()
-  gravar_bloqueio "$img"
+  gravar_bloqueio "$img" "$modo" "$tema_arg"
   [[ -n "$img" && -f "$img" ]] || return 0
   # No Noctalia o papel de parede é dele; um swaybg disputaria o fundo.
   [[ "$JANGADA_INTERFACE" == noctalia ]] && return 0
@@ -216,22 +1067,6 @@ recarregar() {
   [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && hyprctl reload >/dev/null || true
 }
 
-# A tela de login fica numa pasta do sistema e só muda com sudo. Avisa quando o
-# tema instalado ficou com cores, papel de parede ou ajuste diferentes dos
-# atuais. O argumento é o papel de parede em uso (vazio no modo --cor).
-aviso_sddm() {
-  local papel="${1:-}" instalado=/usr/share/sddm/themes/jangada/theme.conf.user
-  local gerado="$JANGADA_CONFIG/sddm/theme.conf.user"
-  [[ -f "$instalado" && -f "$gerado" ]] || return 0
-  # As linhas de cor são comparadas uma a uma: "[General]" existe nos dois
-  # arquivos, e procurar qualquer linha em comum sempre acharia essa.
-  if [[ "$(grep '^cor_' "$gerado")" != "$(grep '^cor_' "$instalado")" ]] \
-    || ! grep -qxF "papel_origem=$papel" "$instalado" \
-    || ! grep -qxF "ajuste=$JANGADA_PAPEL_AJUSTE" "$instalado"; then
-    echo "a tela de login ainda usa o tema anterior; para atualizá-la: jangada-sddm aplicar"
-  fi
-}
-
 escolher() {
   local pasta
   for pasta in "$HOME/Imagens/Papeis" "$HOME/Pictures/Wallpapers" "$HOME/Imagens" "$HOME/Pictures"; do
@@ -243,191 +1078,6 @@ escolher() {
   fi
   find "$pasta" -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
     | sort | jangada_fuzzel --prompt "papel de parede: "
-}
-
-rotulo_tema() {
-  case "$1" in
-    crepusculo) printf 'Crepúsculo\n' ;;
-    turquesa) printf 'Turquesa\n' ;;
-    lumon) printf 'Lumon\n' ;;
-    tokyo-night) printf 'Tokyo Night\n' ;;
-    *) printf '%s\n' "$1" ;;
-  esac
-}
-
-# Leitura, validação e gravação atômica do registro em $JANGADA_ESTADO/tema/estado.json.
-tema_estado() {
-  python3 -I - "$@" <<'PY'
-import json
-import os
-from pathlib import Path
-import re
-import sys
-import tempfile
-
-ORDEM = ('crepusculo', 'turquesa', 'lumon', 'tokyo-night')
-PADROES = {
-    'crepusculo': 'temas/papeis-de-parede/crepusculo/horizonte-mineral.png',
-    'turquesa': 'temas/papeis-de-parede/turquesa/vento.jpg',
-    'lumon': 'temas/papeis-de-parede/lumon/montanhas-azuis.jpg',
-    'tokyo-night': 'temas/papeis-de-parede/tokyo-night/arch-mar-luar.png',
-}
-CAMINHO_INVALIDO = re.compile(r'[\x00-\x1f\x7f#]')
-
-
-def caminho_seguro(caminho, arquivo=False):
-    caminho = Path(os.path.abspath(caminho))
-    for parte in [*reversed(caminho.parents), caminho]:
-        if parte.is_symlink():
-            raise ValueError(f'{parte}: link simbólico recusado')
-        if parte.exists():
-            final = parte == caminho and arquivo
-            if (final and not parte.is_file()) or (not final and not parte.is_dir()):
-                raise ValueError(f'{parte}: tipo de destino inválido')
-    pai = caminho.parent
-    while not pai.exists():
-        pai = pai.parent
-    for parte in (pai, caminho) if caminho.exists() else (pai,):
-        if not os.access(parte, os.W_OK):
-            raise ValueError(f'{parte}: destino sem permissão de escrita')
-    return caminho
-
-
-def caminho_papel_valido(valor):
-    return (isinstance(valor, str) and bool(valor)
-            and not CAMINHO_INVALIDO.search(valor)
-            and os.path.isabs(valor))
-
-
-def ler_dados(arquivo):
-    if not arquivo.exists():
-        return '', '', {}
-    try:
-        bruto = json.loads(arquivo.read_text(encoding='utf-8'))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return '', '', {}
-    if not isinstance(bruto, dict):
-        return '', '', {}
-    atual_bruto = bruto.get('atual')
-    if atual_bruto is None or atual_bruto == '':
-        atual = ''
-    elif isinstance(atual_bruto, str) and not CAMINHO_INVALIDO.search(atual_bruto):
-        atual = atual_bruto
-    else:
-        atual = '__desconhecido__'
-    ultimo = bruto.get('ultimo_nomeado')
-    ultimo = ultimo if isinstance(ultimo, str) and not CAMINHO_INVALIDO.search(ultimo) else ''
-    papeis = {}
-    brutos = bruto.get('papeis')
-    if isinstance(brutos, dict):
-        for tema, caminho in brutos.items():
-            if tema in ORDEM and caminho_papel_valido(caminho):
-                papeis[tema] = caminho
-    return atual, ultimo, papeis
-
-
-def tema_nomeado_ativo(atual, ultimo):
-    if atual:
-        return atual if atual in ORDEM else ''
-    return ultimo if ultimo in ORDEM else ''
-
-
-def guardar_papel_saida(papeis, tema_saida, tema_novo, papel):
-    if tema_saida in ORDEM and tema_saida != tema_novo and caminho_papel_valido(papel):
-        papeis[tema_saida] = papel
-
-
-def main():
-    acao, *args = sys.argv[1:]
-    if acao == 'verificar':
-        estado, config, conf = Path(args[0]), Path(args[1]), Path(args[2])
-        caminho_seguro(estado / 'tema')
-        caminho_seguro(estado / 'tema/estado.json', arquivo=True)
-        caminho_seguro(estado / 'tema/troca.lock', arquivo=True)
-        caminho_seguro(estado / 'papel')
-        caminho_seguro(config / 'hyprlock/papeis.conf', arquivo=True)
-        if conf.exists() or conf.is_symlink():
-            caminho_seguro(conf, arquivo=True)
-    elif acao == 'proximo':
-        estado, jangada_path = Path(args[0]), Path(args[1])
-        arquivo = caminho_seguro(estado / 'tema/estado.json', arquivo=True)
-        atual, ultimo, papeis = ler_dados(arquivo)
-        anterior = tema_nomeado_ativo(atual, ultimo)
-        proximo = ORDEM[(ORDEM.index(anterior) + 1) % len(ORDEM)] if anterior else ORDEM[0]
-        salvo = papeis.get(proximo, '')
-        if salvo and os.path.isfile(salvo) and os.access(salvo, os.R_OK):
-            papel = salvo
-        else:
-            papel = str(jangada_path / PADROES[proximo])
-        print(proximo)
-        print(anterior)
-        print(papel)
-    elif acao == 'gravar':
-        estado, modo, novo = Path(args[0]), args[1], args[2]
-        anterior = args[3] if len(args) > 3 else ''
-        papel_anterior = args[4] if len(args) > 4 else ''
-        pasta = caminho_seguro(estado / 'tema')
-        arquivo = caminho_seguro(pasta / 'estado.json', arquivo=True)
-        atual_lido, ultimo, papeis = ler_dados(arquivo)
-        if modo == 'proximo':
-            guardar_papel_saida(papeis, anterior, novo, papel_anterior)
-            atual = novo
-            ultimo = novo
-        elif modo == 'paleta':
-            guardar_papel_saida(papeis, tema_nomeado_ativo(atual_lido, ultimo), novo, papel_anterior)
-            atual = novo
-            ultimo = novo
-        elif modo == 'sem-nome':
-            atual = ''
-        else:
-            raise ValueError('modo de registro inválido')
-        pasta.mkdir(parents=True, exist_ok=True)
-        conteudo = json.dumps({
-            'versao': 1,
-            'atual': atual,
-            'ultimo_nomeado': ultimo,
-            'papeis': papeis,
-        }, ensure_ascii=False, indent=2) + '\n'
-        fd, tmp = tempfile.mkstemp(prefix='estado-', suffix='.tmp', dir=pasta)
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                f.write(conteudo)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, arquivo)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    elif acao == 'atualizar-conf':
-        conf, img, destino = Path(args[0]), args[1], Path(args[2])
-        if not caminho_papel_valido(img):
-            raise ValueError('caminho de papel inválido')
-        linhas = conf.read_text(encoding='utf-8').splitlines()
-        nova = 'JANGADA_PAPEL=' + img
-        achou = False
-        saida = []
-        for linha in linhas:
-            if linha.startswith('JANGADA_PAPEL='):
-                saida.append(nova)
-                achou = True
-            else:
-                saida.append(linha)
-        if not achou:
-            saida.append(nova)
-        destino.write_text('\n'.join(saida) + '\n', encoding='utf-8')
-    else:
-        raise ValueError('ação inválida')
-
-
-if __name__ == '__main__':
-    try:
-        main()
-    except (OSError, ValueError) as erro:
-        sys.exit(f'jangada-tema: {erro}')
-PY
 }
 
 # Cópia de segurança usada pela paleta e pelo ciclo: nunca sobrescreve outra
@@ -460,7 +1110,7 @@ salvar_papel_ciclo() {
   fi
   copia_seguranca_segura "$conf_usuario"
   novo="$(mktemp "$conf_usuario.jangada-XXXXXX")"
-  if ! tema_estado atualizar-conf "$conf_usuario" "$img" "$novo" \
+  if ! tema_py atualizar-conf "$conf_usuario" "$img" "$novo" \
     || ! chmod --reference="$conf_usuario" -- "$novo" \
     || ! mv -fT -- "$novo" "$conf_usuario"; then
     rm -f -- "$novo"
@@ -510,6 +1160,7 @@ aplicar_paleta() {
 
 if (( modo_paleta )); then
   [[ $# -eq 2 ]] || morrer "uso: jangada-tema paleta NOME"
+  tema_py verificar-paleta "$JANGADA_CONFIG" "$JANGADA_PATH"
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
   plano="$(python3 -E -s "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
     "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
@@ -518,15 +1169,15 @@ if (( modo_paleta )); then
     while IFS= read -r arquivo; do
       info "[simulação] faria cópia do existente e substituiria $JANGADA_CONFIG/$arquivo"
     done <<<"$plano"
-    info "[simulação] preservaria o papel de parede e recarregaria waybar, mako e Hyprland"
-    info "SDDM: o dono precisa executar jangada-sddm aplicar"
+    info "[simulação] preservaria o papel de parede, atualizaria o bloqueio e o login (se instalado) e recarregaria waybar, mako e Hyprland"
     exit 0
   fi
   ( aplicar_paleta "$2" "$JANGADA_PAPEL" )
-  tema_estado gravar "$JANGADA_ESTADO" paleta "$2" "" "$JANGADA_PAPEL" || aviso "tema atual não registrado"
+  tema_py gravar "$JANGADA_ESTADO" "$JANGADA_PATH" paleta "$2" "" "$JANGADA_PAPEL" || aviso "tema atual não registrado"
+  gravar_bloqueio "$JANGADA_PAPEL" paleta "$2"
   recarregar
+  atualizar_sddm paleta "$2" "$JANGADA_PAPEL"
   info "paleta $2 aplicada nos dez arquivos; papel de parede preservado"
-  info "SDDM: o dono precisa executar jangada-sddm aplicar"
   exit 0
 fi
 
@@ -534,16 +1185,16 @@ if (( modo_proximo )); then
   [[ $# -eq 1 ]] || morrer "uso: jangada-tema proximo"
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
   if simulando; then
-    tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario"
-    leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"
+    tema_py verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario" "$JANGADA_PATH"
+    leitura="$(tema_py proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"
     {
       IFS= read -r proximo_tema
       IFS= read -r _
       IFS= read -r papel_novo
+      IFS= read -r rotulo
     } <<<"$leitura"
     plano="$(python3 -E -s "$gerador" plano "$proximo_tema" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
       "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
-    rotulo="$(rotulo_tema "$proximo_tema")"
     info "[simulação] jangada-tema proximo: aplicaria o tema $rotulo ($proximo_tema)"
     info "[simulação] usaria o papel de parede $papel_novo"
     while IFS= read -r arquivo; do
@@ -555,13 +1206,12 @@ if (( modo_proximo )); then
       info "[simulação] sem $conf_usuario; aplicaria o papel sem guardar a chave"
     fi
     info "[simulação] atualizaria o registro em $JANGADA_ESTADO/tema/estado.json"
-    info "[simulação] aplicaria o papel, recarregaria waybar, mako e Hyprland e notificaria $rotulo"
-    info "SDDM: o dono precisa executar jangada-sddm aplicar"
+    info "[simulação] aplicaria o papel, atualizaria bloqueio e login (se instalado), recarregaria waybar, mako e Hyprland e notificaria $rotulo"
     exit 0
   fi
   estado_tema="$JANGADA_ESTADO/tema"
   trava="$estado_tema/troca.lock"
-  if ! tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario"; then
+  if ! tema_py verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario" "$JANGADA_PATH"; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema"
     exit 1
   fi
@@ -577,7 +1227,8 @@ if (( modo_proximo )); then
     exit 0
   fi
   # Releia a configuração sob a trava, antes de qualquer decisão.
-  if ! tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario" 9>&-; then
+  # _sddm_tema_teste foi fixado antes da carga e segue imune ao jangada.conf.
+  if ! tema_py verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario" "$JANGADA_PATH" 9>&-; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema" 9>&-
     exit 1
   fi
@@ -586,7 +1237,8 @@ if (( modo_proximo )); then
   conf_usuario="$JANGADA_CONFIG/jangada.conf"
   cache_papel="$JANGADA_ESTADO/papel"
   papeis_hyprlock="$JANGADA_CONFIG/hyprlock/papeis.conf"
-  if ! leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH" 9>&-)"; then
+  hyprlock_conf="$JANGADA_CONFIG/hyprlock/hyprlock.conf"
+  if ! leitura="$(tema_py proximo "$JANGADA_ESTADO" "$JANGADA_PATH" 9>&-)"; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao ler estado do tema" 9>&-
     exit 1
   fi
@@ -594,8 +1246,8 @@ if (( modo_proximo )); then
     IFS= read -r proximo_tema
     IFS= read -r tema_anterior
     IFS= read -r papel_novo
+    IFS= read -r rotulo
   } <<<"$leitura"
-  rotulo="$(rotulo_tema "$proximo_tema")"
   # Fora de if/||/&& para manter set -e ativo dentro do subshell.
   set +e
   ( set -euo pipefail; aplicar_paleta "$proximo_tema" "$papel_novo" ) 9>&-
@@ -613,18 +1265,35 @@ if (( modo_proximo )); then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao guardar papel de $rotulo" 9>&-
     exit "$rc"
   fi
-  if ! tema_estado gravar "$JANGADA_ESTADO" proximo "$proximo_tema" "$tema_anterior" "$JANGADA_PAPEL" 9>&-; then
+  if ! tema_py gravar "$JANGADA_ESTADO" "$JANGADA_PATH" proximo "$proximo_tema" "$tema_anterior" "$JANGADA_PAPEL" 9>&-; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao registrar $rotulo" 9>&-
     exit 1
   fi
   # Fecha o descritor 9 nos filhos para nenhum processo residente reter a trava.
-  aplicar_papel "$papel_novo" 9>&-
+  aplicar_papel "$papel_novo" proximo "$proximo_tema" 9>&-
   recarregar 9>&-
+  atualizar_sddm proximo "$proximo_tema" "$papel_novo" 9>&-
   jangada_notificar -s jangada-tema "Tema" "$rotulo" 9>&-
   info "tema $rotulo aplicado"
-  info "SDDM: o dono precisa executar jangada-sddm aplicar"
   exit 0
 fi
+
+case "${1:-}" in
+  --aplicar-papel)
+    aplicar_papel "$JANGADA_PAPEL" aplicar-papel ""
+    atualizar_sddm aplicar-papel "" "$JANGADA_PAPEL"
+    exit 0
+    ;;
+  --escolher)
+    img="$(escolher)" || exit 0
+    [[ -n "$img" ]] && exec "$0" "$img"
+    exit 0
+    ;;
+  "" | -h | --ajuda)
+    sed -n '2,10s/^# \{0,1\}//p' "$0"
+    exit 0
+    ;;
+esac
 
 command -v matugen >/dev/null 2>&1 || { echo "matugen não instalado" >&2; exit 1; }
 
@@ -642,32 +1311,22 @@ if [[ "$JANGADA_CONFIG" != "$HOME/.config/jangada" ]]; then
 fi
 
 case "${1:-}" in
-  --aplicar-papel)
-    aplicar_papel
-    ;;
   --cor)
     # A regra 3 preserva também ajustes manuais antes de regenerar o arquivo.
     for arquivo in waybar/cores.css fuzzel/fuzzel.ini mako/config fichas.json; do
       copia_seguranca "$JANGADA_CONFIG/$arquivo"
     done
     matugen color hex "${2:?informe a cor, ex.: #4f8fba}" -c "$matugen_cfg" -m dark -t "$JANGADA_TEMA_ESQUEMA"
-    python3 "$JANGADA_PATH/default/visual/fichas.py" "$JANGADA_CONFIG/fichas.json"
+    python3 -I "$JANGADA_PATH/default/visual/fichas.py" "$JANGADA_CONFIG/fichas.json"
     # Sem imagem, o matugen escreve "path = Null" no hyprlock.conf; o hyprlock
     # tentaria abrir um arquivo chamado Null. Sem a linha, ele usa a cor.
     sed -i '/^[[:space:]]*path = Null$/d' "$JANGADA_CONFIG/hyprlock/hyprlock.conf" 2>/dev/null || true
+    tema_py gravar "$JANGADA_ESTADO" "$JANGADA_PATH" sem-nome "" || aviso "tema atual não registrado"
     # Sem a imagem do bloqueio, o bloqueio fica só com a cor, como o hyprlock.conf.
-    gravar_bloqueio ""
+    gravar_bloqueio "" cor ""
     "$JANGADA_PATH/bin/jangada-vidro" --tema
-    tema_estado gravar "$JANGADA_ESTADO" sem-nome "" || aviso "tema atual não registrado"
     recarregar
-    aviso_sddm ""
-    ;;
-  --escolher)
-    img="$(escolher)" || exit 0
-    [[ -n "$img" ]] && exec "$0" "$img"
-    ;;
-  "" | -h | --ajuda)
-    sed -n '2,10s/^# \{0,1\}//p' "$0"
+    atualizar_sddm cor "" ""
     ;;
   *)
     img="$(realpath -- "$1")"
@@ -681,13 +1340,13 @@ case "${1:-}" in
       copia_seguranca "$JANGADA_CONFIG/$arquivo"
     done
     matugen image "$img" -c "$matugen_cfg" -m dark -t "$JANGADA_TEMA_ESQUEMA"
-    python3 "$JANGADA_PATH/default/visual/fichas.py" "$JANGADA_CONFIG/fichas.json"
+    python3 -I "$JANGADA_PATH/default/visual/fichas.py" "$JANGADA_CONFIG/fichas.json"
     salvar_papel "$img"
-    aplicar_papel "$img"
+    tema_py gravar "$JANGADA_ESTADO" "$JANGADA_PATH" sem-nome "" || aviso "tema atual não registrado"
+    aplicar_papel "$img" imagem ""
     "$JANGADA_PATH/bin/jangada-vidro" --tema
-    tema_estado gravar "$JANGADA_ESTADO" sem-nome "" || aviso "tema atual não registrado"
     recarregar
-    aviso_sddm "$img"
+    atualizar_sddm imagem "" "$img"
     # O jangada-gancho é do Core: sem ele, os ganchos do usuário não rodam.
     if command -v jangada-gancho >/dev/null 2>&1; then jangada-gancho pos-tema "$img"; fi
     ;;
