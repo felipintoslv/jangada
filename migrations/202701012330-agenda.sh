@@ -41,12 +41,12 @@ if [[ ! -e "$conf" ]]; then
   fi
   origem_conf="$modelo"
   tmp_modelo=""
-  padrao_cfg="$(python3 -c 'import os, sys; print(os.path.normpath(os.path.join(os.path.expanduser("~"), ".config", "jangada")))')"
-  atual_cfg="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$JANGADA_CONFIG")"
+  padrao_cfg="$(python3 -I -c 'import os, sys; print(os.path.normpath(os.path.join(os.path.expanduser("~"), ".config", "jangada")))')"
+  atual_cfg="$(python3 -I -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$JANGADA_CONFIG")"
   if [[ "$atual_cfg" != "$padrao_cfg" ]]; then
     tmp_modelo="$(mktemp)"
     trap 'rm -f "$tmp_modelo"' EXIT
-    python3 - "$modelo" "$tmp_modelo" "$atual_cfg" <<'PY'
+    python3 -I - "$modelo" "$tmp_modelo" "$atual_cfg" <<'PY'
 import os, sys
 origem, destino, cfg_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 nova_linha = (
@@ -87,7 +87,7 @@ else
   while IFS=$'\t' read -r col1 col2; do
     status_conf="$col1"
     msg_conf="$col2"
-  done < <(python3 - "$conf" "$tmp_conf" "$JANGADA_CONFIG" <<'PY'
+  done < <(python3 -I - "$conf" "$tmp_conf" "$JANGADA_CONFIG" <<'PY'
 import errno
 import os
 import re
@@ -310,7 +310,7 @@ msg_cache=""
 while IFS=$'\t' read -r col1 col2; do
   status_cache="$col1"
   msg_cache="$col2"
-done < <(python3 - "$cache" "$agenda" "$JANGADA_CONFIG" "$JANGADA_ESTADO" "$simular_flag" <<'PY'
+done < <(python3 -I - "$cache" "$agenda" "$JANGADA_CONFIG" "$JANGADA_ESTADO" "$simular_flag" <<'PY'
 import contextlib
 import datetime
 import fcntl

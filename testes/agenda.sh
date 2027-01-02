@@ -404,6 +404,25 @@ else:
     raise AssertionError("zip corrompido deveria ter falhado")
 assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
 
+# .ics com HTML e .ics truncado sem END:VCALENDAR recusam mantendo agenda.json intacto.
+for nome_inv, corpo_inv in [
+    ("pagina_html.ics", b"<html><body>Entrar</body></html>\r\n"),
+    (
+        "truncado.ics",
+        b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270102\r\nSUMMARY:X\r\nEND:VEVENT\r\n",
+    ),
+]:
+    p_inv = os.path.join(tmp, nome_inv)
+    with open(p_inv, "wb") as f:
+        f.write(corpo_inv)
+    try:
+        cal.atualizar_agenda(caminho=p_inv, hoje=HOJE, fuso=FUSO)
+    except cal.ErroAgenda as e:
+        assert "mantida" in str(e), str(e)
+    else:
+        raise AssertionError(f"{nome_inv} deveria ter falhado")
+    assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
 # .ics enorme (> 50 MiB, arquivo esparso para criar instantaneamente)
 enorme_path = os.path.join(tmp, "enorme.ics")
 with open(enorme_path, "wb") as f:
@@ -562,6 +581,105 @@ except cal.ErroAgenda as e:
 else:
     raise AssertionError("caminho inexistente deveria falhar")
 
+# UNTIL=99991231 em America/Sao_Paulo não estoura OverflowError e expande até o horizonte;
+# evento com overflow real em UNTIL é pulado isoladamente (contado em ignorados).
+ics_until_ext = os.path.join(tmp, "until_extremo.ics")
+with open(ics_until_ext, "w", encoding="utf-8") as f:
+    f.write(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\nUID:u9999\r\n"
+        "DTSTART;TZID=America/Sao_Paulo:20270105T090000\r\n"
+        "RRULE:FREQ=YEARLY;UNTIL=99991231\r\n"
+        "SUMMARY:Anual sem fim\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:u0001\r\n"
+        "DTSTART;TZID=Asia/Tokyo:20270106T090000\r\n"
+        "RRULE:FREQ=YEARLY;UNTIL=00010101T000000\r\n"
+        "SUMMARY:Overflow ano 1\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:ok1\r\n"
+        "DTSTART;VALUE=DATE:20270107\r\n"
+        "SUMMARY:Normal\r\nEND:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+res_ext = cal.atualizar_agenda(caminho=ics_until_ext, hoje=HOJE, fuso=FUSO)
+assert res_ext["ignorados"] == 1, res_ext
+assert res_ext["eventos"].get("2027-01-05") == ["09:00 Anual sem fim"], res_ext["eventos"]
+assert res_ext["eventos"].get("2029-01-05") == ["09:00 Anual sem fim"], res_ext["eventos"]
+assert "2030-01-05" not in res_ext["eventos"]
+assert res_ext["eventos"].get("2027-01-07") == ["Normal"]
+
+# Interrupção (KeyboardInterrupt) encerra o grupo do filho sem deixá-lo órfão;
+# e RLIMIT_CPU é aplicado no filho.
+procs_capturados = []
+orig_popen = cal.subprocess.Popen
+class _PopenInterrompido(orig_popen):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        procs_capturados.append(self)
+    def communicate(self, *a, **kw):
+        raise KeyboardInterrupt()
+
+cal.subprocess.Popen = _PopenInterrompido
+try:
+    try:
+        cal.atualizar_agenda(caminho=ics_lento, hoje=HOJE, fuso=FUSO, timeout=5)
+    except KeyboardInterrupt:
+        pass
+    else:
+        raise AssertionError("KeyboardInterrupt deveria propagar")
+finally:
+    cal.subprocess.Popen = orig_popen
+assert len(procs_capturados) == 1
+assert procs_capturados[0].poll() is not None, "filho deveria ter sido encerrado no Ctrl+C"
+
+subprocess.run(
+    [
+        sys.executable, "-I", "-c",
+        "import importlib.util, resource, sys; "
+        "spec = importlib.util.spec_from_file_location('cal', sys.argv[1]); "
+        "cal = importlib.util.module_from_spec(spec); spec.loader.exec_module(cal); "
+        "cal._aplicar_limite_cpu_filho(17); "
+        "soft, hard = resource.getrlimit(resource.RLIMIT_CPU); "
+        "assert soft == 17 and hard == 17, (soft, hard)",
+        f"{tmp}/calendario_mod.py",
+    ],
+    check=True,
+)
+
+# Toda falha em atualizar_agenda (disco cheio na gravação, falha no TemporaryFile
+# ou agenda.json symlink) vira ErroAgenda com aviso de agenda mantida.
+cal.atualizar_agenda(caminho=zip_arq, hoje=HOJE, fuso=FUSO)
+agenda_snapshot = open(cal.AGENDA_FILE, "rb").read()
+
+orig_dump = cal.json.dump
+def dump_cheio(*a, **kw):
+    raise OSError(28, "No space left on device")
+cal.json.dump = dump_cheio
+try:
+    try:
+        cal.atualizar_agenda(caminho=ics_until_ext, hoje=HOJE, fuso=FUSO)
+    except cal.ErroAgenda as e:
+        assert "mantida" in str(e), str(e)
+    else:
+        raise AssertionError("falha de gravação deveria virar ErroAgenda")
+finally:
+    cal.json.dump = orig_dump
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+orig_tmpfile = cal.tempfile.TemporaryFile
+def tmpfile_cheio(*a, **kw):
+    raise OSError(28, "No space left on device")
+cal.tempfile.TemporaryFile = tmpfile_cheio
+try:
+    try:
+        cal.atualizar_agenda(caminho=ics_until_ext, hoje=HOJE, fuso=FUSO)
+    except cal.ErroAgenda as e:
+        assert "mantida" in str(e), str(e)
+    else:
+        raise AssertionError("falha no TemporaryFile deveria virar ErroAgenda")
+finally:
+    cal.tempfile.TemporaryFile = orig_tmpfile
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
 # 2g. Sem dateutil: atualizar falha citando python-dateutil; o resto funciona.
 orig_import = builtins.__import__
 def import_sem_dateutil(name, *args, **kwargs):
@@ -633,18 +751,42 @@ ag_ny = json.load(open(os.path.join(casa_ny, ".config", "jangada", "agenda.json"
 assert ag_ny["eventos"].get("2027-01-15") == ["10:00 Inverno NY"], ag_ny["eventos"]
 assert ag_ny["eventos"].get("2027-07-15") == ["11:00 Verao NY"], ag_ny["eventos"]
 
-# Confere também o fallback astimezone() sem ZoneInfo num processo com TZ=America/New_York.
+# Confere também o fallback astimezone() sem ZoneInfo num processo com TZ=America/New_York:
+# tanto eventos em UTC quanto RRULE sem fuso (e TZID desconhecido) atravessando horário de verão,
+# com UNTIL em UTC convertido para hora local sem fuso.
+ics_dst_rrule = os.path.join(tmp, "dst_rrule_sem_fuso.ics")
+with open(ics_dst_rrule, "w", encoding="utf-8") as f:
+    f.write(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\nUID:flutuante-ny\r\n"
+        "DTSTART:20270101T090000\r\n"
+        "RRULE:FREQ=MONTHLY;UNTIL=20270701T130000Z\r\n"
+        "SUMMARY:Sem fuso\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:tzid-desc-ny\r\n"
+        "DTSTART;TZID=Fuso/Desconhecido:20270102T090000\r\n"
+        "RRULE:FREQ=MONTHLY;COUNT=7\r\n"
+        "SUMMARY:TZID desconhecido\r\nEND:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
 subprocess.run(
     [
-        sys.executable, "-c",
-        "import importlib.util, sys; "
+        sys.executable, "-I", "-c",
+        "import datetime, importlib.util, sys; "
         "spec = importlib.util.spec_from_file_location('cal', sys.argv[1]); "
         "cal = importlib.util.module_from_spec(spec); spec.loader.exec_module(cal); "
         "cal._obter_zoneinfo_sistema = lambda: None; "
         "pares = cal.parsear_ics(open(sys.argv[2], 'rb').read()); "
-        "assert pares == [('2027-01-15', '10:00 Inverno NY'), ('2027-07-15', '11:00 Verao NY')], pares",
+        "assert pares == [('2027-01-15', '10:00 Inverno NY'), ('2027-07-15', '11:00 Verao NY')], pares; "
+        "pares_rr = cal.parsear_ics(open(sys.argv[3], 'rb').read(), hoje=datetime.date(2027, 1, 1)); "
+        "mapa = {}; [mapa.setdefault(d, []).append(t) for d, t in pares_rr]; "
+        "assert mapa.get('2027-01-01') == ['09:00 Sem fuso'], mapa; "
+        "assert mapa.get('2027-07-01') == ['09:00 Sem fuso'], mapa; "
+        "assert '2027-08-01' not in mapa, mapa; "
+        "assert mapa.get('2027-01-02') == ['09:00 TZID desconhecido'], mapa; "
+        "assert mapa.get('2027-07-02') == ['09:00 TZID desconhecido'], mapa",
         f"{tmp}/calendario_mod.py",
         ics_dst_sys,
+        ics_dst_rrule,
     ],
     check=True,
     env=env_ny,
@@ -709,6 +851,53 @@ timeout 5 env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOM
     >"$tmp/cli5.out" 2>"$tmp/cli5.err"; rc=$?
 conferir "CLI jangada-agenda recusa FIFO sem travar" test "$rc" -eq 1
 rm -f "$casa_cli/Downloads/canal.ics"
+
+# Falha na leitura/gravação de agenda.json (symlink) sai com 1, avisa mantida e sem traceback.
+casa_sym_ag="$tmp/casa_sym_ag"
+mkdir -p "$casa_sym_ag/.config/jangada" "$casa_sym_ag/.local/state/jangada"
+ln -s "$tmp/alvo_sym_ag" "$casa_sym_ag/.config/jangada/agenda.json"
+env HOME="$casa_sym_ag" XDG_CONFIG_HOME="$casa_sym_ag/.config" XDG_STATE_HOME="$casa_sym_ag/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" "$casa_cli/Downloads/export.ics" \
+    >"$tmp/cli_sym_ag.out" 2>"$tmp/cli_sym_ag.err"; rc=$?
+conferir "CLI jangada-agenda com agenda.json symlink sai com 1, avisa mantida e sem traceback" \
+    bash -c 'test "$1" -eq 1 && grep -q "mantida" "$2" && ! grep -q "Traceback" "$2"' _ \
+    "$rc" "$tmp/cli_sym_ag.err"
+
+# python3 -I ignora dateutil.py e json.py plantados na pasta atual (calendário e migração).
+armadilha="$tmp/armadilha"
+mkdir -p "$armadilha"
+printf 'open("%s/executou", "w").write("dateutil"); raise SystemExit(99)\n' "$armadilha" >"$armadilha/dateutil.py"
+printf 'open("%s/executou", "w").write("json"); raise SystemExit(99)\n' "$armadilha" >"$armadilha/json.py"
+cat >"$tmp/iso_rrule.ics" <<'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:iso-rr
+DTSTART;VALUE=DATE:20270901
+RRULE:FREQ=DAILY;COUNT=2
+SUMMARY:Isolado
+END:VEVENT
+END:VCALENDAR
+ICS
+casa_iso="$tmp/casa_iso"
+mkdir -p "$casa_iso/.config/jangada" "$casa_iso/.local/state/jangada"
+printf '{"2027-09-01": ["Isolado"]}\n' >"$casa_iso/.local/state/jangada/calendario-cache.json"
+(
+    cd "$armadilha" &&
+    env HOME="$casa_iso" XDG_CONFIG_HOME="$casa_iso/.config" XDG_STATE_HOME="$casa_iso/.local/state" \
+        JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
+        bash "$repo/migrations/202701012330-agenda.sh" >/dev/null 2>&1 &&
+    env HOME="$casa_iso" XDG_CONFIG_HOME="$casa_iso/.config" XDG_STATE_HOME="$casa_iso/.local/state" \
+        JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
+        bash "$repo/migrations/202701012330-agenda.sh" >/dev/null 2>&1
+); rc_m=$?
+(
+    cd "$armadilha" &&
+    env HOME="$casa_iso" XDG_CONFIG_HOME="$casa_iso/.config" XDG_STATE_HOME="$casa_iso/.local/state" \
+        TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" "$tmp/iso_rrule.ics" >/dev/null 2>&1
+); rc_a=$?
+conferir "python3 -I ignora dateutil.py e json.py plantados na pasta atual" \
+    test "$rc_m" -eq 0 -a "$rc_a" -eq 0 -a ! -e "$armadilha/executou"
 
 # 4. Migração migrations/202701012330-agenda.sh (todos os cenários).
 mig="$repo/migrations/202701012330-agenda.sh"
@@ -998,6 +1187,29 @@ try:
     assert "1 evento(s) lido(s)" in mensagens[0][1], mensagens[0][1]
     assert w1.eventos_externos.get("2027-01-03") == ["Da janela"], w1.eventos_externos
     assert w1.lbl_agenda_atualizada.text().startswith("Agenda atualizada em ")
+
+    # Mesmo arquivo atualizado por fora (ex.: no terminal): janela aplica eventos e data novos.
+    mensagens.clear()
+    ics_externo = os.path.join(dl, "externo.ics")
+    with open(ics_externo, "w", encoding="utf-8") as f:
+        f.write(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+            "DTSTART;VALUE=DATE:20270105\r\nSUMMARY:Atualizado no terminal\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    os.utime(ics_externo, (time.time() + 5, time.time() + 5))
+    cal.atualizar_agenda(caminho=ics_externo, hoje=datetime.date(2027, 1, 2), fuso="America/Sao_Paulo")
+    # w1 ainda mostra os dados antigos em memória antes de clicar no botão.
+    assert "2027-01-05" not in w1.eventos_externos
+    w1.iniciar_atualizacao_agenda()
+    w1._thread_atualizar.finished.connect(app.quit)
+    QTimer.singleShot(5000, app.quit)
+    app.exec()
+    app.processEvents()
+    assert len(mensagens) == 1 and mensagens[0][0] == "info", mensagens
+    assert "mesmo arquivo" in mensagens[0][1], mensagens[0][1]
+    assert w1.eventos_externos.get("2027-01-05") == ["Atualizado no terminal"], w1.eventos_externos
+    assert w1.lbl_agenda_atualizada.text().startswith("Agenda atualizada em 02/01/2027 "), w1.lbl_agenda_atualizada.text()
 
     # Prazo também funciona dentro da thread Qt (sem signal.alarm) com regra lenta real
     # e mantém a agenda anterior.

@@ -15,14 +15,16 @@ fi
 JANGADA_CALENDARIO_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 export JANGADA_CALENDARIO_BIN
 
-exec python3 - "$@" << 'PYEOF'
+exec python3 -I - "$@" << 'PYEOF'
 import sys
 import os
 import io
 import json
+import math
 import re
 import fnmatch
 import hashlib
+import resource
 import signal
 import subprocess
 import datetime
@@ -741,7 +743,31 @@ def _filtro_mes_dia_impossivel(params_rrule):
     return True
 
 
-def _normalizar_rrule(rrule_str, eh_dia_inteiro, dtstart_rrule, data_limite, tz_evento):
+def _dtstart_usa_fuso_local(params, valor):
+    """Verdadeiro quando DTSTART com hora não tem Z nem TZID conhecido (hora local flutuante)."""
+    val = valor.strip()
+    if not re.match(r"^\d{8}T\d{6}(Z?)$", val):
+        return False
+    if val.endswith("Z"):
+        return False
+    tzid = _extrair_tzid(params)
+    if tzid:
+        try:
+            ZoneInfo(tzid)
+        except (ZoneInfoNotFoundError, ValueError, KeyError):
+            return True
+        return False
+    return True
+
+
+def _normalizar_rrule(
+    rrule_str,
+    eh_dia_inteiro,
+    dtstart_rrule,
+    data_limite,
+    tz_evento,
+    sem_fuso_local=False,
+):
     """Valida e normaliza RRULE (UNTIL em data ou UTC, limite de horizonte e frequência).
 
     Retorna None quando a regra não pode produzir ocorrências dentro do horizonte,
@@ -793,14 +819,27 @@ def _normalizar_rrule(rrule_str, eh_dia_inteiro, dtstart_rrule, data_limite, tz_
 
     until_raw = mapa.get("UNTIL")
     until_efetivo = None
-    if eh_dia_inteiro:
+    data_teto_margem = data_limite + datetime.timedelta(days=2)
+
+    if eh_dia_inteiro or sem_fuso_local:
         limite_naive = datetime.datetime(data_limite.year, data_limite.month, data_limite.day, 23, 59, 59)
         if until_raw is not None:
-            m_dt = re.match(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$", until_raw)
+            m_dt = re.match(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$", until_raw)
             m_d = re.match(r"^(\d{4})(\d{2})(\d{2})$", until_raw)
             if m_dt:
-                ano, mes, dia, h, mi, s = map(int, m_dt.groups())
-                until_dt = datetime.datetime(ano, mes, dia, h, mi, s)
+                ano, mes, dia, h, mi, s = map(int, m_dt.groups()[:6])
+                eh_utc_until = m_dt.group(7) == "Z"
+                until_naive = datetime.datetime(ano, mes, dia, h, mi, s)
+                if until_naive.date() > data_teto_margem:
+                    until_dt = limite_naive
+                elif sem_fuso_local and eh_utc_until:
+                    until_dt = (
+                        until_naive.replace(tzinfo=datetime.timezone.utc)
+                        .astimezone()
+                        .replace(tzinfo=None)
+                    )
+                else:
+                    until_dt = until_naive
             elif m_d:
                 ano, mes, dia = map(int, m_d.groups())
                 until_dt = datetime.datetime(ano, mes, dia, 23, 59, 59)
@@ -824,17 +863,20 @@ def _normalizar_rrule(rrule_str, eh_dia_inteiro, dtstart_rrule, data_limite, tz_
             m_d = re.match(r"^(\d{4})(\d{2})(\d{2})$", until_raw)
             if m_dt:
                 ano, mes, dia, h, mi, s = map(int, m_dt.groups()[:6])
-                if m_dt.group(7) == "Z":
-                    until_dt = datetime.datetime(ano, mes, dia, h, mi, s, tzinfo=datetime.timezone.utc)
+                until_naive = datetime.datetime(ano, mes, dia, h, mi, s)
+                if until_naive.date() > data_teto_margem:
+                    until_dt = limite_utc
+                elif m_dt.group(7) == "Z":
+                    until_dt = until_naive.replace(tzinfo=datetime.timezone.utc)
                 else:
-                    until_dt = _em_fuso_local(
-                        datetime.datetime(ano, mes, dia, h, mi, s), tz_evento
-                    ).astimezone(datetime.timezone.utc)
+                    until_dt = _em_fuso_local(until_naive, tz_evento).astimezone(datetime.timezone.utc)
             elif m_d:
                 ano, mes, dia = map(int, m_d.groups())
-                until_dt = _em_fuso_local(
-                    datetime.datetime(ano, mes, dia, 23, 59, 59), tz_evento
-                ).astimezone(datetime.timezone.utc)
+                until_naive = datetime.datetime(ano, mes, dia, 23, 59, 59)
+                if until_naive.date() > data_teto_margem:
+                    until_dt = limite_utc
+                else:
+                    until_dt = _em_fuso_local(until_naive, tz_evento).astimezone(datetime.timezone.utc)
             else:
                 raise ValueError("UNTIL inválido")
             until_efetivo = min(until_dt, limite_utc)
@@ -1231,17 +1273,30 @@ def _processar_calendario_linhas(
         if ev["rrule"] is not None:
             if rrule_mod is None:
                 rrule_mod = _importar_rrule()
+            sem_fuso_local = (
+                not eh_dia_inteiro
+                and fuso_local is None
+                and _dtstart_usa_fuso_local(ev["dtstart"][0], ev["dtstart"][1])
+            )
             if eh_dia_inteiro:
                 dtstart_rrule = datetime.datetime(dtstart_val.year, dtstart_val.month, dtstart_val.day, 0, 0, 0)
                 tz_evento = fuso_local
+            elif sem_fuso_local:
+                dtstart_rrule = dtstart_val.replace(tzinfo=None)
+                tz_evento = None
             else:
                 dtstart_rrule = dtstart_val
                 tz_evento = dtstart_val.tzinfo
             try:
                 norm = _normalizar_rrule(
-                    ev["rrule"], eh_dia_inteiro, dtstart_rrule, data_limite, tz_evento
+                    ev["rrule"],
+                    eh_dia_inteiro,
+                    dtstart_rrule,
+                    data_limite,
+                    tz_evento,
+                    sem_fuso_local=sem_fuso_local,
                 )
-            except ValueError:
+            except (ValueError, OverflowError, OSError):
                 ignorados += 1
                 continue
 
@@ -1261,6 +1316,13 @@ def _processar_calendario_linhas(
                             if occ.date() > data_limite:
                                 break
                             occ_valor = occ.date()
+                        elif sem_fuso_local:
+                            if occ.date() > data_limite:
+                                break
+                            try:
+                                occ_valor = _em_fuso_local(occ, None)
+                            except (OverflowError, ValueError, OSError):
+                                continue
                         else:
                             try:
                                 occ_local = _para_fuso_local(occ, fuso_local)
@@ -1292,11 +1354,18 @@ def _processar_calendario_linhas(
                         continue
                 else:
                     if rd_dia_int:
-                        rd_valor = datetime.datetime(
+                        rd_naive = datetime.datetime(
                             rd_item.year, rd_item.month, rd_item.day,
                             dtstart_val.hour, dtstart_val.minute, dtstart_val.second,
-                            tzinfo=dtstart_val.tzinfo,
                         )
+                        try:
+                            rd_valor = (
+                                _em_fuso_local(rd_naive, None)
+                                if sem_fuso_local
+                                else rd_naive.replace(tzinfo=dtstart_val.tzinfo)
+                            )
+                        except (OverflowError, ValueError, OSError):
+                            continue
                     else:
                         rd_valor = rd_item
                     try:
@@ -1568,11 +1637,51 @@ def _deserializar_fuso(spec):
 def _comando_filho_expansao():
     arquivo_atual = globals().get("__file__")
     if arquivo_atual and arquivo_atual != "<stdin>" and os.path.isfile(arquivo_atual):
-        return [sys.executable, arquivo_atual, "--expandir-agenda-interno"]
+        return [sys.executable, "-I", arquivo_atual, "--expandir-agenda-interno"]
     script_bin = os.environ.get("JANGADA_CALENDARIO_BIN")
     if script_bin and os.path.isfile(script_bin):
         return [script_bin, "--expandir-agenda-interno"]
     return None
+
+
+def _garantir_aviso_mantida(mensagem):
+    limpa = sanitizar_texto_evento(str(mensagem), limite=240)
+    if not limpa:
+        limpa = "falha ao atualizar a agenda"
+    if "agenda anterior foi mantida" in limpa:
+        return limpa
+    if not limpa.endswith("."):
+        limpa += "."
+    return f"{limpa} A agenda anterior foi mantida."
+
+
+def _aplicar_limite_cpu_filho(segundos):
+    if segundos <= 0:
+        return
+    with contextlib.suppress(OSError, ValueError):
+        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        if hard == resource.RLIM_INFINITY or segundos < hard:
+            novo_hard = segundos
+        else:
+            novo_hard = hard
+        novo_soft = segundos if novo_hard == resource.RLIM_INFINITY else min(segundos, novo_hard)
+        resource.setrlimit(resource.RLIMIT_CPU, (novo_soft, novo_hard))
+
+
+def _encerrar_grupo_filho(proc):
+    """Encerra apenas o grupo de processos criado pelo filho (start_new_session=True)."""
+    if proc.poll() is None:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            if os.getpgid(proc.pid) == proc.pid:
+                os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError):
+            proc.wait(timeout=2)
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _expandir_arquivo_agenda_local(
@@ -1660,6 +1769,7 @@ def _cli_expandir_agenda_interno(args):
                 raise ErroAgenda(
                     "o arquivo informado excede o limite de 50 MiB. A agenda anterior foi mantida."
                 )
+        _aplicar_limite_cpu_filho(int(cab.get("cpu_limite", TIMEOUT_EXPANSAO_AGENDA + 5)))
         hoje_ref = datetime.date.fromisoformat(cab["hoje"])
         fuso_local = _deserializar_fuso(cab.get("fuso"))
         eventos_ordenados, total_lidos, total_ign = _expandir_arquivo_agenda_local(
@@ -1728,39 +1838,37 @@ def _expandir_arquivo_agenda_com_prazo(
         "max_entradas_zip": max_entradas_zip,
         "max_eventos_ics": max_eventos_ics,
         "max_registros": max_registros,
+        "cpu_limite": max(1, int(math.ceil(timeout)) + 5),
     }
-    with tempfile.TemporaryFile() as arq_dados:
-        arq_dados.write(json.dumps(cab, ensure_ascii=False).encode("utf-8") + b"\n")
-        arq_dados.write(bruto)
-        arq_dados.flush()
-        arq_dados.seek(0)
-        fd = arq_dados.fileno()
-        os.set_inheritable(fd, True)
-        proc = subprocess.Popen(
-            cmd + [str(fd)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            pass_fds=(fd,),
-            start_new_session=True,
-        )
-        try:
-            stdout, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(OSError):
-                proc.kill()
-            with contextlib.suppress(OSError):
-                proc.wait(timeout=2)
-            for pipe in (proc.stdout, proc.stderr):
-                if pipe is not None:
-                    with contextlib.suppress(OSError):
-                        pipe.close()
-            raise ErroAgenda(
-                f"a leitura da agenda excedeu o prazo de {timeout} segundos. "
-                "A agenda anterior foi mantida."
-            ) from None
+    try:
+        with tempfile.TemporaryFile() as arq_dados:
+            arq_dados.write(json.dumps(cab, ensure_ascii=False).encode("utf-8") + b"\n")
+            arq_dados.write(bruto)
+            arq_dados.flush()
+            arq_dados.seek(0)
+            fd = arq_dados.fileno()
+            os.set_inheritable(fd, True)
+            proc = subprocess.Popen(
+                cmd + [str(fd)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                pass_fds=(fd,),
+                start_new_session=True,
+            )
+            try:
+                stdout, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _encerrar_grupo_filho(proc)
+                raise ErroAgenda(
+                    f"a leitura da agenda excedeu o prazo de {timeout} segundos. "
+                    "A agenda anterior foi mantida."
+                ) from None
+            except BaseException:
+                _encerrar_grupo_filho(proc)
+                raise
+    except OSError as e:
+        raise ErroAgenda(_garantir_aviso_mantida(f"falha ao iniciar a leitura da agenda: {e}")) from None
 
     if proc.returncode != 0 or not stdout:
         raise ErroAgenda(
@@ -1833,8 +1941,11 @@ def atualizar_agenda(
 
     # Confere se o arquivo é o mesmo da última atualização válida antes de processar.
     if os.path.lexists(AGENDA_FILE):
-        with trava_agenda():
-            agenda_atual = _carregar_agenda_travado(avisar_ilegivel=False)
+        try:
+            with trava_agenda():
+                agenda_atual = _carregar_agenda_travado(avisar_ilegivel=False)
+        except (ErroEventos, OSError) as e:
+            raise ErroAgenda(_garantir_aviso_mantida(e)) from None
         if agenda_atual.get("sha256") and agenda_atual["sha256"] == sha256_atual:
             msg = (
                 f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
@@ -1883,7 +1994,10 @@ def atualizar_agenda(
         )
     atualizado_em = agora.isoformat()
 
-    salvar_agenda(eventos_ordenados, atualizado_em=atualizado_em, sha256=sha256_atual)
+    try:
+        salvar_agenda(eventos_ordenados, atualizado_em=atualizado_em, sha256=sha256_atual)
+    except (ErroEventos, OSError) as e:
+        raise ErroAgenda(_garantir_aviso_mantida(e)) from None
 
     msg = (
         f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
@@ -2374,12 +2488,11 @@ class CalendarioJangada(QWidget):
         thread.start()
 
     def _ao_atualizar_ok(self, resultado):
-        if not resultado.get("mesmo_arquivo"):
-            self.eventos_externos = resultado.get("eventos", {})
-            self.agenda_atualizada_em = resultado.get("atualizado_em")
-            self.atualizar_calendario()
-            self.atualizar_painel_eventos()
-            self.atualizar_rotulo_agenda()
+        self.eventos_externos = resultado.get("eventos", {})
+        self.agenda_atualizada_em = resultado.get("atualizado_em")
+        self.atualizar_calendario()
+        self.atualizar_painel_eventos()
+        self.atualizar_rotulo_agenda()
         if self._fechamento_pendente:
             return
         _mostrar_mensagem_qt(self, "info", "Calendário", resultado["mensagem"])
