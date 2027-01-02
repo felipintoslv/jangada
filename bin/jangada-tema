@@ -241,10 +241,10 @@ def gravar_atomico_seguro(arquivo, conteudo, preservar_modo=False):
         raise
 
 
-def atualizar_hyprlock_conf(caminho_conf, imagem, brilho):
+def calcular_hyprlock_conf(caminho_conf, imagem, brilho):
     arq = Path(caminho_conf)
     if not arq.exists() and not arq.is_symlink():
-        return
+        return None, None, None
     alvo = caminho_seguro(arq, arquivo=True)
     original = alvo.read_text(encoding='utf-8')
     linhas = original.splitlines()
@@ -285,7 +285,12 @@ def atualizar_hyprlock_conf(caminho_conf, imagem, brilho):
     if em_bloco:
         saida.extend(bloco)
     novo = '\n'.join(saida) + ('\n' if saida else '')
-    if novo != original:
+    return alvo, original, novo
+
+
+def atualizar_hyprlock_conf(caminho_conf, imagem, brilho):
+    alvo, original, novo = calcular_hyprlock_conf(caminho_conf, imagem, brilho)
+    if alvo is not None and novo != original:
         gravar_atomico_seguro(alvo, novo, preservar_modo=True)
 
 
@@ -781,9 +786,19 @@ def main():
                 linhas.append(f'    brightness = {brilho}')
             linhas.append('}')
         gravar_atomico_seguro(papeis_arq, '\n'.join(linhas) + '\n')
-    elif acao == 'limpar-bloqueio':
-        papeis_arq, conf_arq, img, brilho = Path(args[0]), Path(args[1]), args[2], args[3]
-        gravar_atomico_seguro(papeis_arq, '')
+    elif acao == 'limpar-papeis':
+        gravar_atomico_seguro(Path(args[0]), '')
+    elif acao == 'hyprlock-mudaria':
+        conf_arq, img, brilho = Path(args[0]), args[1], args[2]
+        try:
+            alvo, original, novo = calcular_hyprlock_conf(conf_arq, img, brilho)
+        except (OSError, ValueError) as erro:
+            sys.stderr.write(f'jangada-tema: {erro}\n')
+            sys.exit(2)
+        if alvo is None or novo == original:
+            sys.exit(1)
+    elif acao == 'atualizar-hyprlock':
+        conf_arq, img, brilho = Path(args[0]), args[1], args[2]
         atualizar_hyprlock_conf(conf_arq, img, brilho)
     elif acao == 'atualizar-sddm':
         atualizar_sddm(*args)
@@ -988,8 +1003,22 @@ gravar_bloqueio() {
 
   lista_telas="$(telas || true)"
   if [[ -z "$img" || -z "$lista_telas" ]]; then
-    tema_py limpar-bloqueio "$papeis_hyprlock" "$hyprlock_conf" "$img" "$brilho" \
-      || aviso "não foi possível atualizar a configuração do bloqueio"
+    tema_py limpar-papeis "$papeis_hyprlock" \
+      || aviso "não foi possível limpar $papeis_hyprlock"
+    local mud_rc=0
+    tema_py hyprlock-mudaria "$hyprlock_conf" "$img" "$brilho" || mud_rc=$?
+    if (( mud_rc == 0 )); then
+      if [[ "$modo" != proximo && "$modo" != paleta ]]; then
+        if ! ( set -euo pipefail; copia_seguranca_segura "$hyprlock_conf" ); then
+          aviso "cópia de segurança de $hyprlock_conf falhou; arquivo mantido"
+          return 0
+        fi
+      fi
+      tema_py atualizar-hyprlock "$hyprlock_conf" "$img" "$brilho" \
+        || aviso "não foi possível atualizar $hyprlock_conf"
+    elif (( mud_rc != 1 )); then
+      aviso "não foi possível conferir $hyprlock_conf; arquivo mantido"
+    fi
     return 0
   fi
 
@@ -1336,11 +1365,13 @@ fi
 
 case "${1:-}" in
   --cor)
+    cor_hex="${2:?informe a cor, ex.: #4f8fba}"
+    tema_py validar-tabela "$JANGADA_PATH"
     # A regra 3 preserva também ajustes manuais antes de regenerar o arquivo.
     for arquivo in waybar/cores.css fuzzel/fuzzel.ini mako/config fichas.json; do
       copia_seguranca "$JANGADA_CONFIG/$arquivo"
     done
-    matugen color hex "${2:?informe a cor, ex.: #4f8fba}" -c "$matugen_cfg" -m dark -t "$JANGADA_TEMA_ESQUEMA"
+    matugen color hex "$cor_hex" -c "$matugen_cfg" -m dark -t "$JANGADA_TEMA_ESQUEMA"
     python3 -I "$JANGADA_PATH/default/visual/fichas.py" "$JANGADA_CONFIG/fichas.json"
     # Sem imagem, o matugen escreve "path = Null" no hyprlock.conf; o hyprlock
     # tentaria abrir um arquivo chamado Null. Sem a linha, ele usa a cor.
@@ -1356,6 +1387,7 @@ case "${1:-}" in
     img="$(realpath -- "$1")"
     [[ -f "$img" ]] || { echo "arquivo não encontrado: $1" >&2; exit 1; }
     [[ "$img" != *[[:cntrl:]#]* ]] || { echo "jangada-tema: o caminho não pode conter quebras de linha nem '#'" >&2; exit 1; }
+    tema_py validar-tabela "$JANGADA_PATH"
     # Sem --source-color-index, quem escolhe a cor-fonte entre as candidatas é
     # o "prefer" do config.toml. O índice 0 é só a primeira da lista do
     # matugen: no cordel era o preto azulado do fundo, e as bordas saíam num
