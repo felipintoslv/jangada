@@ -172,12 +172,17 @@ jangada_git_seguro() {
 
 # Notificação do sistema (contrato K3). Só este corpo conhece o notify-send.
 # Sem o programa ou sem serviço de notificação, não faz nada e devolve 0.
-# Com -A, espera o clique e imprime a ação escolhida.
-# Uso: jangada_notificar [-a APLICATIVO] [-u URGÊNCIA] [-A AÇÃO=RÓTULO] TÍTULO MENSAGEM
+# Com -A, espera o clique e imprime a ação escolhida. Com -s CHAVE, substitui
+# a notificação anterior da mesma chave (x-canonical-private-synchronous no mako).
+# Uso: jangada_notificar [-a APLICATIVO] [-u URGÊNCIA] [-A AÇÃO=RÓTULO] [-s CHAVE] TÍTULO MENSAGEM
 jangada_notificar() {
   local app=jangada opcoes=()
-  while [[ "${1:-}" == -[auA] ]]; do
-    if [[ "$1" == -a ]]; then app="$2"; else opcoes+=("$1" "$2"); fi
+  while [[ "${1:-}" == -[auAs] ]]; do
+    case "$1" in
+      -a) app="$2" ;;
+      -s) opcoes+=(-h "string:x-canonical-private-synchronous:$2") ;;
+      *) opcoes+=("$1" "$2") ;;
+    esac
     shift 2
   done
   if command -v notify-send >/dev/null 2>&1; then

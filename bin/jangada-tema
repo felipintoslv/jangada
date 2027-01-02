@@ -4,6 +4,7 @@
 # Uso:
 #   jangada-tema imagem.jpg     usa a imagem como papel de parede e fonte das cores
 #   jangada-tema paleta crepusculo  aplica a paleta sem trocar o papel de parede
+#   jangada-tema proximo        passa ao próximo tema (paleta e papel de parede)
 #   jangada-tema --cor "#hex"   gera as cores a partir de uma cor
 #   jangada-tema --escolher     escolhe uma imagem em ~/Imagens/Papeis (ou ~/Pictures/Wallpapers)
 #   jangada-tema --aplicar-papel  só aplica o papel de parede e o do bloqueio (início da sessão)
@@ -16,9 +17,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/jangada-interface-processos"
 source "$JANGADA_PATH/install/lib.sh"
 
 # Um argumento único "paleta" continua sendo o nome de uma imagem.
+# "proximo" sozinho é sempre o ciclo; imagem com esse nome usa "./proximo".
 modo_paleta=0
+modo_proximo=0
 [[ "${1:-}" == paleta && $# -gt 1 ]] && modo_paleta=1
-if simulando && (( ! modo_paleta )); then
+[[ "${1:-}" == proximo ]] && modo_proximo=1
+if simulando && (( ! modo_paleta && ! modo_proximo )); then
   executar "$0" "$@"
   exit 0
 fi
@@ -187,7 +191,8 @@ aplicar_papel() {
     done < <(telas)
   fi
   jangada_interface_sinalizar swaybg TERM
-  JANGADA_INTERFACE_PROCESSO=papel setsid -f swaybg "${args[@]}" >/dev/null 2>&1
+  # Fecha o descritor 9 para o swaybg de longa duração não reter a trava do ciclo.
+  JANGADA_INTERFACE_PROCESSO=papel setsid -f swaybg "${args[@]}" >/dev/null 2>&1 9>&-
 }
 
 salvar_papel() {
@@ -230,11 +235,276 @@ escolher() {
     [[ -d "$pasta" ]] && break
   done
   if [[ ! -d "$pasta" ]]; then
-    notify-send -a jangada "Papel de parede" "nenhuma pasta de imagens encontrada (crie ~/Imagens/Papeis)" 2>/dev/null || true
+    jangada_notificar "Papel de parede" "nenhuma pasta de imagens encontrada (crie ~/Imagens/Papeis)"
     return 1
   fi
   find "$pasta" -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
     | sort | jangada_fuzzel --prompt "papel de parede: "
+}
+
+rotulo_tema() {
+  case "$1" in
+    crepusculo) printf 'Crepúsculo\n' ;;
+    turquesa) printf 'Turquesa\n' ;;
+    lumon) printf 'Lumon\n' ;;
+    tokyo-night) printf 'Tokyo Night\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# Leitura, validação e gravação atômica do registro em $JANGADA_ESTADO/tema/estado.json.
+tema_estado() {
+  python3 -I - "$@" <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+ORDEM = ('crepusculo', 'turquesa', 'lumon', 'tokyo-night')
+PADROES = {
+    'crepusculo': 'temas/papeis-de-parede/crepusculo/horizonte-mineral.png',
+    'turquesa': 'temas/papeis-de-parede/turquesa/vento.jpg',
+    'lumon': 'temas/papeis-de-parede/lumon/montanhas-azuis.jpg',
+    'tokyo-night': 'temas/papeis-de-parede/tokyo-night/arch-mar-luar.png',
+}
+CAMINHO_INVALIDO = re.compile(r'[\x00-\x1f\x7f#]')
+
+
+def caminho_seguro(caminho, arquivo=False):
+    caminho = Path(os.path.abspath(caminho))
+    for parte in [*reversed(caminho.parents), caminho]:
+        if parte.is_symlink():
+            raise ValueError(f'{parte}: link simbólico recusado')
+        if parte.exists():
+            final = parte == caminho and arquivo
+            if (final and not parte.is_file()) or (not final and not parte.is_dir()):
+                raise ValueError(f'{parte}: tipo de destino inválido')
+    pai = caminho.parent
+    while not pai.exists():
+        pai = pai.parent
+    for parte in (pai, caminho) if caminho.exists() else (pai,):
+        if not os.access(parte, os.W_OK):
+            raise ValueError(f'{parte}: destino sem permissão de escrita')
+    return caminho
+
+
+def caminho_papel_valido(valor):
+    return (isinstance(valor, str) and bool(valor)
+            and not CAMINHO_INVALIDO.search(valor)
+            and os.path.isabs(valor))
+
+
+def ler_dados(arquivo):
+    if not arquivo.exists():
+        return '', '', {}
+    try:
+        bruto = json.loads(arquivo.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return '', '', {}
+    if not isinstance(bruto, dict):
+        return '', '', {}
+    atual_bruto = bruto.get('atual')
+    if atual_bruto is None or atual_bruto == '':
+        atual = ''
+    elif isinstance(atual_bruto, str) and not CAMINHO_INVALIDO.search(atual_bruto):
+        atual = atual_bruto
+    else:
+        atual = '__desconhecido__'
+    ultimo = bruto.get('ultimo_nomeado')
+    ultimo = ultimo if isinstance(ultimo, str) and not CAMINHO_INVALIDO.search(ultimo) else ''
+    papeis = {}
+    brutos = bruto.get('papeis')
+    if isinstance(brutos, dict):
+        for tema, caminho in brutos.items():
+            if tema in ORDEM and caminho_papel_valido(caminho):
+                papeis[tema] = caminho
+    return atual, ultimo, papeis
+
+
+def main():
+    acao, *args = sys.argv[1:]
+    if acao == 'verificar':
+        estado, conf = Path(args[0]), Path(args[1])
+        caminho_seguro(estado / 'tema')
+        caminho_seguro(estado / 'tema/estado.json', arquivo=True)
+        caminho_seguro(estado / 'tema/troca.lock', arquivo=True)
+        if conf.exists() or conf.is_symlink():
+            caminho_seguro(conf, arquivo=True)
+    elif acao == 'verificar-registro':
+        estado = Path(args[0])
+        caminho_seguro(estado / 'tema')
+        caminho_seguro(estado / 'tema/estado.json', arquivo=True)
+    elif acao == 'proximo':
+        estado, jangada_path = Path(args[0]), Path(args[1])
+        arquivo = caminho_seguro(estado / 'tema/estado.json', arquivo=True)
+        atual, ultimo, papeis = ler_dados(arquivo)
+        if atual:
+            if atual in ORDEM:
+                anterior = atual
+                proximo = ORDEM[(ORDEM.index(atual) + 1) % len(ORDEM)]
+            else:
+                anterior = ''
+                proximo = ORDEM[0]
+        elif ultimo in ORDEM:
+            anterior = ultimo
+            proximo = ORDEM[(ORDEM.index(ultimo) + 1) % len(ORDEM)]
+        else:
+            anterior = ''
+            proximo = ORDEM[0]
+        salvo = papeis.get(proximo, '')
+        if salvo and os.path.isfile(salvo) and os.access(salvo, os.R_OK):
+            papel = salvo
+        else:
+            papel = str(jangada_path / PADROES[proximo])
+        print(proximo)
+        print(anterior)
+        print(papel)
+    elif acao == 'gravar':
+        estado, modo, novo = Path(args[0]), args[1], args[2]
+        anterior = args[3] if len(args) > 3 else ''
+        papel_anterior = args[4] if len(args) > 4 else ''
+        pasta = caminho_seguro(estado / 'tema')
+        arquivo = caminho_seguro(pasta / 'estado.json', arquivo=True)
+        _, ultimo, papeis = ler_dados(arquivo)
+        if modo == 'proximo':
+            atual = novo
+            ultimo = novo
+            if anterior in ORDEM and caminho_papel_valido(papel_anterior):
+                papeis[anterior] = papel_anterior
+        elif modo == 'paleta':
+            atual = novo
+            ultimo = novo
+        elif modo == 'sem-nome':
+            atual = ''
+        else:
+            raise ValueError('modo de registro inválido')
+        pasta.mkdir(parents=True, exist_ok=True)
+        conteudo = json.dumps({
+            'versao': 1,
+            'atual': atual,
+            'ultimo_nomeado': ultimo,
+            'papeis': papeis,
+        }, ensure_ascii=False, indent=2) + '\n'
+        fd, tmp = tempfile.mkstemp(prefix='estado-', suffix='.tmp', dir=pasta)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(conteudo)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, arquivo)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    elif acao == 'atualizar-conf':
+        conf, img, destino = Path(args[0]), args[1], Path(args[2])
+        if not caminho_papel_valido(img):
+            raise ValueError('caminho de papel inválido')
+        linhas = conf.read_text(encoding='utf-8').splitlines()
+        nova = 'JANGADA_PAPEL=' + img
+        achou = False
+        saida = []
+        for linha in linhas:
+            if linha.startswith('JANGADA_PAPEL='):
+                saida.append(nova)
+                achou = True
+            else:
+                saida.append(linha)
+        if not achou:
+            saida.append(nova)
+        destino.write_text('\n'.join(saida) + '\n', encoding='utf-8')
+    else:
+        raise ValueError('ação inválida')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError) as erro:
+        sys.exit(f'jangada-tema: {erro}')
+PY
+}
+
+# Cópia de segurança usada pela paleta e pelo ciclo: nunca sobrescreve outra
+# reserva e recusa links simbólicos.
+copia_seguranca_segura() {
+  local arquivo="$1" reserva temporario
+  [[ -e "$arquivo" || -L "$arquivo" ]] || return 0
+  [[ ! -L "$arquivo" && -f "$arquivo" ]] || morrer "arquivo de cópia inválido: $arquivo"
+  reserva="$arquivo.jangada-$(date +%Y%m%d-%H%M%S).bak"
+  if [[ -L "$reserva" || ( -e "$reserva" && ! -f "$reserva" ) ]]; then
+    morrer "destino de cópia de segurança inválido: $reserva"
+  fi
+  copia_igual_existente "$arquivo" && return 0
+  temporario="$(mktemp "$arquivo.jangada-XXXXXX")"
+  [[ ! -f "$reserva" ]] || reserva="$temporario.bak"
+  # ln publica o conteúdo completo no mesmo sistema de arquivos, sem substituir.
+  if ! cp -aT -- "$arquivo" "$temporario" || ! ln -T -- "$temporario" "$reserva"; then
+    rm -f -- "$temporario"
+    morrer "falha ao criar cópia de segurança de $arquivo"
+  fi
+  rm -f -- "$temporario"
+  info "cópia de segurança: $reserva"
+}
+
+salvar_papel_ciclo() {
+  local img="$1" novo
+  if [[ ! -e "$conf_usuario" && ! -L "$conf_usuario" ]]; then
+    aviso "sem $conf_usuario; o papel de parede foi aplicado, mas não foi guardado"
+    return 0
+  fi
+  copia_seguranca_segura "$conf_usuario"
+  novo="$(mktemp "$conf_usuario.jangada-XXXXXX")"
+  if ! tema_estado atualizar-conf "$conf_usuario" "$img" "$novo" \
+    || ! chmod --reference="$conf_usuario" -- "$novo" \
+    || ! mv -fT -- "$novo" "$conf_usuario"; then
+    rm -f -- "$novo"
+    morrer "falha ao atualizar $conf_usuario"
+  fi
+}
+
+aplicar_paleta() {
+  local nome="$1" papel="$2" gerador plano arquivo destino novo
+  gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
+  plano="$(python3 "$gerador" plano "$nome" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+    "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
+  command -v matugen >/dev/null 2>&1 || morrer "matugen não instalado"
+  # Sem local: precisa continuar visível quando o trap EXIT do subshell rodar.
+  _paleta_tmp="$(python3 "$gerador" temporario "$JANGADA_ESTADO")"
+  trap 'rm -rf -- "${_paleta_tmp:-}"' EXIT
+  python3 "$gerador" gerar "$nome" "$_paleta_tmp" "$papel" \
+    "$JANGADA_INTERFACE" "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA"
+  python3 "$gerador" destinos "$JANGADA_CONFIG" "$JANGADA_ESTADO"
+  while IFS= read -r arquivo; do
+    mkdir -p -- "$(dirname "$JANGADA_CONFIG/$arquivo")"
+  done <<<"$plano"
+  # Todas as cópias precedem a primeira substituição, com errexit ativo.
+  while IFS= read -r arquivo; do
+    copia_seguranca_segura "$JANGADA_CONFIG/$arquivo"
+  done <<<"$plano"
+  while IFS= read -r arquivo; do
+    destino="$JANGADA_CONFIG/$arquivo"
+    # A renomeação evita truncar um arquivo se a cópia falhar.
+    novo="$(mktemp "$destino.jangada-XXXXXX")"
+    if ! cp -- "$_paleta_tmp/$arquivo" "$novo"; then
+      rm -f -- "$novo"
+      morrer "falha ao preparar $arquivo; a aplicação pode estar parcial"
+    fi
+    if [[ -e "$destino" || -L "$destino" ]]; then
+      if [[ -L "$destino" || ! -f "$destino" ]] || ! chmod --reference="$destino" -- "$novo"; then
+        rm -f -- "$novo"
+        morrer "destino ou permissões inválidos: $arquivo; a aplicação pode estar parcial"
+      fi
+    fi
+    if ! mv -fT -- "$novo" "$destino"; then
+      rm -f -- "$novo"
+      morrer "falha ao publicar $arquivo; a aplicação pode estar parcial"
+    fi
+  done <<<"$plano"
 }
 
 if (( modo_paleta )); then
@@ -251,60 +521,96 @@ if (( modo_paleta )); then
     info "SDDM: o dono precisa executar jangada-sddm aplicar"
     exit 0
   fi
-  command -v matugen >/dev/null 2>&1 || morrer "matugen não instalado"
-  paleta_tmp="$(python3 "$gerador" temporario "$JANGADA_ESTADO")"
-  trap 'rm -rf -- "$paleta_tmp"' EXIT
-  python3 "$gerador" gerar "$2" "$paleta_tmp" "$JANGADA_PAPEL" \
-    "$JANGADA_INTERFACE" "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA"
-  python3 "$gerador" destinos "$JANGADA_CONFIG" "$JANGADA_ESTADO"
-  while IFS= read -r arquivo; do
-    mkdir -p -- "$(dirname "$JANGADA_CONFIG/$arquivo")"
-  done <<<"$plano"
-  # Só este ramo troca a função da lib: a cópia pronta nunca sobrescreve outra.
-  copia_seguranca() {
-    local arquivo="$1" reserva temporario
-    [[ -e "$arquivo" || -L "$arquivo" ]] || return 0
-    [[ ! -L "$arquivo" && -f "$arquivo" ]] || morrer "arquivo de cópia inválido: $arquivo"
-    reserva="$arquivo.jangada-$(date +%Y%m%d-%H%M%S).bak"
-    if [[ -L "$reserva" || ( -e "$reserva" && ! -f "$reserva" ) ]]; then
-      morrer "destino de cópia de segurança inválido: $reserva"
-    fi
-    copia_igual_existente "$arquivo" && return 0
-    temporario="$(mktemp "$arquivo.jangada-XXXXXX")"
-    [[ ! -f "$reserva" ]] || reserva="$temporario.bak"
-    # ln publica o conteúdo completo no mesmo sistema de arquivos, sem substituir.
-    if ! cp -aT -- "$arquivo" "$temporario" || ! ln -T -- "$temporario" "$reserva"; then
-      rm -f -- "$temporario"
-      morrer "falha ao criar cópia de segurança de $arquivo"
-    fi
-    rm -f -- "$temporario"
-    info "cópia de segurança: $reserva"
-  }
-  # Todas as cópias precedem a primeira substituição, com errexit ativo.
-  while IFS= read -r arquivo; do
-    copia_seguranca "$JANGADA_CONFIG/$arquivo"
-  done <<<"$plano"
-  while IFS= read -r arquivo; do
-    destino="$JANGADA_CONFIG/$arquivo"
-    # A renomeação evita truncar um arquivo se a cópia falhar.
-    novo="$(mktemp "$destino.jangada-XXXXXX")"
-    if ! cp -- "$paleta_tmp/$arquivo" "$novo"; then
-      rm -f -- "$novo"
-      morrer "falha ao preparar $arquivo; a aplicação pode estar parcial"
-    fi
-    if [[ -e "$destino" || -L "$destino" ]]; then
-      if [[ -L "$destino" || ! -f "$destino" ]] || ! chmod --reference="$destino" -- "$novo"; then
-        rm -f -- "$novo"
-        morrer "destino ou permissões inválidos: $arquivo; a aplicação pode estar parcial"
-      fi
-    fi
-    if ! mv -fT -- "$novo" "$destino"; then
-      rm -f -- "$novo"
-      morrer "falha ao publicar $arquivo; a aplicação pode estar parcial"
-    fi
-  done <<<"$plano"
+  tema_estado verificar-registro "$JANGADA_ESTADO"
+  ( aplicar_paleta "$2" "$JANGADA_PAPEL" )
+  tema_estado gravar "$JANGADA_ESTADO" paleta "$2"
   recarregar
   info "paleta $2 aplicada nos dez arquivos; papel de parede preservado"
+  info "SDDM: o dono precisa executar jangada-sddm aplicar"
+  exit 0
+fi
+
+if (( modo_proximo )); then
+  [[ $# -eq 1 ]] || morrer "uso: jangada-tema proximo"
+  gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
+  if simulando; then
+    tema_estado verificar "$JANGADA_ESTADO" "$conf_usuario"
+    leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"
+    {
+      IFS= read -r proximo_tema
+      IFS= read -r _
+      IFS= read -r papel_novo
+    } <<<"$leitura"
+    plano="$(python3 "$gerador" plano "$proximo_tema" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+      "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
+    rotulo="$(rotulo_tema "$proximo_tema")"
+    info "[simulação] jangada-tema proximo: aplicaria o tema $rotulo ($proximo_tema)"
+    info "[simulação] usaria o papel de parede $papel_novo"
+    while IFS= read -r arquivo; do
+      info "[simulação] faria cópia do existente e substituiria $JANGADA_CONFIG/$arquivo"
+    done <<<"$plano"
+    if [[ -f "$conf_usuario" ]]; then
+      info "[simulação] faria cópia de segurança e atualizaria JANGADA_PAPEL em $conf_usuario"
+    else
+      info "[simulação] sem $conf_usuario; aplicaria o papel sem guardar a chave"
+    fi
+    info "[simulação] atualizaria o registro em $JANGADA_ESTADO/tema/estado.json"
+    info "[simulação] aplicaria o papel, recarregaria waybar, mako e Hyprland e notificaria $rotulo"
+    info "SDDM: o dono precisa executar jangada-sddm aplicar"
+    exit 0
+  fi
+  estado_tema="$JANGADA_ESTADO/tema"
+  trava="$estado_tema/troca.lock"
+  if ! tema_estado verificar "$JANGADA_ESTADO" "$conf_usuario"; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema"
+    exit 1
+  fi
+  mkdir -p -- "$estado_tema"
+  if [[ -L "$trava" || ( -e "$trava" && ! -f "$trava" ) ]]; then
+    erro "arquivo de trava inválido: $trava"
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema"
+    exit 1
+  fi
+  # Trava em descritor, sem trap próprio, para não colidir com o trap da paleta.
+  exec 9>>"$trava"
+  if ! flock -n 9; then
+    exit 0
+  fi
+  if ! leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao ler estado do tema"
+    exit 1
+  fi
+  {
+    IFS= read -r proximo_tema
+    IFS= read -r tema_anterior
+    IFS= read -r papel_novo
+  } <<<"$leitura"
+  rotulo="$(rotulo_tema "$proximo_tema")"
+  # Fora de if/||/&& para manter set -e ativo dentro do subshell.
+  set +e
+  ( set -euo pipefail; aplicar_paleta "$proximo_tema" "$papel_novo" )
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao aplicar $rotulo"
+    exit "$rc"
+  fi
+  set +e
+  ( set -euo pipefail; salvar_papel_ciclo "$papel_novo" )
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao guardar papel de $rotulo"
+    exit "$rc"
+  fi
+  if ! tema_estado gravar "$JANGADA_ESTADO" proximo "$proximo_tema" "$tema_anterior" "$JANGADA_PAPEL"; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao registrar $rotulo"
+    exit 1
+  fi
+  aplicar_papel "$papel_novo"
+  recarregar
+  jangada_notificar -s jangada-tema "Tema" "$rotulo"
+  info "tema $rotulo aplicado"
   info "SDDM: o dono precisa executar jangada-sddm aplicar"
   exit 0
 fi
@@ -341,6 +647,7 @@ case "${1:-}" in
     # Sem a imagem do bloqueio, o bloqueio fica só com a cor, como o hyprlock.conf.
     gravar_bloqueio ""
     "$JANGADA_PATH/bin/jangada-vidro" --tema
+    tema_estado gravar "$JANGADA_ESTADO" sem-nome ""
     recarregar
     aviso_sddm ""
     ;;
@@ -367,6 +674,7 @@ case "${1:-}" in
     salvar_papel "$img"
     aplicar_papel "$img"
     "$JANGADA_PATH/bin/jangada-vidro" --tema
+    tema_estado gravar "$JANGADA_ESTADO" sem-nome ""
     recarregar
     aviso_sddm "$img"
     # O jangada-gancho é do Core: sem ele, os ganchos do usuário não rodam.

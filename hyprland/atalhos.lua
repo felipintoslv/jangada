@@ -30,6 +30,7 @@ j.atalho(SUPER .. " + SHIFT + N", "Agente focado antes do atual", "jangada-agent
 -- Sessão
 j.atalho(SUPER .. " + CTRL + R", "Recarregar e mostrar erros", j.cmd("jangada-recarregar"))
 j.atalho(SUPER .. " + CTRL + T", "Trocar papel de parede e cores", j.cmd("jangada-tema", "--escolher"))
+j.atalho(SUPER .. " + SHIFT + T", "Próximo tema", j.cmd("jangada-tema", "proximo"))
 j.atalho(SUPER .. " + CTRL + B", "Mover a barra para a próxima borda", j.cmd("jangada-barra", "--posicao ciclo"))
 
 -- Janelas
