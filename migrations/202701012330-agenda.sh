@@ -69,10 +69,19 @@ with open(destino, "w", encoding="utf-8") as f:
 PY
     origem_conf="$tmp_modelo"
   fi
-  copiar_se_ausente "$origem_conf" "$conf" || {
-    aviso "não consegui criar $conf; migração do cache adiada"
-    exit 0
-  }
+  if simulando; then
+    executar mkdir -p "$(dirname "$conf")"
+    executar cp "$origem_conf" "$conf"
+  else
+    if ! mkdir -p "$(dirname "$conf")" \
+      || ! cp "$origem_conf" "$conf" \
+      || [[ -L "$conf" || ! -f "$conf" ]] \
+      || ! cmp -s -- "$origem_conf" "$conf"; then
+      aviso "não consegui criar $conf igual ao modelo; migração do cache adiada"
+      exit 0
+    fi
+    ok "criado: $conf"
+  fi
 else
   if [[ ! -f "$conf" ]]; then
     aviso "$conf não é um arquivo regular; nada mudou"
@@ -198,7 +207,8 @@ def normalizar_itens_como_core(valor_bruto):
 if len(indices_ativas) == 1:
     idx = indices_ativas[0]
     linha_orig = linhas[idx]
-    fim_linha = "\r\n" if linha_orig.endswith("\r\n") else ("\n" if linha_orig.endswith("\n") else "\n")
+    tem_quebra = linha_orig.endswith("\n")
+    fim_linha = "\r\n" if linha_orig.endswith("\r\n") else "\n"
     sem_fim = linha_orig.rstrip("\r\n")
     prefixo, valor = sem_fim.split("=", 1)
     valor_limpo = valor.rstrip(" \t")
@@ -223,6 +233,12 @@ if len(indices_ativas) == 1:
             faltam.append(canonico)
 
     if not faltam:
+        if not tem_quebra:
+            linhas[idx] = f"{sem_fim}\n"
+            with open(tmp_path, "w", encoding="utf-8") as out:
+                out.write("".join(linhas))
+            print(f"alterar\tacrescentada quebra de linha final em {conf_path}")
+            sys.exit(0)
         print(f"ok\t{conf_path} já oculta agenda.json e eventos.json")
         sys.exit(0)
 
@@ -278,6 +294,57 @@ PY
       exit 0
       ;;
   esac
+fi
+
+# Conferência final antes de (b): relê jangada.conf do disco com o mesmo laço
+# do Core (bin/jangada-config) e confirma a resolução de caminhos do jangada-isolar.
+conferir_ocultacao_core() {
+  if simulando; then
+    info "[simulação] conferiria em $conf se JANGADA_ISOLAR_OCULTAR_EXTRA oculta agenda.json e eventos.json"
+    return 0
+  fi
+  if [[ -L "$conf" || ! -f "$conf" || ! -r "$conf" ]]; then
+    aviso "não consegui reler $conf para conferir a ocultação; migração do cache adiada"
+    return 1
+  fi
+  local _chave _valor _ocultar_extra=""
+  while IFS='=' read -r _chave _valor; do
+    [[ "$_chave" =~ ^JANGADA_[A-Z_]+$ ]] || continue
+    _valor="${_valor/#\$HOME/$HOME}"
+    _valor="${_valor/#\~/$HOME}"
+    [[ "$_chave" == "JANGADA_ISOLAR_OCULTAR_EXTRA" ]] && _ocultar_extra="$_valor"
+  done < <(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]*$//' "$conf")
+
+  if ! python3 -I - "$_ocultar_extra" "$JANGADA_CONFIG" <<'PY'
+import os, sys
+valor, cfg_dir = sys.argv[1], sys.argv[2]
+home = os.path.normpath(os.environ.get("HOME") or os.path.expanduser("~"))
+cfg_norm = os.path.normpath(cfg_dir)
+alvos = {
+    os.path.normpath(os.path.join(cfg_norm, "agenda.json")),
+    os.path.normpath(os.path.join(cfg_norm, "eventos.json")),
+}
+itens = set()
+for item in valor.split(":"):
+    if not item:
+        continue
+    if item.startswith("~/"):
+        itens.add(os.path.normpath(os.path.join(home, item[2:])))
+    elif item.startswith("/"):
+        itens.add(os.path.normpath(item))
+    else:
+        itens.add(os.path.normpath(os.path.join(home, item)))
+sys.exit(0 if alvos.issubset(itens) else 1)
+PY
+  then
+    aviso "$conf não garante a ocultação de agenda.json e eventos.json no isolamento; migração do cache adiada"
+    return 1
+  fi
+  return 0
+}
+
+if ! conferir_ocultacao_core; then
+  exit 0
 fi
 
 # Passo (b): migrar calendario-cache.json válido para agenda.json.
