@@ -57,6 +57,13 @@ class TemaPaleta(unittest.TestCase):
         shutil.copytree(RAIZ / 'default/matugen', self.repo / 'temas/matugen')
         (self.repo / 'default/matugen').symlink_to('../temas/matugen', target_is_directory=True)
         shutil.copytree(RAIZ / 'default/waybar', self.repo / 'waybar')
+        shutil.copy2(RAIZ / 'temas/temas.json', self.repo / 'temas/temas.json')
+        self.temas = json.loads((RAIZ / 'temas/temas.json').read_text(encoding='utf-8'))
+        for item in self.temas:
+            for campo in ('papel', 'bloqueio', 'login'):
+                arq_img = self.repo / 'temas/papeis-de-parede' / item[campo]
+                arq_img.parent.mkdir(parents=True, exist_ok=True)
+                png(arq_img)
         (self.repo / 'bin/jangada-interface-processos').write_text(AJUDANTE)
         self.falsos = self.raiz / 'falsos'
         self.falsos.mkdir()
@@ -191,7 +198,8 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         antes = self.arvore(self.config)
         r = self.executar('paleta', 'crepusculo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('jangada-sddm aplicar', r.stdout)
+        self.assertNotIn('jangada-sddm aplicar', r.stdout + r.stderr)
+        bloq_crep = str(self.repo / 'temas/papeis-de-parede/crepusculo/estratos.png')
         for relativo in DESTINOS:
             arquivo = self.config / relativo
             self.assertNotIn(b'{{', arquivo.read_bytes())
@@ -206,16 +214,17 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
                 papel, modo, formato = m.groups()
                 cor = paleta[paleta['padrao'] if modo == 'default' else modo][papel]
                 return cor[1:] if formato == 'hex_stripped' else cor
+            img_esperada = bloq_crep if relativo == 'hyprlock/hyprlock.conf' else str(self.raiz / 'paleta')
             esperado = re.sub(r'{{colors\.(\w+)\.(dark|light|default)\.(hex|hex_stripped)}}',
-                              substituir, original).replace('{{image}}', str(self.raiz / 'paleta'))
+                              substituir, original).replace('{{image}}', img_esperada)
             self.assertEqual(arquivo.read_text().lower(), esperado.lower())
             self.assertEqual(Path(str(arquivo) + '.jangada-20261129-120000.bak').read_bytes(), antes[relativo][1])
-        for relativo in ('jangada.conf', 'hyprlock/papeis.conf'):
-            self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+        self.assertEqual((self.config / 'jangada.conf').read_bytes(), antes['jangada.conf'][1])
+        self.assertEqual((self.config / 'hyprlock/papeis.conf').read_bytes(), b'')
         fichas = json.loads((self.config / 'fichas.json').read_text())
         self.assertEqual(fichas['dark']['superficie'].upper(), '#300A24')
         self.assertEqual(fichas['light']['primaria'].upper(), '#9C3A62')
-        self.assertIn('path = ' + str(self.raiz / 'paleta'), (self.config / 'hyprlock/hyprlock.conf').read_text())
+        self.assertIn('path = ' + bloq_crep, (self.config / 'hyprlock/hyprlock.conf').read_text())
         self.assertEqual((self.raiz / 'recargas').read_text().splitlines(),
                          ['sinal waybar USR2', 'mako', 'hyprctl reload'])
         self.assertFalse((self.raiz / 'cache').exists())
@@ -267,8 +276,10 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
                 antes = self.arvore(self.config)
                 r = self.executar('paleta', nome)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn('jangada-sddm aplicar', r.stdout)
+                self.assertNotIn('jangada-sddm aplicar', r.stdout + r.stderr)
                 paleta = json.loads((self.repo / f'default/paletas/{nome}.json').read_text())
+                tema_meta = next(t for t in self.temas if t['slug'] == nome)
+                bloq_esperado = str(self.repo / 'temas/papeis-de-parede' / tema_meta['bloqueio'])
                 for relativo in DESTINOS:
                     arquivo = self.config / relativo
                     self.assertNotIn(b'{{', arquivo.read_bytes())
@@ -280,13 +291,19 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
                         papel, modo, formato = m.groups()
                         cor = paleta[paleta['padrao'] if modo == 'default' else modo][papel]
                         return cor[1:] if formato == 'hex_stripped' else cor
+                    img_esp = bloq_esperado if relativo == 'hyprlock/hyprlock.conf' else str(self.raiz / 'paleta')
                     esperado = re.sub(r'{{colors\.(\w+)\.(dark|light|default)\.(hex|hex_stripped)}}',
-                                      substituir, original).replace('{{image}}', str(self.raiz / 'paleta'))
+                                      substituir, original).replace('{{image}}', img_esp)
+                    if relativo == 'hyprlock/hyprlock.conf' and 'brilho_bloqueio' in tema_meta:
+                        esperado = esperado.replace(
+                            '    blur_size = 3\n}',
+                            f"    blur_size = 3\n    brightness = {float(tema_meta['brilho_bloqueio']):g}\n}}",
+                        )
                     self.assertEqual(arquivo.read_text().lower(), esperado.lower())
                     self.assertEqual(Path(str(arquivo) + '.jangada-20261129-120000.bak').read_bytes(),
                                      antes[relativo][1])
-                for relativo in ('jangada.conf', 'hyprlock/papeis.conf'):
-                    self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+                self.assertEqual((self.config / 'jangada.conf').read_bytes(), antes['jangada.conf'][1])
+                self.assertEqual((self.config / 'hyprlock/papeis.conf').read_bytes(), b'')
                 fichas, diagnostico = carregar_com_diagnostico(self.config / 'fichas.json')
                 self.assertEqual(diagnostico, {'dark': None, 'light': None})
                 self.assertNotEqual(fichas['dark'], PADRAO['dark'])
@@ -555,8 +572,9 @@ print(f'20261129-1200{numero:02d}')
                                                   ('fuzzel/fuzzel.ini', 'background', '')]:
                     texto = (self.config / relativo).read_text()
                     self.assertIn(f'{chave}={prefixo}442035{sufixo}\n', texto)
-                for relativo in ('jangada.conf', 'hyprlock/papeis.conf', 'waybar/style.css'):
+                for relativo in ('jangada.conf', 'waybar/style.css'):
                     self.assertEqual((self.config / relativo).read_bytes(), antes[relativo][1])
+                self.assertEqual((self.config / 'hyprlock/papeis.conf').read_bytes(), b'')
                 self.assertFalse(list(estilo.parent.glob('style.css.jangada-*')))
                 depois = self.arvore(self.config)
                 novos = set(depois) - set(antes)
@@ -613,7 +631,7 @@ print(f'20261129-1200{numero:02d}')
         r = self.executar('paleta', 'crepusculo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         hyprlock = (self.config / 'hyprlock/hyprlock.conf').read_text()
-        self.assertNotIn('path =', hyprlock)
+        self.assertIn('path = ' + str(self.repo / 'temas/papeis-de-parede/crepusculo/estratos.png'), hyprlock)
         self.assertNotIn('Null', hyprlock)
         self.assertIn('color = rgb(f7eee4)', hyprlock)
         self.assertEqual((self.config / 'jangada.conf').read_bytes(), antes)
@@ -657,14 +675,21 @@ print(f'20261129-1200{numero:02d}')
         (self.repo / 'default/visual/fichas.py').write_bytes(fichas_base.stdout)
         r_base = self.executar('paleta')
         self.assertEqual(r_base.returncode, 0, r_base.stdout + r_base.stderr)
-        self.assertEqual(self.arvore(self.config), resultado)
+        # Sem telas listadas, papeis.conf agora fica vazio para o jangada-bloquear usar hyprlock.conf.
+        self.assertEqual(resultado.pop('hyprlock/papeis.conf'), ('arquivo', b''))
+        arvore_base = self.arvore(self.config)
+        arvore_base.pop('hyprlock/papeis.conf', None)
+        self.assertEqual(arvore_base, resultado)
         self.assertEqual((self.raiz / 'recargas').read_bytes(), recargas)
         args_base = json.loads((self.raiz / 'chamadas').read_text())
         # O único argumento variável é o nome exclusivo da configuração temporária.
         chamadas[chamadas.index('-c') + 1] = '<config>'
         args_base[args_base.index('-c') + 1] = '<config>'
         self.assertEqual(chamadas, args_base)
-        self.assertEqual(r.stdout, r_base.stdout)
+        # A base lia /usr/share/sddm/themes/jangada mesmo em HOME de teste; a versão nova respeita a trava 3.7.
+        stdout_base = ''.join(l for l in r_base.stdout.splitlines(keepends=True)
+                              if 'jangada-sddm aplicar' not in l)
+        self.assertEqual(r.stdout, stdout_base)
         self.assertEqual(r.stderr, r_base.stderr)
 
 
@@ -689,11 +714,17 @@ class PapelBloqueio(unittest.TestCase):
         (self.repo / 'bin/jangada-interface-processos').write_text(AJUDANTE)
         shutil.copy2(RAIZ / 'install/lib.sh', self.repo / 'install/lib.sh')
         shutil.copytree(RAIZ / 'default/matugen', self.repo / 'default/matugen')
+        shutil.copytree(RAIZ / 'default/paletas', self.repo / 'default/paletas')
         shutil.copytree(RAIZ / 'default/sddm/jangada', self.repo / 'default/sddm/jangada')
-        self.padrao = self.repo / 'temas/papeis-de-parede/crepusculo/mare-lunar.png'
-        self.padrao.parent.mkdir(parents=True)
-        png(self.padrao)
-        self.largo = self.padrao.with_name('mare-lunar-21x9.png')
+        (self.repo / 'temas').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(RAIZ / 'temas/temas.json', self.repo / 'temas/temas.json')
+        for item in json.loads((RAIZ / 'temas/temas.json').read_text(encoding='utf-8')):
+            for campo in ('papel', 'bloqueio', 'login'):
+                arq_img = self.repo / 'temas/papeis-de-parede' / item[campo]
+                arq_img.parent.mkdir(parents=True, exist_ok=True)
+                png(arq_img)
+        self.padrao = self.repo / 'temas/papeis-de-parede/crepusculo/estratos.png'
+        self.largo = self.padrao.with_name('estratos-21x9.png')
         png(self.largo)
         self.imagens = self.raiz / 'imagens'
         self.imagens.mkdir()
@@ -772,12 +803,17 @@ for ultimo; do :; done
     def padrao_por_tela(self):
         return {'DP-1': str(self.padrao), 'HDMI-A-1': str(self.largo), 'DP-2': str(self.largo)}
 
+    def definir_tema(self, slug):
+        (self.estado / 'tema').mkdir(parents=True, exist_ok=True)
+        (self.estado / 'tema/estado.json').write_text(json.dumps({
+            'versao': 1, 'atual': slug, 'ultimo_nomeado': slug, 'papeis': {},
+        }), encoding='utf-8')
+
     def test_configuracao_resolve_o_bloqueio(self):
-        padrao = str(self.padrao)
-        self.assertEqual(self.valores(), ['', padrao])
+        self.assertEqual(self.valores(), ['', ''])
         for texto in ('JANGADA_INTERFACE=componentes\n', 'JANGADA_PAPEL=\nJANGADA_PAPEL_BLOQUEIO=\n'):
             self.conf(texto)
-            self.assertEqual(self.valores(), ['', padrao])
+            self.assertEqual(self.valores(), ['', ''])
         propria = str(self.imagens / 'propria.png')
         self.conf(f'JANGADA_PAPEL={self.imagens}/area.png\nJANGADA_PAPEL_BLOQUEIO={propria}\n')
         self.assertEqual(self.valores(), [str(self.imagens / 'area.png'), propria])
@@ -786,16 +822,18 @@ for ultimo; do :; done
 
     def test_padrao_no_bloqueio_e_area_de_trabalho_com_o_papel(self):
         area = self.imagens / 'area.png'
+        self.definir_tema('crepusculo')
         self.conf(f'JANGADA_PAPEL={area}\n')
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), self.padrao_por_tela())
-        # As duas versões do padrão cabem nas telas sem ajuste; só a área de trabalho é ajustada.
+        # As duas versões do bloqueio do tema cabem nas telas sem ajuste; só a área de trabalho é ajustada.
         self.assertEqual((self.raiz / 'magick').read_text().splitlines(), [f'{area}[0]', f'{area}[0]'])
         self.conferir_area(area)
         self.assertEqual((self.config / 'jangada.conf').read_text(), f'JANGADA_PAPEL={area}\n')
 
     def test_caminho_proprio_no_bloqueio(self):
         area, propria = self.imagens / 'area.png', self.imagens / 'propria.png'
+        self.definir_tema('crepusculo')
         self.conf(f'JANGADA_PAPEL={area}\nJANGADA_PAPEL_BLOQUEIO={propria}\n')
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(propria),
@@ -811,7 +849,6 @@ for ultimo; do :; done
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), esperado)
         self.conferir_area(area)
-        self.padrao.unlink()
         (self.raiz / 'swaybg').unlink()
         self.conf(f'JANGADA_PAPEL={area}\n')
         self.aplicar()
@@ -819,6 +856,7 @@ for ultimo; do :; done
         self.conferir_area(area)
 
     def test_bloqueio_sem_papel_e_no_noctalia(self):
+        self.definir_tema('crepusculo')
         esperado = self.padrao_por_tela()
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), esperado)
@@ -830,6 +868,7 @@ for ultimo; do :; done
         self.assertEqual(self.swaybg(), [])
 
     def test_sem_a_versao_21x9_o_padrao_e_ajustado(self):
+        self.definir_tema('crepusculo')
         self.largo.unlink()
         self.aplicar()
         self.assertEqual(self.fundos_bloqueio(), {'DP-1': str(self.padrao),
@@ -849,6 +888,7 @@ for ultimo; do :; done
         self.assertEqual((destino / 'fundo.png').read_bytes(), b'area')
         conf = (destino / 'theme.conf.user').read_text()
         self.assertIn(f'papel_origem={area}\n', conf)
+        self.assertIn('fundo=fundo.png\n', conf)
         self.assertNotIn('propria', conf)
 
 

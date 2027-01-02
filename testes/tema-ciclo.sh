@@ -28,11 +28,11 @@ DESTINOS = (
 AJUDANTE = '''jangada_interface_sinalizar() { printf 'sinal %s %s\\n' "$1" "$2" >>"$ENSAIO/recargas"; }
 jangada_interface_recarregar_mako() { echo mako >>"$ENSAIO/recargas"; }
 '''
-ORDEM = (
-    ('crepusculo', 'Crepúsculo', 'temas/papeis-de-parede/crepusculo/horizonte-mineral.png'),
-    ('turquesa', 'Turquesa', 'temas/papeis-de-parede/turquesa/vento.jpg'),
-    ('lumon', 'Lumon', 'temas/papeis-de-parede/lumon/montanhas-azuis.jpg'),
-    ('tokyo-night', 'Tokyo Night', 'temas/papeis-de-parede/tokyo-night/arch-mar-luar.png'),
+TEMAS = json.loads((RAIZ / 'temas/temas.json').read_text(encoding='utf-8'))
+ORDEM = tuple(
+    (t['slug'], t['nome'], 'temas/papeis-de-parede/' + t['papel'],
+     'temas/papeis-de-parede/' + t['bloqueio'], t.get('brilho_bloqueio'))
+    for t in TEMAS
 )
 
 
@@ -153,9 +153,10 @@ class TemaCiclo(unittest.TestCase):
         (self.repo / 'default/matugen').symlink_to('../temas/matugen', target_is_directory=True)
         shutil.copytree(RAIZ / 'default/waybar', self.repo / 'waybar')
         (self.repo / 'bin/jangada-interface-processos').write_text(AJUDANTE, encoding='utf-8')
-        for _, _, relativo in ORDEM:
-            png(self.repo / relativo)
-        png(self.repo / 'temas/papeis-de-parede/crepusculo/mare-lunar.png')
+        shutil.copy2(RAIZ / 'temas/temas.json', self.repo / 'temas/temas.json')
+        for item in TEMAS:
+            for campo in ('papel', 'bloqueio', 'login'):
+                png(self.repo / 'temas/papeis-de-parede' / item[campo])
         self.falsos = self.raiz / 'falsos'
         self.falsos.mkdir()
         # PATH fechado: só utilitários básicos e os comandos externos falsos.
@@ -284,15 +285,20 @@ exec "$@"
 
     def test_ciclo_ordem_fixa_papeis_notificacao_e_volta_ao_comeco(self):
         esperados = [*ORDEM, ORDEM[0]]
-        for idx, (slug, rotulo, rel_papel) in enumerate(esperados):
+        for idx, (slug, rotulo, rel_papel, rel_bloq, brilho) in enumerate(esperados):
             with self.subTest(passo=idx, tema=slug):
                 r = self.executar('proximo')
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn('jangada-sddm aplicar', r.stdout)
+                self.assertNotIn('jangada-sddm aplicar', r.stdout + r.stderr)
                 papel_esperado = str(self.repo / rel_papel)
-                # Papel definido antes de gerar a paleta: hyprlock.conf já traz o papel novo.
+                bloq_esperado = str(self.repo / rel_bloq)
+                # Sem telas listadas, o fundo geral do hyprlock.conf usa o bloqueio do tema.
                 hyprlock = (self.config / 'hyprlock/hyprlock.conf').read_text(encoding='utf-8')
-                self.assertIn(f'path = {papel_esperado}', hyprlock)
+                self.assertIn(f'path = {bloq_esperado}', hyprlock)
+                if brilho is not None:
+                    self.assertIn(f'brightness = {float(brilho):g}', hyprlock)
+                else:
+                    self.assertNotIn('brightness =', hyprlock)
                 # Cores da paleta aplicada, sem recalcular pela imagem.
                 paleta = json.loads((self.repo / f'default/paletas/{slug}.json').read_text(encoding='utf-8'))
                 fichas = json.loads((self.config / 'fichas.json').read_text(encoding='utf-8'))
@@ -377,10 +383,11 @@ exec "$@"
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(self.ler_estado()['atual'], esperado)
 
-        # Ao voltar a crepusculo, aplicou foto_crep (no hyprlock, swaybg e jangada.conf).
+        # Ao voltar a crepusculo, aplicou foto_crep na área de trabalho e o bloqueio do tema no hyprlock.
         self.assertEqual(self.papel_conf(), str(foto_crep))
         self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_crep), '-m', 'fill'])
-        self.assertIn(f'path = {foto_crep}', (self.config / 'hyprlock/hyprlock.conf').read_text(encoding='utf-8'))
+        self.assertIn(f'path = {self.repo / ORDEM[0][3]}',
+                      (self.config / 'hyprlock/hyprlock.conf').read_text(encoding='utf-8'))
 
     def test_paleta_e_cor_atualizam_registro_e_preservam_comportamento(self):
         r = self.executar('paleta', 'lumon')
