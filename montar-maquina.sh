@@ -39,6 +39,7 @@ main() {
   local syu_oferecido=0
   # Variáveis usadas pelo trap EXIT ficam sem local para não sumirem ao sair de main().
   _mm_concluido=0
+  _mm_sistema_desatualizado=0
   _mm_motivo_erro=""
   _mm_status_etapa3=""
   _mm_status_etapa3_lido=0
@@ -219,8 +220,11 @@ EOF
       printf 'Concluído: nenhuma alteração aplicada.\n'
     fi
 
-    if ((${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]})); then
+    if ((${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]} || _mm_sistema_desatualizado)); then
       printf 'Pendente ou com falha:\n'
+      if (( _mm_sistema_desatualizado )); then
+        printf '  - sistema com atualizações pendentes\n'
+      fi
       for item in "${_mm_pendencias[@]}"; do
         printf '  - %s\n' "$item"
       done
@@ -243,7 +247,7 @@ EOF
       fi
       printf '  - Para usar o tema de login no SDDM, rodar: jangada-sddm aplicar.\n'
       printf '  - Escolher a sessão jangada no gerenciador de login (se você já estiver numa sessão gráfica jangada, as mudanças da sessão valem no próximo login).\n'
-      if ((${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]})); then
+      if ((${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]} || _mm_sistema_desatualizado)); then
         mm_aviso "concluído com pendências"
       else
         mm_ok "concluído sem pendências"
@@ -271,7 +275,7 @@ EOF
       if [[ -z "$_mm_motivo_erro" ]]; then
         mm_erro "execução encerrada com falha (código $rc)"
       fi
-      if ((${#_mm_feitos[@]} || ${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]})); then
+      if ((${#_mm_feitos[@]} || ${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]} || _mm_sistema_desatualizado)); then
         mm_mostrar_resumo 1
       fi
     fi
@@ -351,10 +355,16 @@ EOF
     if mm_confirmar "Atualizar o sistema com sudo pacman -Syu antes de instalar os pacotes?" s; then
       mm_info "executando sudo pacman -Syu"
       sudo pacman -Syu || mm_morrer "sudo pacman -Syu falhou; corrija o sistema antes de continuar"
+      _mm_sistema_desatualizado=0
       _mm_feitos+=("Sistema atualizado com pacman -Syu")
     else
       mm_aviso "atualização completa (pacman -Syu) recusada; seguindo com a base atual"
-      _mm_pendencias+=("pacman -Syu foi recusado; atualize o sistema quando puder")
+      if (( _mm_sistema_desatualizado )); then
+        _mm_pendencias+=("sistema com atualizações pendentes (pacman -Syu foi recusado)")
+        _mm_sistema_desatualizado=0
+      else
+        _mm_pendencias+=("pacman -Syu foi recusado; atualize o sistema quando puder")
+      fi
     fi
   }
 
@@ -484,8 +494,8 @@ EOF
     elif (( rc_cu == 0 )); then
       if [[ -n "$saida_cu" ]]; then
         mm_aviso "sistema com atualizações pendentes após o atualizador"
-        _mm_pendencias+=("sistema com atualizações pendentes")
-        # Não instala lote oficial sem oferecer -Syu antes.
+        # Pendência só entra no resumo se o -Syu oferecido depois for recusado ou interrompido.
+        _mm_sistema_desatualizado=1
         atualizador_sistema_rodou=0
       else
         mm_ok "sistema sem atualizações pendentes"

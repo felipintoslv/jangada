@@ -1082,9 +1082,18 @@ conferir "checkupdates saída 2 (nada pendente) não oferece -Syu ($rc)" \
   bash -c '[ "$1" -eq 0 ] && ! grep -qx "pacman -Syu" "$2" && ! grep -q "sistema com atualizações pendentes" "$3"' _ "$rc" "$REGISTRO" "$SAIDA"
 
 clonar_dois
-rodar_pty TESTE_CHECKUPDATES=pendente TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
-conferir "checkupdates saída 0 com texto registra pendência e oferece -Syu antes do lote ($rc)" \
-  bash -c '[ "$1" -eq 0 ] && grep -q "sistema com atualizações pendentes" "$3" && grep -qx "pacman -Syu" "$2"' _ "$rc" "$REGISTRO" "$SAIDA"
+mkdir -p "$HOME_T/GoogleDrive/Jangada-perfil"
+rodar_pty PATH="$PATH_FECHADO:$CLIENTES_DIR" TESTE_CHECKUPDATES=pendente TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates pendente + Syu aceito: roda -Syu, retira pendência e conclui sem pendências ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -qx "pacman -Syu" "$2" && grep -q "concluído sem pendências" "$3" && ! grep -q "Pendente ou com falha:" "$3"' \
+    _ "$rc" "$REGISTRO" "$SAIDA"
+
+clonar_dois
+mkdir -p "$HOME_T/GoogleDrive/Jangada-perfil"
+rodar_pty PATH="$PATH_FECHADO:$CLIENTES_DIR" TESTE_CHECKUPDATES=pendente TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates pendente + Syu recusado: registra uma única pendência e conclui com pendências ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && ! grep -qx "pacman -Syu" "$2" && grep -q "sistema com atualizações pendentes (pacman -Syu foi recusado)" "$3" && [ "$(sed -n "/^Pendente ou com falha:/,/^Passos manuais:/p" "$3" | grep -c "^  - ")" -eq 1 ] && grep -q "concluído com pendências" "$3"' \
+    _ "$rc" "$REGISTRO" "$SAIDA"
 
 clonar_dois
 rodar_pty TESTE_CHECKUPDATES=erro --sem-trabalho --sem-midia; rc=$?
