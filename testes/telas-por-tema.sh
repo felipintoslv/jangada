@@ -312,6 +312,7 @@ for ultimo; do :; done
 
     def comando(self, nome, texto):
         arq = self.falsos / nome
+        arq.unlink(missing_ok=True)
         arq.write_text(texto, encoding='utf-8')
         arq.chmod(0o755)
 
