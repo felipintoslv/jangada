@@ -1529,7 +1529,6 @@ def obter_pasta_downloads():
         res = subprocess.run(
             ["xdg-user-dir", "DOWNLOAD"],
             capture_output=True,
-            text=True,
             timeout=5,
             check=False,
         )
@@ -1537,9 +1536,10 @@ def obter_pasta_downloads():
         return padrao
     if res.returncode != 0:
         return padrao
-    candidato = res.stdout.strip()
-    if not candidato:
+    bruto = res.stdout.rstrip(b"\r\n")
+    if not bruto:
         return padrao
+    candidato = os.fsdecode(bruto)
     if os.path.normpath(os.path.abspath(candidato)) == os.path.normpath(os.path.abspath(casa)):
         return padrao
     return candidato
