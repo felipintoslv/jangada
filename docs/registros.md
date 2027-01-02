@@ -525,8 +525,10 @@ subagente tem `.db` próprio.
 - `~/.gemini/antigravity-cli/log/cli-DATA.log`: log do agy no formato glog,
   um por execução, 104 arquivos (6,2 MB) desde 19/09/2026. Não traz
   consumo; serve para achar erros do revisor.
-- `~/.config/jangada/eventos.json`: agenda do `jangada-calendario`, sem
-  relação com os agentes.
+- `~/.config/jangada/eventos.json` e `~/.config/jangada/agenda.json`:
+  compromissos locais e agenda importada do `jangada-calendario` e do
+  `jangada-agenda`, ocultos ao agente isolado por padrão e sem relação com os
+  agentes.
 
 ## 8. eventos-agentes.jsonl (novo, a partir de 26/09/2026)
 

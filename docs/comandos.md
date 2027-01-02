@@ -43,7 +43,8 @@
 | `jangada-layout [dwindle\|scrolling\|--listar]` | alterna o layout do workspace ativo entre `dwindle` e `scrolling` (`SUPER + L`) ou aplica o modo pedido; guarda o estado em `~/.local/state/jangada/layouts` e `--listar` mostra os salvos |
 | `jangada-recarregar` | recarrega o Hyprland e mostra os erros de configuração |
 | `jangada-rede`, `jangada-bluetooth`, `jangada-audio`, `jangada-energia` | menus no fuzzel para Wi-Fi e cabo, dispositivos Bluetooth, saída e entrada de áudio, e perfil de energia e bateria (abertos pela barra). O `jangada-energia` também bloqueia, suspende, reinicia, desliga e sai da sessão (`SUPER + Esc`) |
-| `jangada-calendario [add\|listar\|importar\|sincronizar]` | abre o calendário com eventos locais e agenda externa (`SUPER + C`); `sincronizar` baixa somente leitura a URL `.ics` em `~/.config/jangada/calendario.url` para `~/.local/state/jangada/calendario-cache.json`, sem alterar `eventos.json` |
+| `jangada-agenda [ARQUIVO]` | atualiza a agenda em `~/.config/jangada/agenda.json` a partir de `.ics` ou `.ical.zip` (sem argumento, usa o mais novo em Downloads), sem alterar `eventos.json` |
+| `jangada-calendario [add\|listar\|importar\|atualizar]` | abre o calendário com eventos locais (`eventos.json`) e agenda importada (`agenda.json`) (`SUPER + C`); `atualizar` faz o mesmo que `jangada-agenda` |
 | `jangada-captura`, `jangada-monitor`, `jangada-atualizacoes` | captura de tela (`regiao\|tela`), monitor do sistema e atualizações pendentes (abertos pela barra e pelos atalhos) |
 | `jangada-miniplayer [alternar]` | mostra ou esconde o [miniplayer flutuante](miniplayer.md) da música em uso (`SUPER + SHIFT + M`); esconder ou fechar não para a música. `JANGADA_MINIPLAYER_ANIMACAO=0` desliga as barras do som |
 | `jangada-miniplayer-barra [tocar\|proxima\|anterior]` | sem argumento, alimenta o [indicador do miniplayer na barra](miniplayer.md#indicador-na-barra); com argumento, comanda a música que ele mostra |

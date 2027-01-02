@@ -321,9 +321,8 @@ definida vazia, remove os ocultos opcionais. Para acrescentar caminhos sem
 perder a lista padrão, use `JANGADA_ISOLAR_OCULTAR_EXTRA`.
 As pastas protegidas do controlador continuam ocultas independentemente dessas opções.
 
-Quem usa a sincronização `.ics` do `jangada-calendario` deve restringir
-`~/.config/jangada/calendario.url` com `chmod 600` contra outros usuários locais.
-Isso não protege a URL, que contém o token da agenda, contra agentes isolados.
-O `jangada-isolar` atual monta `~/.config/jangada` somente leitura depois dos caminhos ocultos.
-Por isso `JANGADA_ISOLAR_OCULTAR_EXTRA=.config/jangada/calendario.url` ainda não oculta o arquivo dentro do isolamento.
-O `jangada-calendario` avisa isso em toda leitura da URL, até a ordem de montagem do Core ser corrigida.
+Por padrão, `config/jangada.conf` define
+`JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json`
+para manter a agenda importada pelo `jangada-agenda` e os eventos locais do
+`jangada-calendario` ocultos aos agentes isolados, inclusive após troca atômica
+dos arquivos.
