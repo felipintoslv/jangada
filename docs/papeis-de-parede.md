@@ -166,15 +166,18 @@ instalado ou fica só com as cores e avisa para rodar `jangada-sddm aplicar`.
 Um tema novo entra no ciclo, no bloqueio e no login apenas por dados, sem
 alterar código:
 
-1. Crie a paleta validada em `default/paletas/SLUG.json` (slug em minúsculas,
-   números, `-` e `_`).
+1. Crie a paleta validada em `default/paletas/SLUG.json`. O formato da paleta e
+   da tabela aceita slug em `[a-z][a-z0-9_-]*`; para imagens registradas no
+   catálogo de terceiros, use pasta só com letras minúsculas e `-` (`[a-z-]+`).
 2. Adicione as imagens em `temas/papeis-de-parede/SLUG/` e registre licença
-   (`CC0-1.0` ou `MIT`), autor, origem e SHA-256 em
-   [catalogo.tsv](../temas/papeis-de-parede/catalogo.tsv).
+   (`CC0-1.0` ou `MIT`), autor, origem (`https://...`) e SHA-256 em
+   [catalogo.tsv](../temas/papeis-de-parede/catalogo.tsv). O teste do catálogo
+   aceita nome de arquivo em `[a-z0-9-]+\.(png|jpg)`, formato PNG RGB de 8 bits
+   sem transparência ou JPG, e medidas exatas de 3840 × 2160.
 3. Acrescente a entrada na lista ordenada de [temas.json](../temas/temas.json)
    com `slug`, `nome`, `papel`, `bloqueio`, `login` e, se necessário,
    `brilho_bloqueio` (0.1 a 1).
 4. Rode `testes/verificar.sh` para conferir paleta, catálogo, ciclo, bloqueio e
    login.
-5. Depois de instalar a versão nova na máquina, rode `jangada-sddm aplicar` uma
-   vez para copiar a imagem do novo tema para `fundos/`.
+5. Depois de instalar a versão atualizada na máquina, rode `jangada-sddm aplicar`
+   uma vez para copiar a imagem do tema para `fundos/`.
