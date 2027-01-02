@@ -165,7 +165,7 @@ RE_AUTH_HEADER = re.compile(
     re.IGNORECASE,
 )
 RE_ATRIB_GENERICA = re.compile(
-    r'''(?:^|[\s,;(]|(?<!\$)\{)(?:export\s+|local\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
+    r'''(?:^|(?P<pref>[\s,;(?&]|(?<!\$)\{))(?P<opt>--)?(?:export\s+|local\s+)?["']?(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
 )
 RE_INICIO_EXP_PADRAO = re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=])')
 RE_NOME_SEGREDO_SUB = re.compile(
@@ -174,9 +174,10 @@ RE_NOME_SEGREDO_SUB = re.compile(
 )
 RE_VAR_SIMPLES = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$')
 RE_VAR_CAMINHO = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/.+$')
-RE_CMD_SUBST = re.compile(r'^(?:\$\([^)]+\)|`[^`]+`)$')
 RE_EXP_PADRAO = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-=])(.*)\}$')
-RE_CHAMADA_FUNC = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*\(')
+RE_CHAMADA_FUNC = re.compile(r'[A-Za-z_][A-Za-z0-9_.]*\(')
+RE_DELIM_VALOR = re.compile(r'[\s;,}\]#)&]')
+RE_DELIM_AUTH = re.compile(r'''[\s"',;}\]#)&]''')
 
 MARCA_ZSH_INI = '# >>> jangada >>>'
 MARCA_ZSH_FIM = '# <<< jangada <<<'
@@ -426,47 +427,150 @@ def ler_arquivo_unico(caminho: Path, limite: int) -> tuple[bytes, os.stat_result
         os.close(fd)
 
 
-def extrair_bloco_delimitado(texto: str, abre: str, fecha: str) -> str:
-    nivel = 0
-    for i in range(1, len(texto)):
-        ch = texto[i]
-        if ch == abre:
-            nivel += 1
-        elif ch == fecha:
-            nivel -= 1
-            if nivel == 0:
-                return texto[: i + 1]
-    m = re.match(r'^([^\s;,\]#]+)', texto)
-    return m.group(1) if m else texto
+def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
+    """Indexa em passada única O(n) os blocos ${...}, $(...) e strings "..." balanceadas."""
+    blocos: dict[int, int] = {}
+    aspas_duplas: dict[int, int] = {}
+    pilha: list[tuple[str, int]] = []
+    n = len(linha)
+    i = 0
+    while i < n:
+        ch = linha[i]
+        topo = pilha[-1][0] if pilha else ''
 
+        if topo == 'squote':
+            if ch == "'":
+                pilha.pop()
+            i += 1
+            continue
 
-def extrair_valor_atribuicao(bruto: str) -> tuple[str, bool]:
-    texto = bruto.strip()
-    if not texto:
-        return '', False
-    if texto[0] in ('"', "'"):
-        aspa = texto[0]
-        i = 1
-        chars = []
-        while i < len(texto):
-            ch = texto[i]
-            if ch == '\\' and aspa == '"' and i + 1 < len(texto):
-                chars.append(texto[i + 1])
+        if ch == '\\' and i + 1 < n:
+            i += 2
+            continue
+
+        if topo == 'dquote':
+            if ch == '"':
+                _, ini = pilha.pop()
+                aspas_duplas[ini] = i + 1
+                i += 1
+                continue
+            if ch == '$' and i + 1 < n:
+                prox = linha[i + 1]
+                if prox == '{':
+                    pilha.append(('param', i))
+                    i += 2
+                    continue
+                if prox == '(':
+                    pilha.append(('cmd', i))
+                    i += 2
+                    continue
+            i += 1
+            continue
+
+        if ch == "'":
+            pilha.append(('squote', i))
+            i += 1
+            continue
+        if ch == '"':
+            pilha.append(('dquote', i))
+            i += 1
+            continue
+        if ch == '$' and i + 1 < n:
+            prox = linha[i + 1]
+            if prox == '{':
+                pilha.append(('param', i))
                 i += 2
                 continue
-            if ch == aspa:
-                return ''.join(chars), True
-            chars.append(ch)
+            if prox == '(':
+                pilha.append(('cmd', i))
+                i += 2
+                continue
+        if topo == 'param' and ch == '}':
+            _, ini = pilha.pop()
+            blocos[ini] = i + 1
             i += 1
-        return ''.join(chars), True
-    if texto.startswith('${'):
-        return extrair_bloco_delimitado(texto, '{', '}'), False
-    if texto.startswith('$('):
-        return extrair_bloco_delimitado(texto, '(', ')'), False
-    m = re.match(r'^([^\s;,}\]#)]+)', texto)
-    if not m:
-        return '', False
-    return m.group(1), False
+            continue
+        if topo in ('cmd', 'paren') and ch == '(':
+            pilha.append(('paren', i))
+            i += 1
+            continue
+        if topo == 'paren' and ch == ')':
+            pilha.pop()
+            i += 1
+            continue
+        if topo == 'cmd' and ch == ')':
+            _, ini = pilha.pop()
+            blocos[ini] = i + 1
+            i += 1
+            continue
+        i += 1
+    return blocos, aspas_duplas
+
+
+def eh_bloco_cmd_completo(valor: str) -> bool:
+    if len(valor) >= 2 and valor[0] == '`' and valor[-1] == '`' and '`' not in valor[1:-1]:
+        return True
+    if not (valor.startswith('$(') and valor.endswith(')')):
+        return False
+    blocos_v, _ = indexar_blocos_linha(valor)
+    return blocos_v.get(0) == len(valor)
+
+
+def extrair_valor_atribuicao(
+    linha: str,
+    inicio: int,
+    blocos: dict[int, int],
+    aspas_duplas: dict[int, int],
+) -> tuple[str, bool, bool]:
+    """Retorna (valor, com_aspas, eh_cmd_completo) sem copiar fatias da linha inteira."""
+    n = len(linha)
+    pos = inicio
+    while pos < n and linha[pos] in ' \t':
+        pos += 1
+    if pos >= n:
+        return '', False, False
+
+    ch = linha[pos]
+    if ch == '"':
+        fim = aspas_duplas.get(pos)
+        if fim is not None:
+            val_ini = pos + 1
+            val_fim = fim - 1
+            eh_cmd = (
+                val_fim - val_ini >= 3
+                and linha[val_ini : val_ini + 2] == '$('
+                and blocos.get(val_ini) == val_fim
+            )
+            return linha[val_ini:val_fim], True, eh_cmd
+        # Fallback se aspa dupla não fechou (ou houve apóstrofo desbalanceado antes).
+        i = pos + 1
+        while i < n:
+            if linha[i] == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if linha[i] == '"':
+                break
+            i += 1
+        return linha[pos + 1 : i], True, False
+
+    if ch == "'":
+        fim_s = linha.find("'", pos + 1)
+        if fim_s == -1:
+            return linha[pos + 1 :], True, False
+        return linha[pos + 1 : fim_s], True, False
+
+    if ch == '$' and pos + 1 < n and linha[pos + 1] in '{(':
+        fim = blocos.get(pos)
+        if fim is not None:
+            estendido = fim
+            while estendido < n and not RE_DELIM_VALOR.match(linha[estendido]):
+                estendido += 1
+            eh_cmd = linha[pos + 1] == '(' and estendido == fim
+            return linha[pos:estendido], False, eh_cmd
+
+    m = RE_DELIM_VALOR.search(linha, pos)
+    fim_tok = m.start() if m else n
+    return linha[pos:fim_tok], False, False
 
 
 def eh_nome_segredo(nome: str) -> bool:
@@ -486,23 +590,29 @@ def eh_nome_segredo(nome: str) -> bool:
 def eh_referencia_segura(
     valor: str,
     *,
+    eh_cmd_completo: bool = False,
     exigir_minimo_8: bool = True,
     permitir_caminho: bool = True,
+    home_prefixo: str = '',
     profundidade: int = 0,
 ) -> bool:
     if profundidade > 6:
         return False
+    if eh_cmd_completo:
+        return True
     v = valor.strip()
     if not v:
         return True
-    if RE_VAR_SIMPLES.match(v) or RE_CMD_SUBST.match(v):
+    if RE_VAR_SIMPLES.match(v) or eh_bloco_cmd_completo(v):
         return True
-    if (
-        permitir_caminho
-        and RE_VAR_CAMINHO.match(v)
-        and not any(p.search(v) for p in RE_TOKENS_CONHECIDOS)
-    ):
-        return True
+    if permitir_caminho:
+        parece_caminho = (
+            bool(RE_VAR_CAMINHO.match(v))
+            or (v.startswith('~/') and len(v) > 2)
+            or (bool(home_prefixo) and v.startswith(home_prefixo) and len(v) > len(home_prefixo))
+        )
+        if parece_caminho and not any(p.search(v) for p in RE_TOKENS_CONHECIDOS):
+            return True
     m_exp = RE_EXP_PADRAO.match(v)
     if m_exp:
         padrao = m_exp.group(2).strip()
@@ -516,24 +626,44 @@ def eh_referencia_segura(
             padrao,
             exigir_minimo_8=exigir_minimo_8,
             permitir_caminho=permitir_caminho,
+            home_prefixo=home_prefixo,
             profundidade=profundidade + 1,
         )
     return False
 
 
-def extrair_valor_auth(bruto: str) -> str:
-    texto = bruto.strip()
-    if not texto:
-        return ''
-    if texto.startswith('${'):
-        return extrair_bloco_delimitado(texto, '{', '}')
-    if texto.startswith('$('):
-        return extrair_bloco_delimitado(texto, '(', ')')
-    m = re.match(r'''^([^\s"',;}\]#)]+)''', texto)
-    return m.group(1) if m else ''
+def extrair_valor_auth(linha: str, inicio: int, blocos: dict[int, int]) -> tuple[str, bool]:
+    n = len(linha)
+    pos = inicio
+    while pos < n and linha[pos] in ' \t':
+        pos += 1
+    if pos >= n:
+        return '', False
+    if linha[pos] == '$' and pos + 1 < n and linha[pos + 1] in '{(':
+        fim = blocos.get(pos)
+        if fim is not None:
+            estendido = fim
+            while estendido < n and not RE_DELIM_AUTH.match(linha[estendido]):
+                estendido += 1
+            eh_cmd = linha[pos + 1] == '(' and estendido == fim
+            return linha[pos:estendido], eh_cmd
+    m = RE_DELIM_AUTH.search(linha, pos)
+    fim_tok = m.start() if m else n
+    return linha[pos:fim_tok], False
 
 
-def detectar_segredo(texto: str) -> tuple[int, str] | None:
+def eh_linha_comentario(limpa: str) -> bool:
+    if limpa.startswith(('#', '//', ';', '/*', '*')):
+        return True
+    if limpa == '--' or limpa.startswith(('-- ', '--\t', '---', '--[[')):
+        return True
+    return False
+
+
+def detectar_segredo(texto: str, home_str: str = '') -> tuple[int, str] | None:
+    home_norm = os.path.normpath(home_str) if home_str else ''
+    home_prefixo = (home_norm.rstrip('/') + '/') if home_norm and home_norm != '/' else ''
+
     for num, linha in enumerate(dividir_linhas_n(texto), 1):
         limpa = linha.strip()
         if not limpa:
@@ -545,34 +675,52 @@ def detectar_segredo(texto: str) -> tuple[int, str] | None:
                 return num, 'token conhecido'
         for m_url in RE_URL_SENHA.finditer(linha):
             senha_url = m_url.group(1)
-            if not eh_referencia_segura(senha_url):
+            if not eh_referencia_segura(senha_url, permitir_caminho=False):
                 return num, 'senha em endereço'
+
+        blocos, aspas_duplas = indexar_blocos_linha(linha)
+
         for m_auth in RE_AUTH_HEADER.finditer(linha):
-            val_auth = extrair_valor_auth(linha[m_auth.end() :])
+            val_auth, eh_cmd_auth = extrair_valor_auth(linha, m_auth.end(), blocos)
             if val_auth and not eh_referencia_segura(
-                val_auth, exigir_minimo_8=False, permitir_caminho=False
+                val_auth,
+                eh_cmd_completo=eh_cmd_auth,
+                exigir_minimo_8=False,
+                permitir_caminho=False,
             ):
                 return num, 'cabeçalho de autorização'
-        if limpa.startswith(('#', '//', '--', ';', '/*', '*')):
+        if eh_linha_comentario(limpa):
             continue
         for m_exp in RE_INICIO_EXP_PADRAO.finditer(linha):
             nome_exp = m_exp.group(1)
             if not eh_nome_segredo(nome_exp):
                 continue
-            bloco = extrair_bloco_delimitado(linha[m_exp.start() :], '{', '}')
-            if not eh_referencia_segura(bloco):
+            fim_exp = blocos.get(m_exp.start())
+            if fim_exp is None:
+                continue
+            bloco = linha[m_exp.start() : fim_exp]
+            if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
                 return num, 'expansão com possível segredo'
         for m in RE_ATRIB_GENERICA.finditer(linha):
-            nome = m.group(1)
+            nome = m.group('nome')
+            if m.group('opt') == '--' and nome == 'password-store':
+                continue
             if not eh_nome_segredo(nome):
                 continue
-            resto = linha[m.end() :].strip()
-            if not resto:
+            pos = m.end()
+            n_linha = len(linha)
+            while pos < n_linha and linha[pos] in ' \t':
+                pos += 1
+            if pos >= n_linha:
                 continue
-            if not resto[0] in ('"', "'") and RE_CHAMADA_FUNC.match(resto):
+            if linha[pos] not in ('"', "'") and RE_CHAMADA_FUNC.match(linha, pos):
                 continue
-            valor, com_aspas = extrair_valor_atribuicao(resto)
-            if eh_referencia_segura(valor):
+            valor, com_aspas, eh_cmd = extrair_valor_atribuicao(
+                linha, pos, blocos, aspas_duplas
+            )
+            if eh_referencia_segura(
+                valor, eh_cmd_completo=eh_cmd, home_prefixo=home_prefixo
+            ):
                 continue
             if len(valor) < 8:
                 continue
@@ -621,7 +769,7 @@ def preparar_texto_exportacao(caminho: Path, dados: bytes, home_str: str) -> byt
         raise ErroPerfil(
             f'arquivo já contém o marcador {MARCADOR_HOME}: {limpar_nome(str(caminho))}'
         )
-    achado = detectar_segredo(texto)
+    achado = detectar_segredo(texto, home_str)
     if achado is not None:
         num, motivo = achado
         raise ErroPerfil(
