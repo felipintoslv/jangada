@@ -444,6 +444,16 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
             i += 1
             continue
 
+        if topo == 'backtick':
+            if ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == '`':
+                _, ini = pilha.pop()
+                blocos[ini] = i + 1
+            i += 1
+            continue
+
         if ch == '\\' and i + 1 < n:
             i += 2
             continue
@@ -452,6 +462,10 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
             if ch == '"':
                 _, ini = pilha.pop()
                 aspas_duplas[ini] = i + 1
+                i += 1
+                continue
+            if ch == '`':
+                pilha.append(('backtick', i))
                 i += 1
                 continue
             if ch == '$' and i + 1 < n:
@@ -473,6 +487,10 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
             continue
         if ch == '"':
             pilha.append(('dquote', i))
+            i += 1
+            continue
+        if ch == '`':
+            pilha.append(('backtick', i))
             i += 1
             continue
         if ch == '$' and i + 1 < n:
@@ -508,8 +526,9 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
 
 
 def eh_bloco_cmd_completo(valor: str) -> bool:
-    if len(valor) >= 2 and valor[0] == '`' and valor[-1] == '`' and '`' not in valor[1:-1]:
-        return True
+    if len(valor) >= 3 and valor[0] == '`' and valor[-1] == '`':
+        blocos_v, _ = indexar_blocos_linha(valor)
+        return blocos_v.get(0) == len(valor)
     if not (valor.startswith('$(') and valor.endswith(')')):
         return False
     blocos_v, _ = indexar_blocos_linha(valor)
@@ -536,10 +555,8 @@ def extrair_valor_atribuicao(
         if fim is not None:
             val_ini = pos + 1
             val_fim = fim - 1
-            eh_cmd = (
-                val_fim - val_ini >= 3
-                and linha[val_ini : val_ini + 2] == '$('
-                and blocos.get(val_ini) == val_fim
+            eh_cmd = val_fim - val_ini >= 3 and blocos.get(val_ini) == val_fim and (
+                linha[val_ini : val_ini + 2] == '$(' or linha[val_ini] == '`'
             )
             return linha[val_ini:val_fim], True, eh_cmd
         # Fallback se aspa dupla não fechou (ou houve apóstrofo desbalanceado antes).
@@ -558,6 +575,14 @@ def extrair_valor_atribuicao(
         if fim_s == -1:
             return linha[pos + 1 :], True, False
         return linha[pos + 1 : fim_s], True, False
+
+    if ch == '`':
+        fim = blocos.get(pos)
+        if fim is not None:
+            estendido = fim
+            while estendido < n and not RE_DELIM_VALOR.match(linha[estendido]):
+                estendido += 1
+            return linha[pos:estendido], False, estendido == fim
 
     if ch == '$' and pos + 1 < n and linha[pos + 1] in '{(':
         fim = blocos.get(pos)
@@ -639,6 +664,13 @@ def extrair_valor_auth(linha: str, inicio: int, blocos: dict[int, int]) -> tuple
         pos += 1
     if pos >= n:
         return '', False
+    if linha[pos] == '`':
+        fim = blocos.get(pos)
+        if fim is not None:
+            estendido = fim
+            while estendido < n and not RE_DELIM_AUTH.match(linha[estendido]):
+                estendido += 1
+            return linha[pos:estendido], estendido == fim
     if linha[pos] == '$' and pos + 1 < n and linha[pos + 1] in '{(':
         fim = blocos.get(pos)
         if fim is not None:
@@ -691,16 +723,32 @@ def detectar_segredo(texto: str, home_str: str = '') -> tuple[int, str] | None:
                 return num, 'cabeçalho de autorização'
         if eh_linha_comentario(limpa):
             continue
+        pos_fecha = -1
         for m_exp in RE_INICIO_EXP_PADRAO.finditer(linha):
             nome_exp = m_exp.group(1)
             if not eh_nome_segredo(nome_exp):
                 continue
             fim_exp = blocos.get(m_exp.start())
-            if fim_exp is None:
+            if fim_exp is not None:
+                bloco = linha[m_exp.start() : fim_exp]
+                if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
+                    return num, 'expansão com possível segredo'
                 continue
-            bloco = linha[m_exp.start() : fim_exp]
-            if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
-                return num, 'expansão com possível segredo'
+            if pos_fecha != -2 and pos_fecha < m_exp.end():
+                achou = linha.find('}', m_exp.end())
+                pos_fecha = achou if achou != -1 else -2
+            if pos_fecha >= 0:
+                bloco = linha[m_exp.start() : pos_fecha + 1]
+                if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
+                    return num, 'expansão com possível segredo'
+            else:
+                m_fim = RE_DELIM_AUTH.search(linha, m_exp.end())
+                fim_aberto = m_fim.start() if m_fim else len(linha)
+                val_aberto = linha[m_exp.end() : fim_aberto].strip()
+                if len(val_aberto) >= 8 and not eh_referencia_segura(
+                    val_aberto, home_prefixo=home_prefixo
+                ):
+                    return num, 'expansão com possível segredo'
         for m in RE_ATRIB_GENERICA.finditer(linha):
             nome = m.group('nome')
             if m.group('opt') == '--' and nome == 'password-store':
