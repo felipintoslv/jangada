@@ -611,6 +611,19 @@ class TestePerfil(unittest.TestCase):
             ('env-encadeado', 'env = ' + 'API_' + f'KEY={val_api}\n', 1, 'API_' + 'KEY', val_api),
             ('args-lista-opcao', 'args = ["--pass' + f'word={val_api}"]\n', 1, 'pass' + 'word', val_api),
             ('hl-env-virgula', 'hl.env("OPENAI_' + 'API_' + f'KEY", "{val_api}")\n', 1, 'OPENAI_' + 'API_' + 'KEY', val_api),
+            ('tabela-lua-colchete-aspas', '["API_' + f'KEY"] = "{val_api}"\n', 1, 'API_' + 'KEY', val_api),
+            ('mapa-colchete-sem-aspas', 'mapa[API_' + f'KEY]={val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('hyprlang-virgula-sem-aspas', 'env = OPENAI_' + 'API_' + f'KEY,{val_api}\n', 1, 'OPENAI_' + 'API_' + 'KEY', val_api),
+            ('mais-igual', 'API_' + f'KEY+={val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('dois-pontos-igual', 'API_' + f'KEY := {val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('var-colada-em-aspas', 'TOK' + f'EN=$FOO"{val_api}"\n', 1, 'TOK' + 'EN', val_api),
+            ('aspas-vazias-coladas', 'TOK' + f'EN=""{val_api}\n', 1, 'TOK' + 'EN', val_api),
+            ('aspas-simples-coladas', 'TOK' + f"EN='a'{val_api}\n", 1, 'TOK' + 'EN', val_api),
+            ('fish-set-gx', 'set -gx API_' + f'KEY {val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('array-parenteses', 'TOK' + f'EN=( {val_api} )\n', 1, 'TOK' + 'EN', val_api),
+            ('ansi-c-quoting', 'TOK' + f"EN=$'{val_api}'\n", 1, 'TOK' + 'EN', val_api),
+            ('getenv-or-literal', 'hl.env("API_' + f'KEY", os.getenv("X") or "{val_api}")\n', 1, 'API_' + 'KEY', val_api),
+            ('getenv-concat-literal', 'hl.env("API_' + f'KEY", os.getenv("X") .. "{val_api}")\n', 1, 'API_' + 'KEY', val_api),
             ('exp-caminho-padrao-literal', 'TOK' + f'EN="${{X:-{val_api}}}/y"\n', 1, 'TOK' + 'EN', val_api),
             ('exp-aspas-internas', 'export TOK' + 'EN="${T:-"' + val_api + '"}"\n', 1, 'TOK' + 'EN', val_api),
             ('opcao-com-espaco', 'mysql --pass' + f'word {val_api} -u root\n', 1, 'pass' + 'word', val_api),
@@ -717,6 +730,11 @@ class TestePerfil(unittest.TestCase):
             'TOK' + 'EN_FILE="${HOME}/.segredos/y"\n'
             'TOK' + 'EN_FILE=~/.config/app/x\n'
             'TOK' + 'EN_FILE="~/.config/app/y"\n'
+            'TOK' + 'EN=~/"caminho longo"\n'
+            'TOK' + 'EN="$FOOabcdefghijkl"\n'
+            'max_tok' + 'ens = 4096\n'
+            'mostrar_sen' + 'ha = true\n'
+            'TOK' + 'EN=$(pass show x/y/z)\n'
             'TOK' + f'EN_FILE={self.casa_a}/.config/app/z\n'
             'TOK' + f'EN_FILE="{self.casa_a}/.config/app/w"\n'
             'API_' + 'KEY="$(secret-tool lookup service "x")"\n'
@@ -744,11 +762,13 @@ class TestePerfil(unittest.TestCase):
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
         self.assertNotIn('linhas suspeitas', r_ok.stderr)
-        self.assertIn('alacritty.toml:45', r_ok.stderr)
+        self.assertIn('alacritty.toml:50', r_ok.stderr)
 
-        # 6. Desempenho em linhas patológicas (< 1 s para 200 mil chars; < 2 s nas demais).
+        # 6. Desempenho em linhas patológicas (< 1 s para 200k chars, 'a.'*100k e '--a-'*50k).
         casos_perf = [
             ('200k-chars', 'x = "' + ('a' * 200_000) + '"\n', 1.0),
+            ('100k-ponto', ('a.' * 100_000) + '\n', 1.0),
+            ('50k-hifen', ('--a-' * 50_000) + '\n', 1.0),
             ('20k-exp-abertas', ('${TOK' + 'EN:-') * 20_000 + '\n', 2.0),
             ('20k-exp-curtas', ('${TOK' + 'EN:-a ') * 20_000 + '\n', 2.0),
             ('20k-cmd', 'x=' + ('$('*20_000) + '\n', 2.0),
