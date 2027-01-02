@@ -69,6 +69,8 @@ entrar aqui do mesmo jeito.
 | `/etc/snapper/configs/root`, `/.snapshots` | `install/20-snapshots.sh`, `jangada-snapshot` | configuração do snapper e snapshots |
 | `~/.zshrc`, `~/.config/starship.toml`, `~/.local/bin` (só `janelas.sh`, `ditado.sh` e `assistente.sh`) | `jangada-perfil importar` | preferências pessoais trazidas de outra máquina, com cópia antes e só depois da confirmação do usuário |
 | `~/GoogleDrive/Jangada-perfil` ou a pasta de `JANGADA_PERFIL_PASTA` | `jangada-perfil exportar` | uma subpasta nova por exportação, com as preferências e um manifesto; nunca altera nem apaga as anteriores |
+| `~/.local/share/jangada-core` e as pastas temporárias `~/.local/share/.jangada*.tmp-*` | `montar-maquina.sh` | clone do Core e do Shell em máquina nova, primeiro numa pasta temporária que o próprio script cria e apaga; clone existente só muda pelo atualizador |
+| `~/.zshrc` | `montar-maquina.sh` | arquivo vazio, só quando não existe, para a etapa 30 do instalador gravar o bloco do jangada |
 | `/etc/sddm.conf.d/zz-jangada.conf`, `/usr/share/sddm/themes/jangada`, `/usr/local/share/jangada` | `jangada-sddm` | tema e sessões da tela de login, só com o comando do usuário |
 
 Pacotes, serviços do systemd e o estado dos serviços (redes do
