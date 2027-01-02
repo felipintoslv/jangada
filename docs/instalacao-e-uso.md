@@ -186,7 +186,7 @@ Esperado: lista os arquivos que seriam copiados e informa quantas exportações 
 jangada-perfil exportar
 ```
 
-Esperado: cria uma subpasta nova `AAAAMMDD-HHMMSS` com os arquivos permitidos, substitui a pasta pessoal por um marcador nos arquivos de texto, copia a imagem de `JANGADA_PAPEL` byte a byte e grava `manifesto.json` por último. Exportações anteriores nunca são apagadas; o comando mostra o caminho criado e o total de exportações completas. Arquivos com chaves privadas, tokens ou senhas, textos fora de UTF-8 e links simbólicos são recusados. Sem pasta explícita, se `~/GoogleDrive` não existir ou não for ponto de montagem, o comando recusa a exportação para evitar gravar no disco local por engano.
+Esperado: cria uma subpasta nova `AAAAMMDD-HHMMSS` com os arquivos permitidos, substitui a pasta pessoal por um marcador nos arquivos de texto, copia a imagem de `JANGADA_PAPEL` byte a byte e grava `manifesto.json` por último. Exportações anteriores nunca são apagadas; o comando mostra o caminho criado e o total de exportações completas. Arquivos com chaves privadas, tokens, cabeçalhos de autorização ou senhas, textos fora de UTF-8 e links simbólicos são recusados. A detecção de segredos é por padrões e não cobre todos os casos: atribuições comentadas e valores com menos de 8 caracteres passam de propósito. Sem pasta explícita, se `~/GoogleDrive` não existir ou não for ponto de montagem, o comando recusa a exportação para evitar gravar no disco local por engano.
 
 Na máquina de destino, simule primeiro a importação:
 
@@ -212,7 +212,7 @@ O que fica próprio de cada máquina e cuidados de segurança:
 
 - `hypr/monitores.lua` nunca é sobrescrito: o arquivo do perfil vai para `~/.config/jangada/hypr/monitores.lua.importado`.
 - `hyprlock/papeis.conf` fica fora do perfil, porque contém os nomes de monitor gerados pelo `jangada-tema` em cada máquina.
-- Em `jangada.conf`, as chaves `JANGADA_GPU`, `JANGADA_PROJETOS`, `JANGADA_REPO`, `JANGADA_WORKTREES` e `JANGADA_ISOLAR_*` locais são mantidas; diferenças com o perfil aparecem no resumo.
+- Em `jangada.conf`, as chaves `JANGADA_GPU`, `JANGADA_PROJETOS`, `JANGADA_REPO`, `JANGADA_WORKTREES`, `JANGADA_PAPEL_BLOQUEIO` (a imagem de bloqueio não é levada), `JANGADA_PERFIL_PASTA` e `JANGADA_ISOLAR_*` locais são mantidas; diferenças com o perfil aparecem no resumo.
 - O bloco `# >>> jangada >>>` do `~/.zshrc` local é preservado.
 - A imagem do papel de parede vai para `~/.config/jangada/papeis/`, `JANGADA_PAPEL` passa a apontar para lá e as referências ao caminho antigo nos arquivos de texto são atualizadas.
 - O `manifesto.json` detecta cópia incompleta ou corrompida, não adulteração por quem tenha acesso de escrita ao Drive. Leia todo o diff antes de confirmar, pois arquivos de configuração e scripts do perfil podem executar comandos.
