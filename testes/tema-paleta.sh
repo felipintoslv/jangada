@@ -182,9 +182,10 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
                               env=dict(self.ambiente, FALHA=falha, JANGADA_SIMULAR='1' if simular else '0'),
                               cwd=self.raiz, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40)
 
-    def conferir_limpeza(self):
+    def conferir_limpeza(self, registro=False):
         tema = self.estado / 'tema'
-        self.assertEqual(list(tema.iterdir()) if tema.exists() else [], [])
+        esperado = [tema / 'estado.json'] if registro else []
+        self.assertEqual(list(tema.iterdir()) if tema.exists() else [], esperado)
 
     def test_dez_saidas_copias_e_papel_preservado(self):
         antes = self.arvore(self.config)
@@ -218,7 +219,7 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
         self.assertEqual((self.raiz / 'recargas').read_text().splitlines(),
                          ['sinal waybar USR2', 'mako', 'hyprctl reload'])
         self.assertFalse((self.raiz / 'cache').exists())
-        self.conferir_limpeza()
+        self.conferir_limpeza(registro=True)
 
     def test_turquesa_e_cores_de_agente(self):
         r = self.executar('paleta', 'turquesa')
@@ -303,7 +304,7 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
                 self.assertIn(f'border-color={terciaria}', mako)
                 self.assertEqual((self.raiz / 'recargas').read_text().splitlines(),
                                  ['sinal waybar USR2', 'mako', 'hyprctl reload'])
-                self.conferir_limpeza()
+                self.conferir_limpeza(registro=True)
 
     def test_alternar_quatro_paletas_mantem_turquesa_e_crepusculo_identicos(self):
         referencias = {}
@@ -321,7 +322,7 @@ sys.exit(subprocess.run(['/usr/bin/mv', *args]).returncode)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             atual = {relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}
             self.assertEqual(atual, referencias[nome])
-        self.conferir_limpeza()
+        self.conferir_limpeza(registro=True)
 
     def test_recusas_preservam_todos_destinos(self):
         for falha, mensagem in [('contraste', 'fichas.json: dark: texto_suave'),
@@ -567,7 +568,7 @@ print(f'20261129-1200{numero:02d}')
                 for nome in antes:
                     if nome.endswith('.bak'):
                         self.assertEqual(depois[nome], antes[nome])
-                self.conferir_limpeza()
+                self.conferir_limpeza(registro=True)
 
     def test_vidro_invalido_recusado_sem_publicar(self):
         cfg = self.config / 'jangada.conf'
@@ -616,7 +617,7 @@ print(f'20261129-1200{numero:02d}')
         self.assertNotIn('Null', hyprlock)
         self.assertIn('color = rgb(f7eee4)', hyprlock)
         self.assertEqual((self.config / 'jangada.conf').read_bytes(), antes)
-        self.conferir_limpeza()
+        self.conferir_limpeza(registro=True)
 
     def test_retorno_a_imagem_depois_da_paleta(self):
         r = self.executar('paleta')
@@ -632,7 +633,7 @@ print(f'20261129-1200{numero:02d}')
         self.assertEqual({relativo: (self.config / relativo).read_bytes() for relativo in DESTINOS}, esperadas)
         copias = list((self.config / 'waybar').glob('cores.css.jangada-*.bak'))
         self.assertTrue(any(copia.read_bytes() == esperadas['waybar/cores.css'] for copia in copias))
-        self.conferir_limpeza()
+        self.conferir_limpeza(registro=True)
 
     def test_imagem_chamada_paleta_igual_a_base(self):
         base = subprocess.run(['git', 'show', '8039ae5a467cd6614bf4c7c52106c71948c2ffd8:bin/jangada-tema'],

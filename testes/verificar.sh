@@ -85,6 +85,7 @@ fi
 passo "fichas visuais e paleta de cores"
 python3 testes/fichas.py || falha "testes/fichas.py"
 testes/tema-paleta.sh || falha "testes/tema-paleta.sh"
+testes/tema-ciclo.sh || falha "testes/tema-ciclo.sh"
 python3 testes/papeis-de-parede.py || falha "testes/papeis-de-parede.py"
 python3 testes/imagens-readme.py || falha "testes/imagens-readme.py"
 python3 testes/links-docs.py || falha "testes/links-docs.py"
