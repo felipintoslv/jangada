@@ -37,6 +37,7 @@
 | `jangada-indicadores` | números de consumo, revisão e delegações a partir dos registros, disponíveis no terminal; `--json` também alimenta Rodadas no detalhe da sessão na Central |
 | `jangada-gancho` | roda os ganchos do usuário de um evento (chamado pelos outros comandos) |
 | `jangada-importar` | converte a configuração do niri em arquivos `.importado` |
+| `jangada-perfil exportar\|importar [PASTA]` | exporta e importa uma lista fechada de preferências pessoais por `JANGADA_PERFIL_PASTA` (`~/GoogleDrive/Jangada-perfil`), com manifesto SHA-256, diff completo, confirmação em terminal e preservação das opções próprias da máquina; recusa segredos, links simbólicos e execução sob isolamento |
 | `jangada-atalhos` | paleta de atalhos no fuzzel que executa a ação escolhida, reunindo atalhos do Hyprland, da Central e do tmux (`--lista` imprime no terminal) |
 | `jangada-sddm aplicar` | deixa o jangada como única sessão no SDDM, com o tema de login do jangada (`restaurar`, `status`, `testar`) |
 | `jangada-barra` | sobe ou reinicia a waybar do jangada; `--posicao topo\|base\|esquerda\|direita\|ciclo` troca a borda |

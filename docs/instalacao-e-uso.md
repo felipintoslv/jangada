@@ -169,3 +169,52 @@ echo "$(git config user.email) namespaces=\"git\" $(cat ~/.ssh/id_ed25519.pub)" 
 ```
 
 Quem assina os commits dos agentes é o `jangada-assinar`, comando do Core.
+
+## Levar as preferências para outro computador
+
+O comando `jangada-perfil` exporta e importa uma lista fechada de preferências pessoais por meio de uma pasta sincronizada (padrão `~/GoogleDrive/Jangada-perfil`, ajustável em `JANGADA_PERFIL_PASTA` no `jangada.conf`). As preferências pessoais nunca entram no repositório público.
+
+Na máquina de origem, com a pasta do Drive montada, simule antes de gravar:
+
+```sh
+JANGADA_SIMULAR=1 jangada-perfil exportar
+```
+
+Esperado: lista os arquivos que seriam copiados e informa quantas exportações completas já existem na pasta, sem criar nem alterar nada. Em seguida, exporte:
+
+```sh
+jangada-perfil exportar
+```
+
+Esperado: cria uma subpasta nova `AAAAMMDD-HHMMSS` com os arquivos permitidos, substitui a pasta pessoal por um marcador nos arquivos de texto, copia a imagem de `JANGADA_PAPEL` byte a byte e grava `manifesto.json` por último. Exportações anteriores nunca são apagadas; o comando mostra o caminho criado e o total de exportações completas. Arquivos com chaves privadas, tokens ou senhas, textos fora de UTF-8 e links simbólicos são recusados. Sem pasta explícita, se `~/GoogleDrive` não existir ou não for ponto de montagem, o comando recusa a exportação para evitar gravar no disco local por engano.
+
+Na máquina de destino, simule primeiro a importação:
+
+```sh
+JANGADA_SIMULAR=1 jangada-perfil importar
+```
+
+Esperado: seleciona a exportação mais recente com `manifesto.json`, confere o SHA-256 de cada arquivo, mostra o resumo do que muda, lista as chaves próprias da máquina preservadas em `jangada.conf` e exibe o diff inteiro de todos os arquivos de texto que mudam, sem gravar nada. Para aplicar:
+
+```sh
+jangada-perfil importar
+```
+
+Esperado: exibe o resumo e o diff completo de todos os textos alterados e pede uma única confirmação (`[s/N]`), com "não" por padrão; sem terminal interativo, nada é alterado. Confirmando com `s`, o comando cria cópias de segurança dos arquivos existentes antes da primeira escrita e publica cada arquivo de forma atômica. Se o perfil trouxer papel de parede, rode em seguida na sessão jangada:
+
+```sh
+jangada-tema --aplicar-papel
+```
+
+Esperado: aplica o novo papel de parede e regenera `hyprlock/papeis.conf` para os monitores da máquina atual.
+
+O que fica próprio de cada máquina e cuidados de segurança:
+
+- `hypr/monitores.lua` nunca é sobrescrito: o arquivo do perfil vai para `~/.config/jangada/hypr/monitores.lua.importado`.
+- `hyprlock/papeis.conf` fica fora do perfil, porque contém os nomes de monitor gerados pelo `jangada-tema` em cada máquina.
+- Em `jangada.conf`, as chaves `JANGADA_GPU`, `JANGADA_PROJETOS`, `JANGADA_REPO`, `JANGADA_WORKTREES` e `JANGADA_ISOLAR_*` locais são mantidas; diferenças com o perfil aparecem no resumo.
+- O bloco `# >>> jangada >>>` do `~/.zshrc` local é preservado.
+- A imagem do papel de parede vai para `~/.config/jangada/papeis/`, `JANGADA_PAPEL` passa a apontar para lá e as referências ao caminho antigo nos arquivos de texto são atualizadas.
+- O `manifesto.json` detecta cópia incompleta ou corrompida, não adulteração por quem tenha acesso de escrita ao Drive. Leia todo o diff antes de confirmar, pois arquivos de configuração e scripts do perfil podem executar comandos.
+- O comando recusa rodar dentro do isolamento (`jangada-isolar`) e nunca exporta `*.bak`, restos antigos (`.anterior`, `.antes-*`, `.orig`, `.old`, `.importado`, `*~`, `.jangada-*`), `calendario.url`, `eventos.json`, `agenda.json`, `allowed_signers`, chaves, tokens ou credenciais.
+- A assinatura de commits no `jangada-sistema-update` só é conferida quando `~/.config/jangada/allowed_signers` existe na máquina. Como esse arquivo não entra no perfil, leve-o à mão para o outro computador.
