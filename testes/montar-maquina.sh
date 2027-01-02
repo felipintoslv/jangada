@@ -21,10 +21,14 @@ conferir() { local d="$1"; shift; if "$@"; then ok "$d"; else falha "$d"; fi; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# PATH fechado: só utilitários básicos listados + comandos falsos.
+# PATH fechado: só utilitários básicos listados + comandos falsos + pasta dinâmica do tmux.
 util="$tmp/util"
 falsos="$tmp/falsos"
-mkdir -p "$util" "$falsos"
+bin_tmux="$tmp/bin-tmux"
+tmux_molde="$tmp/tmux-molde"
+mkdir -p "$util" "$falsos" "$bin_tmux"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmux_molde"
+chmod +x "$tmux_molde"
 
 for cmd in bash sh env sed awk grep cat cp mv rm mkdir mktemp dirname basename \
   realpath timeout tr head tail wc cut chmod touch ln readlink stat cmp date \
@@ -100,6 +104,10 @@ cat >"$remoto_core/bin/jangada-update" <<EOF
 set -euo pipefail
 $gravar_env_jangada
 printf 'core-update args=[%s] tty=%s jvars=[%s]\n' "\$*" "\$tty_st" "\$jvars" >>"\$REGISTRO"
+if ! command -v tmux >/dev/null 2>&1; then
+  echo "não foi possível conferir as sessões; nada atualizado" >&2
+  exit 1
+fi
 modo="\${TESTE_UPDATE_MODO:-avancar}"
 if [ "\$modo" = "recusar-erro" ]; then
   echo "atualização recusada pelo dono" >&2
@@ -133,9 +141,15 @@ if [ "\$modo" = "recusar-erro" ]; then
   echo "atualização do shell recusada" >&2
   exit 1
 fi
-if [ "\$*" = "--somente-codigo" ] && [ "\${TESTE_SESSAO_ABERTA:-0}" = "1" ]; then
-  echo "interrompa as sessões de agentes antes de atualizar; nada atualizado" >&2
-  exit 1
+if [ "\$*" = "--somente-codigo" ]; then
+  if ! command -v tmux >/dev/null 2>&1; then
+    echo "não foi possível conferir as sessões; nada atualizado" >&2
+    exit 1
+  fi
+  if [ "\${TESTE_SESSAO_ABERTA:-0}" = "1" ]; then
+    echo "interrompa as sessões de agentes antes de atualizar; nada atualizado" >&2
+    exit 1
+  fi
 fi
 TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada" fetch --quiet origin
 if [ "\$modo" = "recusar-zero" ]; then
@@ -273,13 +287,25 @@ case "${1:-}" in
     ;;
   -S)
     printf 'pacman %s\n' "$*" >>"$REGISTRO"
+    if [ "${TESTE_PREREQ_FALHA:-0}" = "1" ]; then
+      echo "erro ao instalar pré-requisitos" >&2
+      exit 1
+    fi
     if [ "${TESTE_LOTE_OFICIAL_FALHA:-0}" = "1" ]; then
       exit 1
     fi
     for arg in "$@"; do
       case "$arg" in
         -*) ;;
-        *) printf '%s\n' "$arg" >>"$INSTALADOS" ;;
+        *)
+          printf '%s\n' "$arg" >>"$INSTALADOS"
+          if [ "$arg" = "tmux" ] && [ "${TESTE_PACMAN_SEM_BIN_TMUX:-0}" != "1" ] \
+            && [ -n "${TESTE_TMUX_DEST:-}" ] && [ -n "${TESTE_TMUX_MOLDE:-}" ]; then
+            mkdir -p "$TESTE_TMUX_DEST"
+            cp "$TESTE_TMUX_MOLDE" "$TESTE_TMUX_DEST/tmux"
+            chmod +x "$TESTE_TMUX_DEST/tmux"
+          fi
+          ;;
       esac
     done
     exit 0
@@ -397,6 +423,7 @@ git
 base-devel
 python
 jq
+tmux
 alacritty
 yazi
 neovim
@@ -550,7 +577,7 @@ if __name__ == '__main__':
     main()
 PY
 
-PATH_FECHADO="$falsos:$util"
+PATH_FECHADO="$falsos:$bin_tmux:$util"
 CLIENTES_DIR="$tmp/clientes"
 mkdir -p "$CLIENTES_DIR"
 for c in claude codex agy; do
@@ -569,10 +596,17 @@ preparar_ambiente() {
   rm -rf "$HOME_T" "$TMPDIR_SIM"
   mkdir -p "$HOME_T" "$TMPDIR_SIM"
   : >"$REGISTRO"
-  printf 'git\nbase-devel\npython\njq\n' >"$INSTALADOS"
+  printf 'git\nbase-devel\npython\njq\ntmux\n' >"$INSTALADOS"
+  cp "$tmux_molde" "$bin_tmux/tmux"
+  chmod +x "$bin_tmux/tmux"
   : >"$PROVEDORES"
   : >"$AUR_QUEBRADOS"
   : >"$SAIDA"
+}
+
+remover_tmux() {
+  rm -f "$bin_tmux/tmux"
+  grep -vxF 'tmux' "$INSTALADOS" >"$INSTALADOS.tmp" && mv "$INSTALADOS.tmp" "$INSTALADOS"
 }
 
 marcar_shell_instalado() {
@@ -609,6 +643,8 @@ rodar_pty() {
     TESTE_REMOTO_SHELL="$remoto_shell" \
     TESTE_REMOTO_CORE="$remoto_core" \
     TESTE_REMOTO_YAY="$remoto_yay" \
+    TESTE_TMUX_DEST="$bin_tmux" \
+    TESTE_TMUX_MOLDE="$tmux_molde" \
     REGISTRO="$REGISTRO" \
     INSTALADOS="$INSTALADOS" \
     PROVEDORES="$PROVEDORES" \
@@ -638,6 +674,8 @@ rodar_sem_tty() {
     TESTE_REMOTO_SHELL="$remoto_shell" \
     TESTE_REMOTO_CORE="$remoto_core" \
     TESTE_REMOTO_YAY="$remoto_yay" \
+    TESTE_TMUX_DEST="$bin_tmux" \
+    TESTE_TMUX_MOLDE="$tmux_molde" \
     REGISTRO="$REGISTRO" \
     INSTALADOS="$INSTALADOS" \
     PROVEDORES="$PROVEDORES" \
@@ -1065,7 +1103,7 @@ conferir "pacman -Syu falhando explica motivo" grep -q 'sudo pacman -Syu falhou'
 
 # Sem yay: recusa de compilação.
 preparar_ambiente
-rodar_pty PATH="$falsos_sem_yay:$util" TESTE_RESPOSTA_YAY=n TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+rodar_pty PATH="$falsos_sem_yay:$bin_tmux:$util" TESTE_RESPOSTA_YAY=n TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
 conferir "sem yay e recusa conclui ($rc)" test "$rc" -eq 0
 conferir "recusa do yay lista pacotes do AUR pendentes no resumo" \
   bash -c 'grep -q "Sem paru ou yay" "$1" && grep -q "zen-browser-bin" "$1"' _ "$SAIDA"
@@ -1074,7 +1112,7 @@ conferir "recusa do yay lista pacotes do AUR pendentes no resumo" \
 yay_dest="$tmp/bin-yay-instalado"
 rm -rf "$yay_dest"; mkdir -p "$yay_dest"
 preparar_ambiente
-rodar_pty PATH="$yay_dest:$falsos_sem_yay:$util" \
+rodar_pty PATH="$yay_dest:$falsos_sem_yay:$bin_tmux:$util" \
   TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ok TESTE_YAY_DEST="$yay_dest" TESTE_YAY_ORIGEM="$falsos/yay" \
   TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
 conferir "compilação do yay com sucesso conclui ($rc)" test "$rc" -eq 0
@@ -1084,14 +1122,14 @@ conferir "resumo registra yay compilado e instalado" grep -q 'yay compilado e in
 
 # Sem yay: aceite e makepkg falha -> segue com pendência.
 preparar_ambiente
-rodar_pty PATH="$falsos_sem_yay:$util" \
+rodar_pty PATH="$falsos_sem_yay:$bin_tmux:$util" \
   TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=falha TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
 conferir "makepkg falhando segue até o resumo ($rc)" test "$rc" -eq 0
 conferir "makepkg falhando registra pendência no resumo" grep -q 'Instalação do yay falhou' "$SAIDA"
 
 # Sem yay: aceite e Ctrl+C durante makepkg -> para e limpa pasta temporária.
 preparar_ambiente
-rodar_pty PATH="$falsos_sem_yay:$util" \
+rodar_pty PATH="$falsos_sem_yay:$bin_tmux:$util" \
   TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ctrlc TESTE_ENVIAR_CTRLC_EM=PRONTO_CTRLC_YAY \
   --sem-trabalho --sem-midia; rc=$?
 conferir "Ctrl+C durante compilação do yay encerra diferente de 0 ($rc)" test "$rc" -ne 0
@@ -1150,7 +1188,7 @@ conferir "checkupdates saída 1 avisa que não deu para conferir e segue ($rc)" 
   bash -c '[ "$1" -eq 0 ] && grep -q "não foi possível conferir atualizações pendentes" "$2"' _ "$rc" "$SAIDA"
 
 clonar_dois
-rodar_pty PATH="$falsos_sem_cu:$util" --sem-trabalho --sem-midia; rc=$?
+rodar_pty PATH="$falsos_sem_cu:$bin_tmux:$util" --sem-trabalho --sem-midia; rc=$?
 conferir "checkupdates ausente avisa e segue sem erro ($rc)" \
   bash -c '[ "$1" -eq 0 ] && grep -q "checkupdates não encontrado" "$2"' _ "$rc" "$SAIDA"
 
@@ -1215,25 +1253,80 @@ rodar_pty TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
 conferir "só Shell sem marca do Shell clona Core, chama --somente-codigo e oferece -Syu ($rc)" \
   bash -c '[ "$1" -eq 0 ] && [ -d "$2/.local/share/jangada-core/.git" ] && grep -q "^shell-update args=\[--somente-codigo\]" "$3" && grep -qx "pacman -Syu" "$3"' _ "$rc" "$HOME_T" "$REGISTRO"
 
-echo "== 22. Pré-requisitos python e jq + retomada após cada ponto de interrupção"
-# Arch só com grupo base (sem python nem jq nos instalados).
+echo "== 22. Pré-requisitos python, jq e tmux + retomada após cada ponto de interrupção"
+# Arch só com grupo base (sem python, jq nem tmux).
 preparar_ambiente
+remover_tmux
 printf 'git\nbase-devel\n' >"$INSTALADOS"
 rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
-conferir "etapa 1 instala python e jq quando faltam ($rc)" \
-  bash -c '[ "$1" -eq 0 ] && grep -q "^pacman -S --needed --noconfirm python jq$" "$2" && grep -qx "python" "$3" && grep -qx "jq" "$3"' _ "$rc" "$REGISTRO" "$INSTALADOS"
+conferir "etapa 1 instala python, jq e tmux quando faltam ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -qx "pacman -S --needed --noconfirm python jq tmux" "$2" && grep -qx "python" "$3" && grep -qx "jq" "$3" && grep -qx "tmux" "$3"' _ "$rc" "$REGISTRO" "$INSTALADOS"
+
+# Sem tmux e com os dois clones já presentes (sem marca do Shell): instala tmux antes do atualizador e chega ao install.sh.
+preparar_ambiente
+remover_tmux
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "dois clones presentes sem tmux: etapa 1 instala tmux antes do atualizador e chega ao install.sh ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && p="$(grep -n "^pacman -S --needed --noconfirm tmux$" "$2" | head -n1 | cut -d: -f1)" && u="$(grep -n "^core-update " "$2" | head -n1 | cut -d: -f1)" && [ -n "$p" ] && [ -n "$u" ] && [ "$p" -lt "$u" ] && grep -q "^shell-install " "$2"' _ "$rc" "$REGISTRO"
+
+# Só Core presente sem tmux: etapa 1 instala tmux antes de jangada-update --so-core e conclui.
+preparar_ambiente
+remover_tmux
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "só Core presente sem tmux: instala tmux antes de --so-core e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -qx "pacman -S --needed --noconfirm tmux" "$2" && grep -q "^core-update args=\[--so-core\]" "$2" && grep -q "^shell-install " "$2"' _ "$rc" "$REGISTRO"
+
+# Só Shell presente sem tmux (sem marca do Shell): etapa 1 instala tmux antes de --somente-codigo e conclui.
+preparar_ambiente
+remover_tmux
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+rodar_pty TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "só Shell presente sem tmux: instala tmux antes de --somente-codigo e conclui ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -qx "pacman -S --needed --noconfirm tmux" "$2" && grep -q "^shell-update args=\[--somente-codigo\]" "$2" && grep -q "^shell-install " "$2"' _ "$rc" "$REGISTRO"
+
+# Falha do pacman ao instalar tmux (pré-requisito): para com mensagem clara, sem chamar atualizador.
+preparar_ambiente
+remover_tmux
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+rodar_pty TESTE_PREREQ_FALHA=1 --sem-trabalho --sem-midia; rc=$?
+conferir "falha do pacman nos pré-requisitos (tmux ausente) para sem chamar atualizador ($rc)" \
+  bash -c '[ "$1" -ne 0 ] && grep -q "falha ao instalar tmux" "$2" && ! grep -qE "^(core-update|shell-update) " "$3"' _ "$rc" "$SAIDA" "$REGISTRO"
+
+# pacman -S sai com 0 mas tmux não aparece no PATH: para com mensagem clara, sem chamar atualizador.
+: >"$REGISTRO"
+rodar_pty TESTE_PACMAN_SEM_BIN_TMUX=1 --sem-trabalho --sem-midia; rc=$?
+conferir "pacman -S 0 sem colocar tmux no PATH para sem chamar atualizador ($rc)" \
+  bash -c '[ "$1" -ne 0 ] && grep -q "tmux continua indisponível no PATH" "$2" && ! grep -qE "^(core-update|shell-update) " "$3"' _ "$rc" "$SAIDA" "$REGISTRO"
 
 # Ponto A: interrompido logo depois de compilar yay (antes dos clones) -> retomada conclui.
 yay_dest2="$tmp/bin-yay-retomada"
 rm -rf "$yay_dest2"; mkdir -p "$yay_dest2"
 preparar_ambiente
-rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$util" \
+rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$bin_tmux:$util" \
   TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ok TESTE_YAY_DEST="$yay_dest2" TESTE_YAY_ORIGEM="$falsos/yay" \
   TESTE_CLONE_INTERROMPIDO=1 --sem-trabalho --sem-midia; rc=$?
 conferir "ponto A (após yay, falha no clone) sai != 0 com yay já instalado ($rc)" \
   bash -c '[ "$1" -ne 0 ] && [ -x "$2/yay" ]' _ "$rc" "$yay_dest2"
 : >"$REGISTRO"
-rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$util" TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+rodar_pty PATH="$yay_dest2:$falsos_sem_yay:$bin_tmux:$util" TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
 conferir "retomada do ponto A usa yay existente e conclui ($rc)" \
   bash -c '[ "$1" -eq 0 ] && ! grep -q "^makepkg " "$2" && grep -qx "yay -S --needed zen-browser-bin" "$2"' _ "$rc" "$REGISTRO"
 
