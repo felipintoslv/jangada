@@ -207,7 +207,6 @@ class Ambiente:
 class SuspeitoSegredo:
     caminho: Path
     linha: int
-    nome: str
 
 
 @dataclass(frozen=True)
@@ -946,11 +945,11 @@ def fim_seguro_apos_getenv(linha: str, pos: int) -> bool:
 
 def detectar_segredos(
     texto: str, home_str: str = ''
-) -> tuple[tuple[int, str] | None, list[tuple[int, str]]]:
-    """Classifica segredos em dois níveis: (certo_ou_None, lista_suspeitos)."""
+) -> tuple[tuple[int, str] | None, list[int]]:
+    """Classifica segredos em dois níveis: (certo_ou_None, linhas_suspeitas)."""
     home_norm = os.path.normpath(home_str) if home_str else ''
     home_prefixo = (home_norm.rstrip('/') + '/') if home_norm and home_norm != '/' else ''
-    suspeitos: list[tuple[int, str]] = []
+    suspeitos: list[int] = []
 
     for num, linha in enumerate(dividir_linhas_n(texto), 1):
         limpa = linha.strip()
@@ -986,26 +985,22 @@ def detectar_segredos(
             ):
                 return (num, 'cabeçalho de autorização'), []
 
-        # Nível 2 (suspeito): só em linhas não comentadas; acumula todos os nomes da linha,
-        # sem nunca vazar palavras de dentro de um valor já apontado como suspeito.
+        # Nível 2 (suspeito): só em linhas não comentadas; basta um achado por linha.
         if eh_linha_comentario(limpa):
             continue
 
-        exp_achados: list[tuple[int, int, str]] = []
-        exp_nomes_vistos: set[str] = set()
+        achou_na_linha = False
         pos_fecha = -1
         for m_exp in RE_INICIO_EXP_PADRAO.finditer(linha):
             nome_exp = m_exp.group(1)
-            if nome_exp in exp_nomes_vistos:
-                continue
             if not eh_nome_segredo(nome_exp):
                 continue
             fim_exp = blocos.get(m_exp.start())
             if fim_exp is not None:
                 bloco = linha[m_exp.start() : fim_exp]
                 if not eh_valor_seguro(bloco, home_prefixo=home_prefixo):
-                    exp_nomes_vistos.add(nome_exp)
-                    exp_achados.append((m_exp.start(), fim_exp, nome_exp))
+                    achou_na_linha = True
+                    break
                 continue
             if pos_fecha != -2 and pos_fecha < m_exp.end():
                 achou = linha.find('}', m_exp.end())
@@ -1013,8 +1008,8 @@ def detectar_segredos(
             if pos_fecha >= 0:
                 bloco = linha[m_exp.start() : pos_fecha + 1]
                 if not eh_valor_seguro(bloco, home_prefixo=home_prefixo):
-                    exp_nomes_vistos.add(nome_exp)
-                    exp_achados.append((m_exp.start(), pos_fecha + 1, nome_exp))
+                    achou_na_linha = True
+                    break
             else:
                 m_fim = RE_DELIM_AUTH.search(linha, m_exp.end())
                 fim_aberto = m_fim.start() if m_fim else len(linha)
@@ -1022,16 +1017,16 @@ def detectar_segredos(
                 if len(val_aberto) >= 8 and not eh_valor_seguro(
                     val_aberto, home_prefixo=home_prefixo
                 ):
-                    exp_nomes_vistos.add(nome_exp)
-                    exp_achados.append((m_exp.start(), fim_aberto, nome_exp))
+                    achou_na_linha = True
+                    break
+
+        if achou_na_linha:
+            suspeitos.append(num)
+            continue
 
         n_linha = len(linha)
         cmd_decl_ativo = False
         fim_palavra_ant = 0
-        bloqueado_ate = 0
-        idx_exp = 0
-        atrib_achados: list[tuple[int, int, str]] = []
-        atrib_nomes_vistos: set[str] = set()
 
         for m in RE_PALAVRA.finditer(linha):
             ini = m.start()
@@ -1040,14 +1035,6 @@ def detectar_segredos(
             if any(c in entre for c in ';|&()[]{}'):
                 cmd_decl_ativo = False
             fim_palavra_ant = fim
-
-            if ini < bloqueado_ate:
-                continue
-
-            while idx_exp < len(exp_achados) and exp_achados[idx_exp][1] <= ini:
-                idx_exp += 1
-            if idx_exp < len(exp_achados) and exp_achados[idx_exp][0] <= ini < exp_achados[idx_exp][1]:
-                continue
 
             bruto = m.group(0)
             eh_opcao = bruto.startswith('--') and len(bruto) > 2
@@ -1067,7 +1054,7 @@ def detectar_segredos(
                 continue
             if ini >= 2 and linha[ini - 2 : ini] == '${':
                 continue
-            if nome in atrib_nomes_vistos or not eh_nome_segredo(nome):
+            if not eh_nome_segredo(nome):
                 continue
 
             # Passo 2: pula aspas, ] e ) de fechamento e espaços; busca separador.
@@ -1111,7 +1098,7 @@ def detectar_segredos(
                 else:
                     continue
 
-            segmentos, fim_val = extrair_valor_composto(
+            segmentos, _ = extrair_valor_composto(
                 linha, p, blocos, aspas_duplas, aspas_simples
             )
             if (
@@ -1125,28 +1112,8 @@ def detectar_segredos(
 
             # Passo 5: isenção do valor inteiro ou contagem de >= 8 literais.
             if valor_composto_eh_suspeito(segmentos, home_prefixo=home_prefixo):
-                atrib_nomes_vistos.add(nome)
-                atrib_achados.append((p, fim_val, nome))
-                if fim_val > bloqueado_ate:
-                    bloqueado_ate = fim_val
-
-        # Combina suspeitos em ordem de posição, descartando expansões contidas em valores já apontados.
-        vistos_linha: set[str] = set()
-        combinados: list[tuple[int, str]] = []
-        idx_a = 0
-        for e_ini, _, e_nome in exp_achados:
-            while idx_a < len(atrib_achados) and atrib_achados[idx_a][1] <= e_ini:
-                idx_a += 1
-            if idx_a < len(atrib_achados) and atrib_achados[idx_a][0] <= e_ini < atrib_achados[idx_a][1]:
-                continue
-            combinados.append((e_ini, e_nome))
-        for a_ini, _, a_nome in atrib_achados:
-            combinados.append((a_ini, a_nome))
-        combinados.sort(key=lambda par: par[0])
-        for _, nome_achado in combinados:
-            if nome_achado not in vistos_linha:
-                vistos_linha.add(nome_achado)
-                suspeitos.append((num, nome_achado))
+                suspeitos.append(num)
+                break
 
     return None, suspeitos
 
@@ -1199,8 +1166,8 @@ def preparar_texto_exportacao(
             f'segredo recusado ({motivo}) em {limpar_nome(str(caminho))}:{num}'
         )
     suspeitos = [
-        SuspeitoSegredo(caminho=caminho, linha=num, nome=nome)
-        for num, nome in achados_suspeitos
+        SuspeitoSegredo(caminho=caminho, linha=num)
+        for num in achados_suspeitos
     ]
     convertido = substituir_home_por_marcador(texto, home_str)
     avisar_home_restante(caminho, convertido, home_str)
@@ -1492,7 +1459,7 @@ def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: boo
         aviso('linhas suspeitas de conter senha ou chave:')
         for susp in suspeitos:
             print(
-                f'   {limpar_nome(str(susp.caminho))}:{susp.linha} {limpar_nome(susp.nome)}=***',
+                f'   {limpar_nome(str(susp.caminho))}:{susp.linha}',
                 file=sys.stderr,
             )
 
@@ -1506,15 +1473,13 @@ def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: boo
         if papel_exp:
             print(f'   {limpar_nome(papel_exp.rel_perfil)}')
         if suspeitos:
-            n_linhas = len({(s.caminho, s.linha) for s in suspeitos})
-            info(f'[simulação] pediria confirmação para {n_linhas} linha(s) suspeita(s)')
+            info(f'[simulação] pediria confirmação para {len(suspeitos)} linha(s) suspeita(s)')
         info(f'[simulação] há {existentes} exportação(ões) completa(s) na pasta')
         return 0
 
     if suspeitos:
-        n_linhas = len({(s.caminho, s.linha) for s in suspeitos})
         decisao = ler_confirmacao_terminal(
-            f'Estas {n_linhas} linhas podem conter senha. '
+            f'Estas {len(suspeitos)} linhas podem conter senha. '
             'Conferiu e quer exportar assim mesmo? [s/N] '
         )
         if decisao == 'interrompido':
