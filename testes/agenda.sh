@@ -88,6 +88,35 @@ assert cal.obter_pasta_downloads() == downloads
 os.unlink(xdg_script)
 os.environ["PATH"] = bin_falso
 assert cal.obter_pasta_downloads() == downloads
+
+# xdg-user-dir devolvendo bytes fora de UTF-8 (pasta existente e inexistente).
+pasta_nutf8_bytes = os.path.join(os.fsencode(casa), b"Transfer\xeancias")
+pasta_nutf8 = os.fsdecode(pasta_nutf8_bytes)
+with open(xdg_script, "wb") as f:
+    f.write(b"#!/bin/sh\nprintf '%s\\n' '" + pasta_nutf8_bytes + b"'\n")
+os.chmod(xdg_script, 0o755)
+os.environ["PATH"] = f"{bin_falso}:{path_orig}"
+assert cal.obter_pasta_downloads() == pasta_nutf8
+# Pasta inexistente com nome fora de UTF-8 -> ErroAgenda sem Traceback.
+try:
+    cal.atualizar_agenda(hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e), str(e)
+else:
+    raise AssertionError("pasta de downloads inexistente deveria falhar")
+# Pasta existente com nome fora de UTF-8 contendo .ics válido -> lê sem Traceback.
+os.makedirs(pasta_nutf8_bytes, exist_ok=True)
+arq_nutf8_dir = os.path.join(pasta_nutf8_bytes, b"agenda_nutf8.ics")
+with open(arq_nutf8_dir, "wb") as f:
+    f.write(
+        b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+        b"DTSTART;VALUE=DATE:20270515\r\nSUMMARY:Pasta nao UTF-8\r\n"
+        b"END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+os.utime(arq_nutf8_dir, (1798898400, 1798898400))
+res_nutf8_dir = cal.atualizar_agenda(hoje=HOJE, fuso=FUSO)
+assert res_nutf8_dir["eventos"].get("2027-05-15") == ["Pasta nao UTF-8"], res_nutf8_dir
+os.unlink(cal.AGENDA_FILE)
 os.environ["PATH"] = path_orig
 
 # 2b. Busca em Downloads: só arquivo regular na própria pasta; ignora link, pasta e subpasta.
@@ -1038,6 +1067,7 @@ SUMMARY:Oficina
 END:VEVENT
 END:VCALENDAR
 ICS
+touch -d '2027-01-02 10:00:00 -0300' "$casa_cli/Downloads/export.ics"
 
 env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
     TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/cli1.out" 2>"$tmp/cli1.err"; rc=$?
@@ -1089,6 +1119,7 @@ with open(caminho, "wb") as f:
         b"DTSTART;VALUE=DATE:20270615\r\nSUMMARY:Latin1 ok\r\n"
         b"END:VEVENT\r\nEND:VCALENDAR\r\n"
     )
+os.utime(caminho, (1798898400, 1798898400))
 PY
 env HOME="$casa_latin1" XDG_CONFIG_HOME="$casa_latin1/.config" XDG_STATE_HOME="$casa_latin1/.local/state" \
     TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/l1_1.out" 2>"$tmp/l1_1.err"; rc1=$?
@@ -1132,7 +1163,7 @@ BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VEVENT
 UID:iso-rr
-DTSTART;VALUE=DATE:20270901
+DTSTART;VALUE=DATE:20200901
 RRULE:FREQ=DAILY;COUNT=2
 SUMMARY:Isolado
 END:VEVENT
@@ -1230,8 +1261,54 @@ mkdir -p "$c2b/.config/jangada"
 printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=$HOME/.config/jangada/agenda.json:%s/.config/jangada/eventos.json\n' "$c2b" \
     >"$c2b/.config/jangada/jangada.conf"
 rodar_mig "$c2b" 0 >"$tmp/m2b.out" 2>"$tmp/m2b.err"; rc=$?
-conferir "migração reconhece \$HOME/ e caminho absoluto sem mexer nem criar .bak" \
+conferir "migração reconhece \$HOME/ na primeira posição e caminho absoluto sem mexer nem criar .bak" \
     test "$rc" -eq 0 -a -z "$(find "$c2b/.config/jangada" -name '*.bak')"
+
+# Formas que o Core não expande contam como faltantes, preservando valor e ordem existentes:
+# $HOME/ na segunda posição, ${HOME}/ na 1a e na 2a, ~ sozinho fora da 1a e valor começando com ":".
+c2c="$tmp/mig_home_segunda"
+mkdir -p "$c2c/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/eventos.json:$HOME/.config/jangada/agenda.json\n' \
+    >"$c2c/.config/jangada/jangada.conf"
+rodar_mig "$c2c" 0 >"$tmp/m2c.out" 2>"$tmp/m2c.err"; rc=$?
+conferir "migração não confunde \$HOME/ na segunda posição e acrescenta ~/.config/jangada/agenda.json" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/eventos.json:$HOME/.config/jangada/agenda.json:~/.config/jangada/agenda.json' \
+    "$c2c/.config/jangada/jangada.conf"
+
+c2d="$tmp/mig_chaves_primeira"
+mkdir -p "$c2d/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=${HOME}/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c2d/.config/jangada/jangada.conf"
+rodar_mig "$c2d" 0 >"$tmp/m2d.out" 2>"$tmp/m2d.err"; rc=$?
+conferir "migração não aceita \${HOME}/ na primeira posição e acrescenta agenda.json" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=${HOME}/.config/jangada/agenda.json:~/.config/jangada/eventos.json:~/.config/jangada/agenda.json' \
+    "$c2d/.config/jangada/jangada.conf"
+
+c2e="$tmp/mig_chaves_segunda"
+mkdir -p "$c2e/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:${HOME}/.config/jangada/eventos.json\n' \
+    >"$c2e/.config/jangada/jangada.conf"
+rodar_mig "$c2e" 0 >"$tmp/m2e.out" 2>"$tmp/m2e.err"; rc=$?
+conferir "migração não aceita \${HOME}/ na segunda posição e acrescenta eventos.json" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:${HOME}/.config/jangada/eventos.json:~/.config/jangada/eventos.json' \
+    "$c2e/.config/jangada/jangada.conf"
+
+c2f="$tmp/mig_til_segunda"
+mkdir -p "$c2f/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos:~\n' >"$c2f/.config/jangada/jangada.conf"
+rodar_mig "$c2f" 0 >"$tmp/m2f.out" 2>"$tmp/m2f.err"; rc=$?
+conferir "migração trata ~ sozinho fora da primeira posição sem quebrar ordem" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos:~:~/.config/jangada/agenda.json:~/.config/jangada/eventos.json' \
+    "$c2f/.config/jangada/jangada.conf"
+
+c2g="$tmp/mig_dois_pontos_inicio"
+mkdir -p "$c2g/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=:$HOME/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c2g/.config/jangada/jangada.conf"
+rodar_mig "$c2g" 0 >"$tmp/m2g.out" 2>"$tmp/m2g.err"; rc=$?
+conferir "migração com valor começando com : não expande \$HOME/ e preserva o valor original" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=:$HOME/.config/jangada/agenda.json:~/.config/jangada/eventos.json:~/.config/jangada/agenda.json' \
+    "$c2g/.config/jangada/jangada.conf"
 
 # 4c. Duas linhas ativas ou valor entre aspas: avisa (código 0), não mexe e não roda (b).
 for caso in duas_linhas aspas; do
@@ -1418,6 +1495,13 @@ assert caixa.textFormat() == cal.Qt.TextFormat.PlainText
 assert caixa.text() == "<b>literal</b>"
 
 # Botão "Atualizar agenda" executa atualizar_agenda na thread e mostra a mesma mensagem.
+# Datas fixas e estritamente crescentes para não depender do relógio da máquina.
+tz_sp = datetime.timezone(datetime.timedelta(hours=-3))
+ts_nova = datetime.datetime(2027, 1, 2, 10, 0, tzinfo=tz_sp).timestamp()
+ts_ext = datetime.datetime(2027, 1, 2, 11, 0, tzinfo=tz_sp).timestamp()
+ts_lenta = datetime.datetime(2027, 1, 2, 12, 0, tzinfo=tz_sp).timestamp()
+ts_trunc = datetime.datetime(2027, 1, 2, 16, 20, tzinfo=tz_sp).timestamp()
+
 ics_dl = os.path.join(dl, "nova.ics")
 with open(ics_dl, "w", encoding="utf-8") as f:
     f.write(
@@ -1425,6 +1509,7 @@ with open(ics_dl, "w", encoding="utf-8") as f:
         "DTSTART;VALUE=DATE:20270103\r\nSUMMARY:Da janela\r\n"
         "END:VEVENT\r\nEND:VCALENDAR\r\n"
     )
+os.utime(ics_dl, (ts_nova, ts_nova))
 
 # Garante que xdg-user-dir aponta para o Downloads temporário via override da função de pasta.
 orig_dl = cal.obter_pasta_downloads
@@ -1456,7 +1541,7 @@ try:
             "DTSTART;VALUE=DATE:20270105\r\nSUMMARY:Atualizado no terminal\r\n"
             "END:VEVENT\r\nEND:VCALENDAR\r\n"
         )
-    os.utime(ics_externo, (time.time() + 5, time.time() + 5))
+    os.utime(ics_externo, (ts_ext, ts_ext))
     cal.atualizar_agenda(caminho=ics_externo, hoje=datetime.date(2027, 1, 2), fuso="America/Sao_Paulo")
     # w1 ainda mostra os dados antigos em memória antes de clicar no botão.
     assert "2027-01-05" not in w1.eventos_externos
@@ -1484,7 +1569,7 @@ try:
                 f"SUMMARY:Lento Qt {i}\r\nEND:VEVENT\r\n"
             )
         f.write("END:VCALENDAR\r\n")
-    os.utime(ics_dl2, (time.time() + 10, time.time() + 10))
+    os.utime(ics_dl2, (ts_lenta, ts_lenta))
     snap_qt = open(cal.AGENDA_FILE, "rb").read()
     t0 = time.monotonic()
     w1.iniciar_atualizacao_agenda(timeout=0.5)
@@ -1503,7 +1588,6 @@ try:
     ics_trunc_qt = os.path.join(dl, "convite_truncado.ics")
     with open(ics_trunc_qt, "w", encoding="utf-8") as f:
         f.write("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270106\r\nSUMMARY:X\r\nEND:VEVENT\r\n")
-    ts_trunc = datetime.datetime(2027, 1, 2, 16, 20, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))).timestamp()
     os.utime(ics_trunc_qt, (ts_trunc, ts_trunc))
     w1.iniciar_atualizacao_agenda()
     w1._thread_atualizar.finished.connect(app.quit)
