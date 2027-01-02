@@ -67,6 +67,8 @@ entrar aqui do mesmo jeito.
 | `~/Imagens/Capturas` ou `~/Pictures/Screenshots` | `jangada-captura` | capturas de tela |
 | `/usr/share/wayland-sessions/jangada.desktop` | `install/40-interface.sh` | sessão no gerenciador de login |
 | `/etc/snapper/configs/root`, `/.snapshots` | `install/20-snapshots.sh`, `jangada-snapshot` | configuração do snapper e snapshots |
+| `~/.zshrc`, `~/.config/starship.toml`, `~/.local/bin` (só `janelas.sh`, `ditado.sh` e `assistente.sh`) | `jangada-perfil importar` | preferências pessoais trazidas de outra máquina, com cópia antes e só depois da confirmação do usuário |
+| `~/GoogleDrive/Jangada-perfil` ou a pasta de `JANGADA_PERFIL_PASTA` | `jangada-perfil exportar` | uma subpasta nova por exportação, com as preferências e um manifesto; nunca altera nem apaga as anteriores |
 | `/etc/sddm.conf.d/zz-jangada.conf`, `/usr/share/sddm/themes/jangada`, `/usr/local/share/jangada` | `jangada-sddm` | tema e sessões da tela de login, só com o comando do usuário |
 
 Pacotes, serviços do systemd e o estado dos serviços (redes do
