@@ -66,6 +66,39 @@ Os acentos do tema estão na seção 7 da [especificação](historico/crepusculo
 As imagens não definem versões diferentes da paleta: qualquer uma delas pode
 ser combinada com a mesma paleta fixa `crepusculo`.
 
+## Papéis de terceiros por tema
+
+As imagens abaixo foram feitas por outras pessoas e escolhidas pela proximidade
+com cada paleta. Foram recortadas ou ajustadas para 3840 × 2160, sem metadados.
+Nenhuma é aplicada sozinha. Licença, autor, origem e SHA-256 estão em
+[catalogo.tsv](../temas/papeis-de-parede/catalogo.tsv), e o teste só aceita
+imagens com licença CC0 ou MIT. O símbolo do Arch Linux é marca do projeto Arch.
+
+| Tema | Imagem | Licença | Autor e origem |
+|---|---|---|---|
+| `crepusculo` | [arch-berinjela.png](../temas/papeis-de-parede/crepusculo/arch-berinjela.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `crepusculo` | [arch-esferas.png](../temas/papeis-de-parede/crepusculo/arch-esferas.png) | CC0-1.0 | [baron-digit](https://archlinux.org/packages/extra/any/archlinux-wallpaper/) |
+| `crepusculo` | [arch-onda.png](../temas/papeis-de-parede/crepusculo/arch-onda.png) | CC0-1.0 | [baron-digit](https://archlinux.org/packages/extra/any/archlinux-wallpaper/) |
+| `crepusculo` | [mar-roxo.jpg](../temas/papeis-de-parede/crepusculo/mar-roxo.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/3298688/free-photo-image-lighthouse-adventure-architecture) |
+| `crepusculo` | [montanhas-entardecer.jpg](../temas/papeis-de-parede/crepusculo/montanhas-entardecer.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/3302798/free-photo-image-auckland-cc0-cloud) |
+| `crepusculo` | [praia-tropical.jpg](../temas/papeis-de-parede/crepusculo/praia-tropical.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/3294981/free-photo-image-sea-arecaceae-beach) |
+| `lumon` | [arch-ardosia.png](../temas/papeis-de-parede/lumon/arch-ardosia.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `lumon` | [arch-azul.png](../temas/papeis-de-parede/lumon/arch-azul.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `lumon` | [arch-degraus.png](../temas/papeis-de-parede/lumon/arch-degraus.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `lumon` | [gelo-tempestade.jpg](../temas/papeis-de-parede/lumon/gelo-tempestade.jpg) | CC0-1.0 | [Emma Hall](https://stocksnap.io/photo/sea-ocean-1521A8NY1I) |
+| `lumon` | [iceberg-islandia.jpg](../temas/papeis-de-parede/lumon/iceberg-islandia.jpg) | CC0-1.0 | [Alexander Voigt](https://stocksnap.io/photo/iceland-iceberg-VWUE0OMOGS) |
+| `lumon` | [montanhas-azuis.jpg](../temas/papeis-de-parede/lumon/montanhas-azuis.jpg) | CC0-1.0 | [Brady Bellini](https://stocksnap.io/photo/nature-mountains-3T1GEXSD0R) |
+| `tokyo-night` | [arch-mar-luar.png](../temas/papeis-de-parede/tokyo-night/arch-mar-luar.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `tokyo-night` | [rastros-de-luz.jpg](../temas/papeis-de-parede/tokyo-night/rastros-de-luz.jpg) | CC0-1.0 | [Aaron Ang](https://stocksnap.io/photo/tokyo-japan-7JBL5TC3S7) |
+| `turquesa` | [arch-dunas.png](../temas/papeis-de-parede/turquesa/arch-dunas.png) | MIT | [f4dzN](https://github.com/f4dzN/archlinux-wallpapers) |
+| `turquesa` | [arch-neon.png](../temas/papeis-de-parede/turquesa/arch-neon.png) | CC0-1.0 | [rhysperry111](https://archlinux.org/packages/extra/any/archlinux-wallpaper/) |
+| `turquesa` | [aurora-desfiladeiro.jpg](../temas/papeis-de-parede/turquesa/aurora-desfiladeiro.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/3298698/free-photo-image-ice-cave-astronomy) |
+| `turquesa` | [aurora-pinheiros.jpg](../temas/papeis-de-parede/turquesa/aurora-pinheiros.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/6041333/aurora-borealis-free-public-domain-cc0-image) |
+| `turquesa` | [onda-verde.jpg](../temas/papeis-de-parede/turquesa/onda-verde.jpg) | CC0-1.0 | [não informado](https://www.rawpixel.com/image/8718456/photo-image-public-domain-blue-ocean) |
+
+Os avisos de direitos autorais das imagens MIT estão em
+[licencas-mit.txt](../temas/papeis-de-parede/licencas-mit.txt).
+
 ## Como usar um papel com a paleta
 
 1. Abra o link da imagem no GitHub e baixe o PNG (botão de download do arquivo).

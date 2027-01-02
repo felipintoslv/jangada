@@ -19,6 +19,10 @@ TURQUESA = REPO / 'temas/papeis-de-parede/turquesa'
 IDENTIDADE = REPO / 'docs/identidade-visual.md'
 JPEGS = {'vento.jpg': (3840, 2160), 'vento-21x9.jpg': (5120, 2160)}
 SVGS = {f'{nome}.svg' for nome in DESENHOS}
+PAPEIS = REPO / 'temas/papeis-de-parede'
+CATALOGO = PAPEIS / 'catalogo.tsv'
+TEMAS = {'crepusculo', 'lumon', 'tokyo-night', 'turquesa'}
+LICENCAS = {'CC0-1.0', 'MIT'}
 
 ESPACO = '{http://www.w3.org/2000/svg}'
 NUMERO = r'-?\d+(?:\.\d+)?'
@@ -123,9 +127,42 @@ def arquivos_comuns(pasta):
             for p in Path(pasta).iterdir()}
 
 
+def catalogo():
+    """Linhas do catálogo das imagens de terceiros, sem o cabeçalho."""
+    cabecalho, *linhas = CATALOGO.read_text(encoding='utf-8').splitlines()
+    if cabecalho.split('\t') != ['arquivo', 'licenca', 'autor', 'origem', 'sha256']:
+        raise ValueError('cabeçalho do catálogo')
+    return [linha.split('\t') for linha in linhas]
+
+
+def do_catalogo(tema):
+    return {linha[0].split('/')[1] for linha in catalogo() if linha[0].startswith(f'{tema}/')}
+
+
 class Entregues(unittest.TestCase):
+    def test_catalogo(self):
+        linhas = catalogo()
+        self.assertEqual(len({linha[0] for linha in linhas}), len(linhas))
+        for arquivo, licenca, autor, origem, soma in linhas:
+            with self.subTest(arquivo):
+                self.assertRegex(arquivo, r'\A[a-z-]+/[a-z0-9-]+\.(png|jpg)\Z')
+                self.assertIn(arquivo.split('/')[0], TEMAS)
+                self.assertIn(licenca, LICENCAS)
+                self.assertTrue(autor)
+                self.assertRegex(origem, r'\Ahttps://')
+                caminho = PAPEIS / arquivo
+                dados = caminho.read_bytes()
+                if arquivo.endswith('.png'):
+                    self.assertEqual(erros_png(caminho, (3840, 2160), [soma]), [])
+                else:
+                    self.assertEqual(dimensoes_jpeg(dados), (3840, 2160))
+                    self.assertEqual(hashlib.sha256(dados).hexdigest(), soma)
+        for tema in ('lumon', 'tokyo-night'):
+            self.assertEqual(arquivos_comuns(PAPEIS / tema), do_catalogo(tema))
+
     def test_pngs(self):
-        self.assertEqual(arquivos_comuns(PASTA), {*PNGS, 'fontes (não é arquivo comum)'})
+        self.assertEqual(arquivos_comuns(PASTA),
+                         {*PNGS, *do_catalogo('crepusculo'), 'fontes (não é arquivo comum)'})
         somas = somas_do_documento(DOCUMENTO.read_text(encoding='utf-8'))
         self.assertEqual(set(somas), set(PNGS))
         for nome, dimensoes in PNGS.items():
@@ -141,7 +178,7 @@ class Entregues(unittest.TestCase):
 
 
     def test_vento(self):
-        self.assertEqual(arquivos_comuns(TURQUESA), set(JPEGS))
+        self.assertEqual(arquivos_comuns(TURQUESA), set(JPEGS) | do_catalogo('turquesa'))
         esperado = []
         for nome, dimensoes in JPEGS.items():
             dados = (TURQUESA / nome).read_bytes()
