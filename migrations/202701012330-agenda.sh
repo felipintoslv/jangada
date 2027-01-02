@@ -23,6 +23,17 @@ modelo="$raiz_repo/config/jangada.conf"
 cache="$JANGADA_ESTADO/calendario-cache.json"
 agenda="$JANGADA_CONFIG/agenda.json"
 
+tmp_modelo=""
+tmp_novo=""
+tmp_conf=""
+limpar_temporarios() {
+  [[ -n "$tmp_modelo" ]] && rm -f -- "$tmp_modelo"
+  [[ -n "$tmp_novo" ]] && rm -f -- "$tmp_novo"
+  [[ -n "$tmp_conf" ]] && rm -f -- "$tmp_conf"
+  return 0
+}
+trap limpar_temporarios EXIT
+
 # Passo (a): ocultação padrão em jangada.conf.
 if [[ -L "$JANGADA_CONFIG" ]]; then
   aviso "$JANGADA_CONFIG é um link simbólico; nada mudou"
@@ -40,12 +51,10 @@ if [[ ! -e "$conf" ]]; then
     exit 0
   fi
   origem_conf="$modelo"
-  tmp_modelo=""
   padrao_cfg="$(python3 -I -c 'import os, sys; print(os.path.normpath(os.path.join(os.path.expanduser("~"), ".config", "jangada")))')"
   atual_cfg="$(python3 -I -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$JANGADA_CONFIG")"
   if [[ "$atual_cfg" != "$padrao_cfg" ]]; then
     tmp_modelo="$(mktemp)"
-    trap 'rm -f "$tmp_modelo"' EXIT
     python3 -I - "$modelo" "$tmp_modelo" "$atual_cfg" <<'PY'
 import os, sys
 origem, destino, cfg_dir = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -73,13 +82,33 @@ PY
     executar mkdir -p "$(dirname "$conf")"
     executar cp "$origem_conf" "$conf"
   else
-    if ! mkdir -p "$(dirname "$conf")" \
-      || ! cp "$origem_conf" "$conf" \
-      || [[ -L "$conf" || ! -f "$conf" ]] \
-      || ! cmp -s -- "$origem_conf" "$conf"; then
+    if ! mkdir -p "$(dirname "$conf")"; then
+      aviso "não consegui criar a pasta de $conf; migração do cache adiada"
+      exit 0
+    fi
+    if ! tmp_novo="$(mktemp "$(dirname "$conf")/.jangada.conf.XXXXXX")"; then
+      aviso "não consegui criar arquivo temporário para $conf; migração do cache adiada"
+      exit 0
+    fi
+    if ! cp "$origem_conf" "$tmp_novo" \
+      || [[ -L "$tmp_novo" || ! -f "$tmp_novo" ]] \
+      || ! cmp -s -- "$origem_conf" "$tmp_novo"; then
+      rm -f -- "$tmp_novo"
+      tmp_novo=""
       aviso "não consegui criar $conf igual ao modelo; migração do cache adiada"
       exit 0
     fi
+    chmod --reference="$modelo" "$tmp_novo" 2>/dev/null || true
+    if [[ -e "$conf" || -L "$conf" ]] \
+      || ! mv -n -- "$tmp_novo" "$conf" \
+      || [[ -e "$tmp_novo" || -L "$conf" || ! -f "$conf" ]] \
+      || ! cmp -s -- "$origem_conf" "$conf"; then
+      rm -f -- "$tmp_novo"
+      tmp_novo=""
+      aviso "não consegui instalar $conf sem sobrescrever; migração do cache adiada"
+      exit 0
+    fi
+    tmp_novo=""
     ok "criado: $conf"
   fi
 else
@@ -89,7 +118,6 @@ else
   fi
 
   tmp_conf="$(mktemp)"
-  trap 'rm -f "$tmp_conf"' EXIT
 
   status_conf=""
   msg_conf=""

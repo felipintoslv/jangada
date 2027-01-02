@@ -1345,9 +1345,13 @@ for modo_cp in falha_seca metade; do
     env PATH="$bincp:$PATH" HOME="$ccp" XDG_CONFIG_HOME="$ccp/.config" XDG_STATE_HOME="$ccp/.local/state" \
         JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
         bash "$mig" >"$tmp/m_cp_$modo_cp.out" 2>"$tmp/m_cp_$modo_cp.err"; rc=$?
-    conferir "migração com cp ($modo_cp) avisa (0), não diz criado, não cria agenda.json e mantém cache" \
-        bash -c 'test "$1" -eq 0 && test -s "$2" && ! grep -q "criado:" "$3" && test ! -e "$4" && test -f "$5"' _ \
-        "$rc" "$tmp/m_cp_$modo_cp.err" "$tmp/m_cp_$modo_cp.out" "$ccp/.config/jangada/agenda.json" "$ccp/.local/state/jangada/calendario-cache.json"
+    sobras_cp="$(find "$ccp/.config/jangada" -maxdepth 1 -name '.jangada.conf.*' 2>/dev/null || true)"
+    conferir "migração com cp ($modo_cp) avisa (0), não cria conf nem sobra temporário, mantém cache" \
+        bash -c 'test "$1" -eq 0 && test -s "$2" && ! grep -q "criado:" "$3" && test ! -e "$4" && test -z "$5" && test ! -e "$6" && test -f "$7"' _ \
+        "$rc" "$tmp/m_cp_$modo_cp.err" "$tmp/m_cp_$modo_cp.out" "$ccp/.config/jangada/jangada.conf" "$sobras_cp" "$ccp/.config/jangada/agenda.json" "$ccp/.local/state/jangada/calendario-cache.json"
+    rodar_mig "$ccp" 0 >"$tmp/m_cp_${modo_cp}_ok.out" 2>"$tmp/m_cp_${modo_cp}_ok.err"; rc2=$?
+    conferir "nova execução com cp normal após falha ($modo_cp) conclui a migração" \
+        test "$rc2" -eq 0 -a -f "$ccp/.config/jangada/jangada.conf" -a -f "$ccp/.config/jangada/agenda.json" -a ! -e "$ccp/.local/state/jangada/calendario-cache.json"
 done
 
 # 4b4. jangada.conf ilegível (chmod 000): avisa com 0, não cria agenda.json e mantém cache.
