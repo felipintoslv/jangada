@@ -172,22 +172,28 @@ else:
 def alvo_do_nome(nome):
     return os.path.normpath(os.path.join(cfg_norm, nome))
 
-def normalizar_item(item):
-    if not item or item != item.strip():
-        return None
-    if item == "~":
-        return home
-    if item.startswith("~/"):
-        return os.path.normpath(os.path.join(home, item[2:]))
-    if item in ("$HOME", "${HOME}"):
-        return home
-    if item.startswith("$HOME/"):
-        return os.path.normpath(os.path.join(home, item[6:]))
-    if item.startswith("${HOME}/"):
-        return os.path.normpath(os.path.join(home, item[8:]))
-    if os.path.isabs(item):
-        return os.path.normpath(item)
-    return os.path.normpath(os.path.join(home, item))
+def normalizar_itens_como_core(valor_bruto):
+    """Imita jangada-config + jangada-isolar: $HOME ou ~ só no início do valor; nos itens, só ~/ ou relativo."""
+    if not valor_bruto:
+        return set()
+    # jangada-config expande $HOME ou ~ apenas no começo do valor inteiro (nunca ${HOME}).
+    expandido = valor_bruto
+    if expandido.startswith("$HOME"):
+        expandido = home + expandido[5:]
+    elif expandido.startswith("~"):
+        expandido = home + expandido[1:]
+
+    caminhos = set()
+    for item in expandido.split(":"):
+        if not item or item != item.strip():
+            continue
+        if item.startswith("~/"):
+            caminhos.add(os.path.normpath(os.path.join(home, item[2:])))
+        elif os.path.isabs(item):
+            caminhos.add(os.path.normpath(item))
+        else:
+            caminhos.add(os.path.normpath(os.path.join(home, item)))
+    return caminhos
 
 if len(indices_ativas) == 1:
     idx = indices_ativas[0]
@@ -209,9 +215,7 @@ if len(indices_ativas) == 1:
         )
         sys.exit(0)
 
-    itens_orig = [p for p in valor_limpo.split(":") if p != ""] if valor_limpo else []
-    normalizados = {normalizar_item(p) for p in itens_orig}
-    normalizados.discard(None)
+    normalizados = normalizar_itens_como_core(valor_limpo)
 
     faltam = []
     for nome, canonico in obrigatorios:
@@ -222,8 +226,13 @@ if len(indices_ativas) == 1:
         print(f"ok\t{conf_path} já oculta agenda.json e eventos.json")
         sys.exit(0)
 
-    novos_itens = itens_orig + faltam
-    linhas[idx] = f"{prefixo}={':'.join(novos_itens)}{fim_linha}"
+    if not valor_limpo:
+        novo_valor = ":".join(faltam)
+    elif valor_limpo.endswith(":"):
+        novo_valor = f"{valor_limpo}{':'.join(faltam)}"
+    else:
+        novo_valor = f"{valor_limpo}:{':'.join(faltam)}"
+    linhas[idx] = f"{prefixo}={novo_valor}{fim_linha}"
     novo_texto = "".join(linhas)
     with open(tmp_path, "w", encoding="utf-8") as out:
         out.write(novo_texto)
