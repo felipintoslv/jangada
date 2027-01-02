@@ -165,13 +165,15 @@ RE_AUTH_HEADER = re.compile(
     re.IGNORECASE,
 )
 RE_ATRIB_GENERICA = re.compile(
-    r'''(?:^|[\s,{;(])(?:export\s+|local\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
+    r'''(?:^|[\s,;(]|(?<!\$)\{)(?:export\s+|local\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
 )
+RE_INICIO_EXP_PADRAO = re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=])')
 RE_NOME_SEGREDO_SUB = re.compile(
     r'(?:senha|password|token|secret|api[_-]?key|apikey)',
     re.IGNORECASE,
 )
 RE_VAR_SIMPLES = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$')
+RE_VAR_CAMINHO = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/.+$')
 RE_CMD_SUBST = re.compile(r'^(?:\$\([^)]+\)|`[^`]+`)$')
 RE_EXP_PADRAO = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-=])(.*)\}$')
 RE_CHAMADA_FUNC = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*\(')
@@ -481,13 +483,25 @@ def eh_nome_segredo(nome: str) -> bool:
     return False
 
 
-def eh_referencia_segura(valor: str, *, exigir_minimo_8: bool = True, profundidade: int = 0) -> bool:
+def eh_referencia_segura(
+    valor: str,
+    *,
+    exigir_minimo_8: bool = True,
+    permitir_caminho: bool = True,
+    profundidade: int = 0,
+) -> bool:
     if profundidade > 6:
         return False
     v = valor.strip()
     if not v:
         return True
     if RE_VAR_SIMPLES.match(v) or RE_CMD_SUBST.match(v):
+        return True
+    if (
+        permitir_caminho
+        and RE_VAR_CAMINHO.match(v)
+        and not any(p.search(v) for p in RE_TOKENS_CONHECIDOS)
+    ):
         return True
     m_exp = RE_EXP_PADRAO.match(v)
     if m_exp:
@@ -499,7 +513,10 @@ def eh_referencia_segura(valor: str, *, exigir_minimo_8: bool = True, profundida
         if exigir_minimo_8 and len(padrao) < 8:
             return True
         return eh_referencia_segura(
-            padrao, exigir_minimo_8=exigir_minimo_8, profundidade=profundidade + 1
+            padrao,
+            exigir_minimo_8=exigir_minimo_8,
+            permitir_caminho=permitir_caminho,
+            profundidade=profundidade + 1,
         )
     return False
 
@@ -532,10 +549,19 @@ def detectar_segredo(texto: str) -> tuple[int, str] | None:
                 return num, 'senha em endereço'
         for m_auth in RE_AUTH_HEADER.finditer(linha):
             val_auth = extrair_valor_auth(linha[m_auth.end() :])
-            if val_auth and not eh_referencia_segura(val_auth, exigir_minimo_8=False):
+            if val_auth and not eh_referencia_segura(
+                val_auth, exigir_minimo_8=False, permitir_caminho=False
+            ):
                 return num, 'cabeçalho de autorização'
         if limpa.startswith(('#', '//', '--', ';', '/*', '*')):
             continue
+        for m_exp in RE_INICIO_EXP_PADRAO.finditer(linha):
+            nome_exp = m_exp.group(1)
+            if not eh_nome_segredo(nome_exp):
+                continue
+            bloco = extrair_bloco_delimitado(linha[m_exp.start() :], '{', '}')
+            if not eh_referencia_segura(bloco):
+                return num, 'expansão com possível segredo'
         for m in RE_ATRIB_GENERICA.finditer(linha):
             nome = m.group(1)
             if not eh_nome_segredo(nome):
