@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deixa o jangada como única sessão no SDDM e aplica o tema de login do
-# jangada, com as cores geradas pelo jangada-tema e o papel de parede atual.
+# jangada, com as cores geradas pelo jangada-tema e as imagens de cada tema.
 #
 # Uso:
 #   jangada-sddm aplicar     instala o tema e mostra só a sessão jangada
@@ -11,6 +11,10 @@
 # Nenhum arquivo de sessão de outro pacote é movido ou apagado: o SDDM passa
 # a ler as sessões de um diretório próprio, que só contém o jangada.
 set -euo pipefail
+
+# Só vale a variável de ambiente; o que vier de jangada.conf é ignorado.
+_sddm_tema_teste="${JANGADA_SDDM_TEMA_TESTE:-}"
+
 # shellcheck source=bin/jangada-shell-config
 source "$(dirname "${BASH_SOURCE[0]}")/jangada-shell-config"
 # shellcheck source=install/lib.sh
@@ -18,6 +22,7 @@ source "$JANGADA_PATH/install/lib.sh"
 
 TEMA_ORIGEM="$JANGADA_PATH/default/sddm/jangada"
 TEMA_DESTINO="/usr/share/sddm/themes/jangada"
+[[ -n "$_sddm_tema_teste" ]] && TEMA_DESTINO="$_sddm_tema_teste"
 SESSOES="/usr/local/share/jangada/sessoes"
 SESSOES_X11="/usr/local/share/jangada/sessoes-x11"
 # Os arquivos de /etc/sddm.conf.d são lidos em ordem alfabética e o último
@@ -53,30 +58,107 @@ conteudo_conf() {
     "SessionDir=$SESSOES_X11"
 }
 
-# Monta o tema em um diretório: arquivos do repositório, papel de parede e
-# theme.conf.user com as cores do tema atual e o ajuste do papel de parede.
+extensao_imagem() {
+  local base="${1##*/}" ext
+  [[ "$base" == *.* && "${base%.*}" != "" ]] || return 1
+  ext="${base##*.}"
+  ext="${ext,,}"
+  case "$ext" in
+    png|jpg|jpeg|webp) printf '%s\n' "$ext" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Com JANGADA_SDDM_TEMA_TESTE definida, recusa aplicar se o sudo do PATH não
+# for um falso dentro da pasta temporária do teste ou se o destino sair dela.
+conferir_teste_sddm() {
+  python3 -I - "$1" <<'PY'
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+
+tema = sys.argv[1]
+if not tema or not os.path.isabs(tema):
+    sys.exit('jangada-sddm: JANGADA_SDDM_TEMA_TESTE deve ser caminho absoluto')
+if os.geteuid() == 0:
+    sys.exit('jangada-sddm: JANGADA_SDDM_TEMA_TESTE não pode rodar como root')
+
+sudo_bin = shutil.which('sudo')
+if not sudo_bin:
+    sys.exit('jangada-sddm: sudo falso não encontrado no PATH')
+st = os.stat(sudo_bin)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit('jangada-sddm: sudo do PATH inválido')
+if st.st_uid != os.getuid() or (st.st_mode & (stat.S_ISUID | stat.S_ISGID)):
+    sys.exit('jangada-sddm: com JANGADA_SDDM_TEMA_TESTE, o sudo do PATH precisa ser um falso do usuário')
+
+tmp_root = Path(tempfile.gettempdir()).resolve()
+sudo_real = Path(sudo_bin).resolve()
+try:
+    rel_sudo = sudo_real.relative_to(tmp_root)
+except ValueError:
+    sys.exit('jangada-sddm: com JANGADA_SDDM_TEMA_TESTE, o sudo do PATH deve estar dentro da pasta temporária do teste')
+if len(rel_sudo.parts) < 2:
+    sys.exit('jangada-sddm: sudo falso fora de subpasta temporária do teste')
+
+pasta_teste = tmp_root / rel_sudo.parts[0]
+alvo = Path(os.path.abspath(tema))
+for parte in [*reversed(alvo.parents), alvo]:
+    if parte.is_symlink():
+        sys.exit(f'jangada-sddm: link simbólico recusado em {parte}')
+try:
+    rel_alvo = alvo.relative_to(pasta_teste)
+except ValueError:
+    sys.exit('jangada-sddm: JANGADA_SDDM_TEMA_TESTE fora da pasta temporária do teste')
+if not rel_alvo.parts:
+    sys.exit('jangada-sddm: JANGADA_SDDM_TEMA_TESTE não pode ser a própria raiz temporária')
+PY
+}
+
+# Monta o tema em um diretório com permissões explícitas (755 e 644): arquivos
+# do repositório, imagens de login de cada tema em fundos/SLUG.EXT, papel de
+# parede atual em fundo.EXT e theme.conf.user gerado pelo mesmo código do
+# jangada-tema.
 preparar_tema() {
-  local destino="$1" ext=""
-  cp "$TEMA_ORIGEM"/* "$destino/"
-  if [[ -n "$JANGADA_PAPEL" && -f "$JANGADA_PAPEL" ]]; then
-    ext="${JANGADA_PAPEL##*.}"
-    cp "$JANGADA_PAPEL" "$destino/fundo.${ext,,}"
-  fi
-  {
-    if [[ -r "$CORES" ]]; then
-      cat "$CORES"
+  local destino="$1" temas_lista slug origem ext item fundo_base="" papel_origem=""
+  temas_lista="$("$JANGADA_PATH/bin/jangada-tema" --interno-temas)"
+
+  chmod 755 -- "$destino"
+  for item in "$TEMA_ORIGEM"/*; do
+    [[ -f "$item" && ! -L "$item" ]] || continue
+    cp --no-preserve=mode,ownership -- "$item" "$destino/${item##*/}"
+    chmod 644 -- "$destino/${item##*/}"
+  done
+
+  mkdir -p -- "$destino/fundos"
+  chmod 755 -- "$destino/fundos"
+  while IFS=$'\t' read -r slug origem ext; do
+    [[ -n "$slug" ]] || continue
+    if [[ -n "$ext" ]]; then
+      cp --no-preserve=mode,ownership -- "$origem" "$destino/fundos/$slug.$ext"
+      chmod 644 -- "$destino/fundos/$slug.$ext"
     else
-      echo "[General]"
+      aviso "imagem de login do tema $slug sem extensão aceita (png, jpg, jpeg ou webp); ignorada"
     fi
-    echo ""
-    echo "# Acrescentado pelo jangada-sddm."
-    [[ -n "$ext" ]] && echo "fundo=fundo.${ext,,}"
-    # A origem não é lida pelo tema; o jangada-tema compara com ela para
-    # avisar quando o login ficou com o papel de parede anterior.
-    echo "papel_origem=$JANGADA_PAPEL"
-    echo "ajuste=$JANGADA_PAPEL_AJUSTE"
-  } >"$destino/theme.conf.user"
-  chmod -R a+rX "$destino"
+  done <<<"$temas_lista"
+
+  if [[ -n "$JANGADA_PAPEL" && -f "$JANGADA_PAPEL" ]]; then
+    if ext="$(extensao_imagem "$JANGADA_PAPEL")"; then
+      cp --no-preserve=mode,ownership -- "$JANGADA_PAPEL" "$destino/fundo.$ext"
+      chmod 644 -- "$destino/fundo.$ext"
+      fundo_base="fundo.$ext"
+      papel_origem="$JANGADA_PAPEL"
+    else
+      aviso "papel de parede sem extensão aceita (png, jpg, jpeg ou webp): $JANGADA_PAPEL; sem imagem de reserva no login"
+    fi
+  fi
+
+  "$JANGADA_PATH/bin/jangada-tema" --interno-sddm-conteudo \
+    "$papel_origem" "$fundo_base" "$JANGADA_PAPEL_AJUSTE" >"$destino/theme.conf.user"
+  chmod 644 -- "$destino/theme.conf.user"
 }
 
 # Grava a entrada padrão num arquivo de sistema, com cópia de segurança
@@ -98,17 +180,37 @@ gravar_root() {
 }
 
 aplicar() {
+  local usuario_uid usuario_gid item
+  local -a arqs_instalados=()
   [[ $EUID -ne 0 ]] || morrer "execute como usuário comum; o comando pede sudo quando precisa"
+  if [[ -n "$_sddm_tema_teste" ]]; then
+    conferir_teste_sddm "$_sddm_tema_teste"
+  fi
   tem_comando sddm || morrer "sddm não está instalado"
   [[ -r "$CORES" ]] || aviso "sem $CORES; o tema usa as cores padrão (rode jangada-tema)"
 
+  usuario_uid="$(id -u)"
+  usuario_gid="$(id -g)"
+
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  trap 'rm -rf -- "$tmp"' EXIT
   preparar_tema "$tmp"
+  for item in "$tmp"/* "$tmp"/fundos/*; do
+    [[ -f "$item" && ! -L "$item" ]] || continue
+    arqs_instalados+=("$TEMA_DESTINO/${item#"$tmp"/}")
+  done
+
   info "tema de login em $TEMA_DESTINO"
-  como_root rm -rf "$TEMA_DESTINO"
-  como_root cp -r "$tmp" "$TEMA_DESTINO"
-  como_root chmod 755 "$TEMA_DESTINO"
+  como_root rm -rf -- "$TEMA_DESTINO"
+  como_root mkdir -p -- "$(dirname "$TEMA_DESTINO")"
+  como_root cp -r --no-preserve=mode,ownership -- "$tmp" "$TEMA_DESTINO"
+  como_root chmod 755 -- "$TEMA_DESTINO" "$TEMA_DESTINO/fundos"
+  if ((${#arqs_instalados[@]})); then
+    como_root chmod 644 -- "${arqs_instalados[@]}"
+  fi
+  como_root chown -R -h root:root -- "$TEMA_DESTINO"
+  como_root chown -h "${usuario_uid}:${usuario_gid}" -- "$TEMA_DESTINO/theme.conf.user"
+  como_root chmod 644 -- "$TEMA_DESTINO/theme.conf.user"
 
   info "sessões visíveis no SDDM: só o jangada"
   como_root mkdir -p "$SESSOES" "$SESSOES_X11" "$(dirname "$CONF")"
@@ -135,7 +237,7 @@ restaurar() {
 }
 
 status() {
-  local f
+  local f saida_st estado_login motivo
   if [[ -f "$CONF" ]]; then
     ok "exclusividade ativa ($CONF)"
     echo "   sessões visíveis:"
@@ -145,11 +247,21 @@ status() {
   else
     info "exclusividade inativa: o SDDM mostra todas as sessões instaladas"
   fi
-  if [[ -f "$TEMA_DESTINO/Main.qml" ]]; then
-    ok "tema instalado em $TEMA_DESTINO"
-  else
-    info "tema não instalado"
-  fi
+  saida_st="$("$JANGADA_PATH/bin/jangada-tema" --interno-sddm-status "$TEMA_DESTINO")"
+  IFS=$'\t' read -r estado_login motivo <<<"$saida_st"
+  case "$estado_login" in
+    NAO_INSTALADO)
+      info "tema não instalado"
+      ;;
+    ACOMPANHA)
+      ok "tema instalado em $TEMA_DESTINO"
+      ok "o login acompanha o tema sozinho"
+      ;;
+    *)
+      ok "tema instalado em $TEMA_DESTINO"
+      aviso "o login não acompanha o tema sozinho (${motivo:-sem permissão}); rode jangada-sddm aplicar"
+      ;;
+  esac
 }
 
 testar() {
@@ -157,7 +269,7 @@ testar() {
   greeter="$(command -v sddm-greeter-qt6 || command -v sddm-greeter || true)"
   [[ -n "$greeter" ]] || morrer "sddm-greeter não encontrado"
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  trap 'rm -rf -- "$tmp"' EXIT
   preparar_tema "$tmp"
   info "abrindo o tema em modo de teste; os botões de energia não agem nesse modo"
   "$greeter" --test-mode --theme "$tmp"

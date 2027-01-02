@@ -13,7 +13,11 @@ Rectangle {
     // Fonte medida numa tela de 1080 linhas e ampliada em telas maiores, para
     // que o 4K não mostre uma caixa minúscula.
     readonly property real escala: Math.max(1, height / 1080)
-    readonly property real tamanhoFonte: (Number(config.tamanho) || 12) * 4 / 3 * escala
+    readonly property real tamanhoBase: {
+        var v = Number(config.tamanho);
+        return (isFinite(v) && v >= 6 && v <= 48) ? v : 12;
+    }
+    readonly property real tamanhoFonte: tamanhoBase * 4 / 3 * escala
     readonly property string fonte: config.fonte || "JetBrainsMono Nerd Font"
 
     readonly property color corCaixa: config.cor_caixa || "#f2211f1d"
@@ -85,10 +89,17 @@ Rectangle {
     // ajuste: "espelho" reflete a borda da figura, "desfoque" usa a própria
     // imagem ampliada e escurecida, "cor" deixa a cor de fundo do tema e
     // "cobrir" amplia a figura até cobrir a tela, cortando o excesso.
-    readonly property string ajuste: config.ajuste || "espelho"
+    readonly property string ajuste: {
+        var a = String(config.ajuste || "");
+        return (a === "espelho" || a === "desfoque" || a === "cor" || a === "cobrir") ? a : "espelho";
+    }
+    readonly property string fundoSeguro: {
+        var f = typeof config.fundo === "string" ? config.fundo : "";
+        return /^(?:fundo\.(?:png|jpg|jpeg|webp)|fundos\/[a-z][a-z0-9_-]*\.(?:png|jpg|jpeg|webp))$/.test(f) ? f : "";
+    }
     readonly property real proporcaoFigura: figura.implicitHeight > 0 ? figura.implicitWidth / figura.implicitHeight : width / height
     readonly property bool telaMaisLarga: width / height > proporcaoFigura
-    readonly property bool temFigura: Boolean(config.fundo)
+    readonly property bool temFigura: fundoSeguro !== ""
 
     Item {
         id: fundo
@@ -100,12 +111,12 @@ Rectangle {
         // mostrar a figura ampliada e cortada.
         Image {
             anchors.fill: parent
-            source: config.fundo || ""
+            source: fundoSeguro
             sourceSize.width: 48
             fillMode: Image.PreserveAspectCrop
             smooth: true
             asynchronous: true
-            visible: ajuste === "desfoque" || ajuste === "espelho"
+            visible: temFigura && (ajuste === "desfoque" || ajuste === "espelho")
         }
 
         Rectangle {
@@ -120,9 +131,10 @@ Rectangle {
             anchors.centerIn: parent
             width: ajuste === "cobrir" ? parent.width : (telaMaisLarga ? parent.height * proporcaoFigura : parent.width)
             height: ajuste === "cobrir" ? parent.height : (telaMaisLarga ? parent.height : parent.width / proporcaoFigura)
-            source: config.fundo || ""
+            source: fundoSeguro
             fillMode: ajuste === "cobrir" ? Image.PreserveAspectCrop : Image.Stretch
             asynchronous: true
+            visible: temFigura
         }
 
         // Faixas refletidas dos dois lados da figura (ou de cima e de baixo,
@@ -131,7 +143,7 @@ Rectangle {
         // resto. Se a faixa for maior que a figura, o desfoque de baixo cobre
         // o que faltar.
         Repeater {
-            model: ajuste === "espelho" ? 2 : 0
+            model: temFigura && ajuste === "espelho" ? 2 : 0
             delegate: Item {
                 required property int index
                 readonly property bool antes: index === 0
@@ -146,7 +158,7 @@ Rectangle {
                     height: figura.height
                     x: telaMaisLarga && antes ? parent.width - width : 0
                     y: !telaMaisLarga && antes ? parent.height - height : 0
-                    source: config.fundo || ""
+                    source: fundoSeguro
                     mirror: telaMaisLarga
                     mirrorVertically: !telaMaisLarga
                     asynchronous: true
