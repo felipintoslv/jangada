@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Confere os papéis de parede: Crepúsculo (PNG contra o documento, fontes SVG em lista fechada) e Vento (JPEG)."""
 import hashlib
+import json
 from pathlib import Path
 import re
 import struct
@@ -21,7 +22,7 @@ JPEGS = {'vento.jpg': (3840, 2160), 'vento-21x9.jpg': (5120, 2160)}
 SVGS = {f'{nome}.svg' for nome in DESENHOS}
 PAPEIS = REPO / 'temas/papeis-de-parede'
 CATALOGO = PAPEIS / 'catalogo.tsv'
-TEMAS = {'crepusculo', 'lumon', 'tokyo-night', 'turquesa'}
+TEMAS = {item['slug'] for item in json.loads((REPO / 'temas/temas.json').read_text(encoding='utf-8'))}
 LICENCAS = {'CC0-1.0', 'MIT'}
 
 ESPACO = '{http://www.w3.org/2000/svg}'

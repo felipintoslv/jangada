@@ -30,8 +30,8 @@ JANGADA_PROJETOS="$HOME/Projetos"
 JANGADA_WORKTREES="$HOME/.local/share/jangada-worktrees"
 JANGADA_PERFIL_PASTA="$HOME/GoogleDrive/Jangada-perfil"
 JANGADA_PAPEL=
-# Imagem da tela de bloqueio. Vazio usa a Maré lunar do tema Crepúsculo, na
-# pasta do Shell; o jangada-tema volta ao JANGADA_PAPEL se a imagem não abrir.
+# Imagem fixa da tela de bloqueio. Vazio usa a imagem de bloqueio do tema atual
+# (temas/temas.json) ou o papel de parede em uso.
 JANGADA_PAPEL_BLOQUEIO=
 # Como o papel de parede ocupa uma tela de proporção diferente da imagem:
 # espelho (completa as laterais com o reflexo da borda), desfoque (com a
@@ -70,8 +70,6 @@ if [[ -f "$JANGADA_CONFIG/jangada.conf" ]]; then
   done < <(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]*$//' "$JANGADA_CONFIG/jangada.conf")
   unset _chave _valor
 fi
-[[ -n "$JANGADA_PAPEL_BLOQUEIO" ]] \
-  || JANGADA_PAPEL_BLOQUEIO="$JANGADA_PATH/temas/papeis-de-parede/crepusculo/mare-lunar.png"
 if [[ -z "$JANGADA_REPO" && -d "$JANGADA_PROJETOS/jangada/.git" ]]; then
   JANGADA_REPO="$JANGADA_PROJETOS/jangada"
 fi

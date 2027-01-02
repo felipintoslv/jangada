@@ -1,0 +1,31 @@
+[
+  {
+    "slug": "crepusculo",
+    "nome": "Crepúsculo",
+    "papel": "crepusculo/horizonte-mineral.png",
+    "bloqueio": "crepusculo/estratos.png",
+    "login": "crepusculo/horizonte-mineral.png"
+  },
+  {
+    "slug": "turquesa",
+    "nome": "Turquesa",
+    "papel": "turquesa/vento.jpg",
+    "bloqueio": "turquesa/aurora-pinheiros.jpg",
+    "login": "turquesa/aurora-desfiladeiro.jpg"
+  },
+  {
+    "slug": "lumon",
+    "nome": "Lumon",
+    "papel": "lumon/montanhas-azuis.jpg",
+    "bloqueio": "lumon/gelo-tempestade.jpg",
+    "login": "lumon/iceberg-islandia.jpg"
+  },
+  {
+    "slug": "tokyo-night",
+    "nome": "Tokyo Night",
+    "papel": "tokyo-night/arch-mar-luar.png",
+    "bloqueio": "tokyo-night/rastros-de-luz.jpg",
+    "login": "tokyo-night/arch-mar-luar.png",
+    "brilho_bloqueio": 0.5
+  }
+]
