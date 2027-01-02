@@ -47,14 +47,8 @@ try:
     from PyQt6.QtCore import Qt, QThread, pyqtSignal
     from PyQt6.QtGui import QColor, QKeyEvent
     TEM_QT = True
-    _QMESSAGEBOX_ORIG = {
-        "info": QMessageBox.information,
-        "aviso": QMessageBox.warning,
-        "critico": QMessageBox.critical,
-    }
 except ImportError:
     TEM_QT = False
-    _QMESSAGEBOX_ORIG = {}
     QWidget = object
     QKeyEvent = object
 
@@ -2075,11 +2069,6 @@ if TEM_QT:
         return box
 
     def _mostrar_mensagem_qt(parent, tipo, titulo, texto):
-        mapa = {"info": "information", "aviso": "warning", "critico": "critical"}
-        metodo = mapa[tipo]
-        atual = getattr(QMessageBox, metodo)
-        if atual is not _QMESSAGEBOX_ORIG.get(tipo):
-            return atual(parent, titulo, texto)
         return _criar_caixa_texto_puro(parent, tipo, titulo, texto).exec()
 
     class _ThreadAtualizarAgenda(QThread):

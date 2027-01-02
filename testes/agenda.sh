@@ -981,16 +981,12 @@ with open(ics_dl, "w", encoding="utf-8") as f:
 # Garante que xdg-user-dir aponta para o Downloads temporário via override da função de pasta.
 orig_dl = cal.obter_pasta_downloads
 cal.obter_pasta_downloads = lambda: dl
-orig_info = cal.QMessageBox.information
-orig_warn = cal.QMessageBox.warning
+orig_msg = cal._mostrar_mensagem_qt
 mensagens = []
-def capturar_info(_parent, _tit, texto):
-    mensagens.append(("info", texto))
-def capturar_warn(_parent, _tit, texto):
-    mensagens.append(("warn", texto))
+def capturar_msg(_parent, tipo, _tit, texto):
+    mensagens.append((tipo, texto))
 
-cal.QMessageBox.information = capturar_info
-cal.QMessageBox.warning = capturar_warn
+cal._mostrar_mensagem_qt = capturar_msg
 try:
     w1.iniciar_atualizacao_agenda()
     w1._thread_atualizar.finished.connect(app.quit)
@@ -1026,14 +1022,13 @@ try:
     app.exec()
     app.processEvents()
     assert time.monotonic() - t0 < 3.0
-    assert len(mensagens) == 1 and mensagens[0][0] == "warn", mensagens
+    assert len(mensagens) == 1 and mensagens[0][0] == "aviso", mensagens
     assert "prazo" in mensagens[0][1] and "mantida" in mensagens[0][1], mensagens[0][1]
     assert open(cal.AGENDA_FILE, "rb").read() == snap_qt
     assert w1.btn_atualizar_agenda.isEnabled()
 finally:
     cal.obter_pasta_downloads = orig_dl
-    cal.QMessageBox.information = orig_info
-    cal.QMessageBox.warning = orig_warn
+    cal._mostrar_mensagem_qt = orig_msg
     w1.close()
 PY
 

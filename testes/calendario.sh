@@ -482,11 +482,9 @@ if cal.TEM_QT:
             }
 
         orig_atualizar = cal.atualizar_agenda
-        orig_warn = cal.QMessageBox.warning
-        orig_info = cal.QMessageBox.information
+        orig_msg = cal._mostrar_mensagem_qt
         cal.atualizar_agenda = atualizacao_lenta
-        cal.QMessageBox.warning = lambda *a, **kw: caixas_abertas.append(("warning", a))
-        cal.QMessageBox.information = lambda *a, **kw: caixas_abertas.append(("info", a))
+        cal._mostrar_mensagem_qt = lambda parent, tipo, tit, texto: caixas_abertas.append((tipo, tit, texto))
         try:
             win2 = cal.CalendarioJangada(hoje=hoje_teste, fuso="America/Sao_Paulo")
             win2.show()
@@ -521,8 +519,7 @@ if cal.TEM_QT:
         finally:
             liberar.set()
             cal.atualizar_agenda = orig_atualizar
-            cal.QMessageBox.warning = orig_warn
-            cal.QMessageBox.information = orig_info
+            cal._mostrar_mensagem_qt = orig_msg
 PY
 
 # 8. Hardening de cli_importar: recusa symlink/FIFO e sanitiza ANSI/C1/Bidi.
