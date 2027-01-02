@@ -638,6 +638,11 @@ class TestePerfil(unittest.TestCase):
             ('aspas-com-espacos', 'sen' + f'ha = "{val_esp}"\n', 1, 'sen' + 'ha', val_esp),
             ('exp-sozinha-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, 'API_' + 'KEY', val_api),
             ('exp-em-aspas-simples', "sh -c ': ${" + 'API_' + 'KEY:=' + val_api + "}'\n", 1, 'API_' + 'KEY', val_api),
+            ('case-asterisco', '*) export API_' + f'KEY={val_api} ;;\n', 1, 'API_' + 'KEY', val_api),
+            ('comentario-bloco-com-codigo', '/* nota */ api_' + f'key = "{val_api}"\n', 1, 'api_' + 'key', val_api),
+            ('comentario-lua-bloco-com-codigo', '--[[ nota ]] local api_' + f'key = "{val_api}"\n', 1, 'api_' + 'key', val_api),
+            ('duplo-ponto-virgula-codigo', ';; export API_' + f'KEY={val_api}\n', 1, 'API_' + 'KEY', val_api),
+            ('fecha-bloco-com-codigo', '*/ export API_' + f'KEY={val_api}\n', 1, 'API_' + 'KEY', val_api),
             ('crase-com-sufixo', 'TOK' + 'EN=`cat x`' + val_api + '\n', 1, 'TOK' + 'EN', val_api),
             ('cmd-com-sufixo-aspas', 'export TOK' + 'EN="$(echo ok)' + val_api + '"\n', 1, 'TOK' + 'EN', val_api),
             ('var-sem-barra-sufixo', 'export MY_' + 'TOK' + f'EN="${{OUTRA}}{val_api}"\n', 1, 'MY_' + 'TOK' + 'EN', val_api),
@@ -654,6 +659,46 @@ class TestePerfil(unittest.TestCase):
                 self.assertNotIn(trecho_sigiloso, r_s.stderr)
                 self.assertNotIn(trecho_sigiloso, r_s.stdout)
                 self.assertFalse(pasta_susp.exists())
+
+        # Garante que palavras dentro de um valor suspeito nunca vazam como nomes na lista.
+        parte_a = 'Minha' + 'Senha'
+        parte_b = 'Forte' + '2027'
+        for sep in ('+', ':', '=', ',', '>'):
+            with self.subTest(vazamento_sep=sep):
+                arq.write_text(
+                    'DB_' + f'PASS="{parte_a}{sep}{parte_b}"\n', encoding='utf-8'
+                )
+                r_v = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
+                self.assertNotEqual(r_v.returncode, 0)
+                self.assertIn('alacritty.toml:1 DB_' + 'PASS=***', r_v.stderr)
+                self.assertNotIn(parte_a, r_v.stdout + r_v.stderr)
+                self.assertNotIn(parte_b, r_v.stdout + r_v.stderr)
+
+        for nome_v, linha_v, esp_v in (
+            ('exp-com-sep', ': "${' + 'API_' + 'KEY:=' + parte_a + '+' + parte_b + '}"\n', 'API_' + 'KEY'),
+            ('exp-dentro-valor', 'DB_' + f'PASS="abc${{{parte_a}:={parte_b}}}"\n', 'DB_' + 'PASS'),
+            ('alias-com-sep', "alias ia='OPENAI_" + 'API_' + f"KEY={parte_a}+{parte_b} ia'\n", 'OPENAI_' + 'API_' + 'KEY'),
+        ):
+            with self.subTest(vazamento=nome_v):
+                arq.write_text(linha_v, encoding='utf-8')
+                r_v = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
+                self.assertNotEqual(r_v.returncode, 0)
+                self.assertIn(f'alacritty.toml:1 {esp_v}=***', r_v.stderr)
+                self.assertNotIn(parte_a, r_v.stdout + r_v.stderr)
+                self.assertNotIn(parte_b, r_v.stdout + r_v.stderr)
+
+        # Duas atribuições na mesma linha: ambas listadas, sem vazar conteúdo dos valores.
+        arq.write_text(
+            'DB_' + f'PASS="{parte_a}+{parte_b}" TOK' + f'EN="OutroSeg:{parte_b}"\n',
+            encoding='utf-8',
+        )
+        r_dup = self.rodar(self.casa_a, 'exportar', str(pasta_susp))
+        self.assertNotEqual(r_dup.returncode, 0)
+        self.assertIn('DB_' + 'PASS=***', r_dup.stderr)
+        self.assertIn('TOK' + 'EN=***', r_dup.stderr)
+        self.assertNotIn(parte_a, r_dup.stdout + r_dup.stderr)
+        self.assertNotIn(parte_b, r_dup.stdout + r_dup.stderr)
+        self.assertNotIn('OutroSeg', r_dup.stdout + r_dup.stderr)
 
         # Testa fluxo interativo completo de suspeitos: simulação, vazio, "não", vários nomes na linha e "s" com leitura única.
         arq.write_text(
@@ -710,6 +755,10 @@ class TestePerfil(unittest.TestCase):
             '# pass' + 'word = valor_' + 'comentado_123456\n'
             '// tok' + 'en = valor_' + 'duas_barras_12345\n'
             '-- api_' + 'key = valor_' + 'lua_12345678\n'
+            ' * tok' + 'en = valor_' + 'comentado_123\n'
+            '/* tok' + 'en = valor_' + 'comentado_123 */\n'
+            '--[[ tok' + 'en = valor_' + 'comentado_123 ]]\n'
+            '; tok' + 'en = valor_' + 'comentado_123\n'
             'API_' + 'KEY=\n'
             'tok' + 'en = "curto7"\n'
             'tok' + 'en = true\n'
@@ -762,7 +811,7 @@ class TestePerfil(unittest.TestCase):
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
         self.assertNotIn('linhas suspeitas', r_ok.stderr)
-        self.assertIn('alacritty.toml:50', r_ok.stderr)
+        self.assertIn('alacritty.toml:54', r_ok.stderr)
 
         # 6. Desempenho em linhas patológicas (< 1 s para 200k chars, 'a.'*100k e '--a-'*50k).
         casos_perf = [
