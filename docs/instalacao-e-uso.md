@@ -100,21 +100,27 @@ faz em cada etapa:
    primeiro clone não há conferência de assinatura: o script confia no HTTPS do
    GitHub. Quando os clones já existem, valida o remoto `origin` e a árvore
    limpa, chama o atualizador existente (`bin/jangada-update` com ambos os
-   clones, `bin/jangada-update --so-core` só com o Core, ou
-   `bin/jangada-sistema-update` só com o Shell) sem fazer merge nem reset, e
-   confere o `HEAD` contra o upstream local e contra `git ls-remote` na origem,
-   parando com erro se o código continuar atrás ou a origem não responder.
+   clones e `~/.local/share/jangada/bin` no `PATH`, `bin/jangada-update --so-core`
+   só com o Core, ou `bin/jangada-sistema-update` só com o Shell) sem fazer
+   merge nem reset, e confere o `HEAD` contra o upstream local e contra
+   `git ls-remote` na origem, parando com erro se o código continuar atrás ou a
+   origem não responder. Depois do atualizador do sistema, se `checkupdates`
+   existir e ainda apontar pacotes pendentes (por exemplo, se a atualização do
+   Hyprland foi cancelada), registra a pendência e oferece `sudo pacman -Syu`
+   antes do lote oficial.
 3. Carrega `install/lib.sh` em subshell e instala os programas pessoais de
    `install/pacotes/pessoal-essenciais.txt`, `pessoal-trabalho.txt` e
    `pessoal-midia.txt` (listas que o `install.sh` comum não instala e sem
    drivers de vídeo). Pacotes já atendidos por outro pacote (`pacman -T`) são
-   ignorados para evitar conflitos. Se o atualizador do sistema não rodou na
-   etapa anterior, oferece `sudo pacman -Syu`. Pacotes oficiais vão num lote
-   único; pacotes do AUR vão um a um acumulando eventuais falhas para o resumo.
-   Se `zotero-bin` já estiver instalado, o `zotero` oficial é pulado sem remover
-   nada.
+   ignorados para evitar conflitos, e o resultado de cada instalação é conferido
+   com `pacman -T` antes de entrar como concluído. Se o atualizador do sistema
+   não rodou na etapa anterior (ou deixou atualizações pendentes), oferece
+   `sudo pacman -Syu`. Pacotes oficiais vão num lote único; pacotes do AUR vão
+   um a um acumulando eventuais falhas para o resumo. Se `zotero-bin` já
+   estiver instalado, o `zotero` oficial é pulado sem remover nada.
 4. Cria `~/.zshrc` vazio se faltar e executa `install.sh` do Core e depois do
-   Shell, sem habilitar o serviço do SDDM automaticamente.
+   Shell, conferindo se os arquivos esperados foram criados e sem habilitar o
+   serviço do SDDM automaticamente.
 5. Verifica se `claude`, `codex` e `agy` estão no `PATH` e indica as páginas
    oficiais para os ausentes, sem executar instaladores remotos.
 6. Quando `bin/jangada-perfil` existe no clone do Shell e a pasta do perfil
@@ -123,9 +129,12 @@ faz em cada etapa:
    `--so-perfil`.
 7. Mostra o resumo do que foi concluído, das pendências e dos passos manuais:
    logins (Claude, Codex, agy, Drive, GitHub e Orca), ajuste de
-   `~/.config/jangada/hypr/monitores.lua`, `jangada-sddm aplicar` se desejar o
-   tema de login e entrada na sessão **jangada** (em sessão gráfica já aberta,
-   as mudanças valem no próximo login).
+   `~/.config/jangada/hypr/monitores.lua`, o comando
+   `sudo systemctl enable sddm.service` quando nenhum gerenciador de login
+   (`display-manager.service`) estiver habilitado (apenas exibido, nunca
+   executado pelo script), `jangada-sddm aplicar` se desejar o tema de login e
+   entrada na sessão **jangada** (em sessão gráfica já aberta, as mudanças
+   valem no próximo login).
 
 Depois de instalar e fazer login em qualquer cliente de IA que estivesse
 ausente (`claude`, `codex` ou `agy`), rode `~/.local/share/jangada-core/install.sh 50`
