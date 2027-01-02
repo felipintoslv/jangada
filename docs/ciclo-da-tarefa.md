@@ -466,7 +466,7 @@ sem criar outro worktree nem conectar ao servidor compartilhado do programa.
 Ganchos pessoais ficam em `~/.config/jangada/ganchos/EVENTO` ou `EVENTO.d/`.
 Os eventos são `pos-update`, `pos-tema`, `pos-agente-fim` (sessão, raiz e
 indicação de integração) e `pos-validar` (sessão e estado).
-`pos-tema` pode chamar `jangada-sddm aplicar` para atualizar o tema do login.
+`pos-tema` pode chamar `jangada-sddm aplicar` quando se usa uma imagem própria fora dos temas nomeados (nos temas da tabela, o login acompanha a troca sozinho depois da primeira instalação).
 
 ## Detalhes da conferência local e das métricas
 

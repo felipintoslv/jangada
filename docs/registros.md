@@ -509,7 +509,7 @@ subagente tem `.db` próprio.
   criado por `bin/jangada-migrar:20`. O mtime é a data de aplicação. 9
   arquivos, de 20/09 a 26/09/2026. Acumulado.
 - `$JANGADA_ESTADO/tarefas/*.md`: especificações de tarefa escritas à mão.
-- `$JANGADA_ESTADO/tema/estado.json`: tema atual, último tema nomeado e último papel de parede usado em cada tema do ciclo, gravado de forma atômica pelo `bin/jangada-tema` (com trava de troca simultânea em `$JANGADA_ESTADO/tema/troca.lock`).
+- `$JANGADA_ESTADO/tema/estado.json`: tema atual, último tema nomeado e último papel de parede usado em cada tema listado em `temas/temas.json`, gravado de forma atômica pelo `bin/jangada-tema` (com trava de troca simultânea em `$JANGADA_ESTADO/tema/troca.lock`) e lido também para escolher as imagens de bloqueio e login do tema ativo.
 - `~/.claude/history.jsonl`: um pedido digitado por linha, `display`,
   `pastedContents`, `timestamp` (ms), `project` (cwd), `sessionId`. 2.617
   linhas desde 02/05/2026; não é apagado pela limpeza de 30 dias. Serve

@@ -12,8 +12,8 @@
 | `jangada-migrar` | aplica as migrações pendentes (o `jangada-update` já chama) |
 | `jangada-snapshot "descrição"` | cria um snapshot manual do sistema; com `--agente`, o do `jangada-agente --snapshot`, fora da limpeza do snapper e limitado aos `JANGADA_SNAPSHOTS_AGENTE` mais recentes |
 | `jangada-tema [imagem]` | gera as cores a partir de um papel de parede e recarrega a interface |
-| `jangada-tema paleta crepusculo` | aplica as nove saídas da paleta validada, preserva o papel de parede e recarrega a interface |
-| `jangada-tema proximo` | passa ao próximo tema na ordem fixa (`crepusculo`, `turquesa`, `lumon`, `tokyo-night`), aplica paleta e papel de parede do tema, grava `JANGADA_PAPEL` e notifica (`SUPER + SHIFT + T`) |
+| `jangada-tema paleta crepusculo` | aplica as dez saídas da paleta validada, preserva o papel da área de trabalho, atualiza bloqueio e login (se instalado) e recarrega a interface |
+| `jangada-tema proximo` | passa ao próximo tema da tabela `temas/temas.json`, aplica paleta, papel, bloqueio e login do tema, grava `JANGADA_PAPEL` e notifica (`SUPER + SHIFT + T`) |
 | `jangada-tarefas` | central gráfica de tarefas (`--nova`, `--waybar`, `--simular`) |
 | `jangada-agente` | escolhe o agente (Claude ou Codex; o agy fica só de suporte), o projeto e cria um worktree, e abre o agente numa sessão tmux, isolado pelo `jangada-isolar` (`--prompt`, `--prompt-arquivo`, `--perfil`) |
 | `jangada-isolar` | roda um comando no bubblewrap, com o sistema somente leitura e a pasta atual gravável; `--mostrar` imprime a chamada ao `bwrap` |
@@ -39,7 +39,7 @@
 | `jangada-importar` | converte a configuração do niri em arquivos `.importado` |
 | `jangada-perfil exportar\|importar [PASTA]` | exporta e importa uma lista fechada de preferências pessoais por `JANGADA_PERFIL_PASTA` (`~/GoogleDrive/Jangada-perfil`), com manifesto SHA-256, diff completo, confirmação em terminal e preservação das opções próprias da máquina; busca segredos por padrões em dois níveis (recusa segredos certos e pede confirmação `[s/N]` para suspeitos, sendo que confirmar com `s` envia a linha ao Google Drive; não cobre todos os casos) e recusa links simbólicos e execução sob isolamento |
 | `jangada-atalhos` | paleta de atalhos no fuzzel que executa a ação escolhida, reunindo atalhos do Hyprland, da Central e do tmux (`--lista` imprime no terminal) |
-| `jangada-sddm aplicar` | deixa o jangada como única sessão no SDDM, com o tema de login do jangada (`restaurar`, `status`, `testar`) |
+| `jangada-sddm aplicar` | instala o tema de login do jangada com os fundos de cada tema e deixa o jangada como única sessão no SDDM; libera `theme.conf.user` para o `jangada-tema` atualizar sem `sudo` (`restaurar`, `status`, `testar`) |
 | `jangada-barra` | sobe ou reinicia a waybar do jangada; `--posicao topo\|base\|esquerda\|direita\|ciclo` troca a borda |
 | `jangada-layout [dwindle\|scrolling\|--listar]` | alterna o layout do workspace ativo entre `dwindle` e `scrolling` (`SUPER + L`) ou aplica o modo pedido; guarda o estado em `~/.local/state/jangada/layouts` e `--listar` mostra os salvos |
 | `jangada-recarregar` | recarrega o Hyprland e mostra os erros de configuração |

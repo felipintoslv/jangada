@@ -11,7 +11,7 @@ proporção e prepara a imagem do bloqueio. As cores e as paletas estão em
 verificações, cópias, destinos e recargas. Não gera arquivos, cria pasta
 temporária ou recarrega processos.
 
-Fora do ajuste `cobrir`, o papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.cache/jangada/papel`) e a entrega ao swaybg; o hyprlock recebe a versão da imagem do bloqueio, `JANGADA_PAPEL_BLOQUEIO` (por padrão, a [Maré lunar](#maré-lunar-na-tela-de-bloqueio)). O tema de login usa o papel de parede e faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
+Fora do ajuste `cobrir`, o papel de parede aparece inteiro em todas as telas. Numa tela de proporção diferente da imagem, como um monitor 21:9 com uma figura 16:9, o `jangada-tema` gera uma versão com as medidas da tela (em `~/.local/state/jangada/papel`) e a entrega ao swaybg; o hyprlock recebe a imagem do bloqueio (de `JANGADA_PAPEL_BLOQUEIO`, da entrada `bloqueio` do tema atual em `temas/temas.json` ou do papel em uso). O tema de login usa a imagem `login` de cada tema e faz a mesma conta em cada tela. `JANGADA_PAPEL_AJUSTE` escolhe como completar o espaço que sobra: `espelho` (padrão, reflete a borda da figura), `desfoque`, `cor` ou `cobrir` (o comportamento antigo, que corta a figura).
 
 ## Papéis do tema Crepúsculo
 
@@ -26,8 +26,8 @@ Esses três são opções para você escolher; nenhum é aplicado sozinho.
 
 A Maré lunar, criada pelo dono, é um PNG de 3840 × 2160 com a lua crescente e
 a jangada da logo sobre faixas de onda nas cores do tema, com uma versão 21:9
-de 5120 × 2160 do mesmo desenho. Ela é o padrão da tela de bloqueio desde
-04/12/2026 e não muda o papel da área de trabalho nem o do login.
+de 5120 × 2160 do mesmo desenho. Continua disponível no repositório como opção
+para `JANGADA_PAPEL` ou `JANGADA_PAPEL_BLOQUEIO`.
 
 | Imagem | Arquivo | SHA-256 |
 |---|---|---|
@@ -116,51 +116,65 @@ dela. O segundo aplica a paleta fixa por cima, sem trocar o papel de parede.
 Para voltar às cores geradas pela imagem, rode de novo `jangada-tema` com o
 caminho do arquivo.
 
-No ciclo por atalho (`jangada-tema proximo`, em `SUPER + SHIFT + T`), cada tema
-usa o último papel lembrado para ele ou, se não houver ou o arquivo não puder
-ser lido, o padrão do repositório: `horizonte-mineral.png` (`crepusculo`),
-`vento.jpg` (`turquesa`), `montanhas-azuis.jpg` (`lumon`) e `arch-mar-luar.png`
-(`tokyo-night`). Ao sair de um tema nomeado (pelo ciclo ou por `jangada-tema
-paleta` de outro tema), o `JANGADA_PAPEL` em uso é guardado como o último dele
-em `~/.local/state/jangada/tema/estado.json`; reaplicar `paleta` do próprio tema
-atual não altera o papel guardado.
+No ciclo por atalho (`jangada-tema proximo`, em `SUPER + SHIFT + T`), a ordem e
+as imagens padrão vêm da tabela única [temas.json](../temas/temas.json). Cada
+tema usa o último papel lembrado para ele ou, se não houver ou o arquivo não
+puder ser lido, o campo `papel` da tabela. Ao sair de um tema nomeado (pelo
+ciclo ou por `jangada-tema paleta` de outro tema), o `JANGADA_PAPEL` em uso é
+guardado como o último dele em `~/.local/state/jangada/tema/estado.json`;
+reaplicar `paleta` do próprio tema atual não altera o papel guardado.
 
-## Maré lunar na tela de bloqueio
+## Bloqueio e login por tema
 
-O bloqueio usa a Maré lunar quando `JANGADA_PAPEL_BLOQUEIO` está vazio ou
-ausente em `~/.config/jangada/jangada.conf`, com o mesmo `JANGADA_PAPEL_AJUSTE`
-do papel de parede. Cada tela recebe a versão de proporção mais perto da sua,
-16:9 ou 21:9, e o ajuste corrige o que sobrar; num monitor 21:9, o espelho da
-versão 16:9 refletiria a lua, que fica rente à borda. Para trocar, ponha o
-caminho de outra imagem:
+Cada tema em [temas.json](../temas/temas.json) define sua imagem de área de
+trabalho (`papel`), de tela de bloqueio (`bloqueio`, com `brilho_bloqueio`
+opcional de 0.1 a 1) e de tela de login (`login`):
 
-```sh
-JANGADA_PAPEL_BLOQUEIO=$HOME/Imagens/Papeis/estratos.png
-```
+| Tema | Área de trabalho | Bloqueio | Login |
+|---|---|---|---|
+| `crepusculo` | `crepusculo/horizonte-mineral.png` | `crepusculo/estratos.png` | `crepusculo/horizonte-mineral.png` |
+| `turquesa` | `turquesa/vento.jpg` | `turquesa/aurora-pinheiros.jpg` | `turquesa/aurora-desfiladeiro.jpg` |
+| `lumon` | `lumon/montanhas-azuis.jpg` | `lumon/gelo-tempestade.jpg` | `lumon/iceberg-islandia.jpg` |
+| `tokyo-night` | `tokyo-night/arch-mar-luar.png` | `tokyo-night/rastros-de-luz.jpg` (brilho 0.5) | `tokyo-night/arch-mar-luar.png` |
 
-A troca vale na próxima sessão ou depois de `jangada-tema --aplicar-papel`. Se
-a imagem não abrir, o bloqueio usa o papel de parede da área de trabalho.
-
-## Horizonte mineral na tela de login
-
-O dono escolheu o [Horizonte mineral](../temas/papeis-de-parede/crepusculo/horizonte-mineral.png)
-para a tela de login. A combinação com a paleta `crepusculo` se reproduz assim:
-
-1. Baixe `horizonte-mineral.png` pelo link acima e salve em `~/Imagens/Papeis`.
-2. Aplique a imagem, a paleta e confira o login numa janela, sem alterar o sistema:
+Na tela de bloqueio, a precedência da imagem é: `JANGADA_PAPEL_BLOQUEIO`
+preenchida pelo usuário em `~/.config/jangada/jangada.conf` (sem escurecer);
+senão, `bloqueio` do tema atual (com `brightness` quando `brilho_bloqueio` está
+definido); senão (cores por imagem, `--cor` ou sem registro), o papel em uso;
+em `--cor` sem a chave, só a cor. Qualquer imagem com irmã `NOME-21x9.EXT` que
+não seja link é escolhida nas telas largas conforme a proporção. Sem telas
+listadas, `papeis.conf` fica vazio e o fundo geral de `hyprlock.conf` recebe a
+imagem e o brilho do bloqueio; sem `magick`, cada tela recebe a própria imagem.
+Para fixar uma imagem própria no bloqueio:
 
 ```sh
-jangada-tema "$HOME/Imagens/Papeis/horizonte-mineral.png"
-jangada-tema paleta crepusculo
-jangada-sddm testar
+JANGADA_PAPEL_BLOQUEIO=$HOME/Imagens/Papeis/mare-lunar.png
 ```
 
-3. Se a prévia estiver como esperado, aplique no login:
+Na tela de login, `jangada-sddm aplicar` (com `sudo`) instala uma vez as
+imagens de `login` de todos os temas em `/usr/share/sddm/themes/jangada/fundos/`
+e deixa apenas `theme.conf.user` pertencente ao usuário chamador. Depois disso,
+`jangada-tema` (`proximo`, `paleta`, `IMAGEM`, `--cor` e `--aplicar-papel`)
+atualiza `theme.conf.user` sem `sudo`: com tema nomeado, aponta para
+`fundos/SLUG.EXT`; sem tema nomeado, usa `fundo.EXT` se coincidir com o papel
+instalado ou fica só com as cores e avisa para rodar `jangada-sddm aplicar`.
+`jangada-sddm testar` abre uma prévia do tema atual sem alterar o sistema, e
+`jangada-sddm status` informa se o login acompanha o tema sozinho.
 
-```sh
-jangada-sddm aplicar
-```
+## Acrescentar um tema
 
-O `aplicar` também deixa só a sessão jangada visível no seletor do SDDM; o
-efeito e a volta estão em [tela de login](interface.md#tela-de-login-sddm). Depois de
-trocar o papel de parede ou a paleta, rode `jangada-sddm aplicar` outra vez.
+Um tema novo entra no ciclo, no bloqueio e no login apenas por dados, sem
+alterar código:
+
+1. Crie a paleta validada em `default/paletas/SLUG.json` (slug em minúsculas,
+   números, `-` e `_`).
+2. Adicione as imagens em `temas/papeis-de-parede/SLUG/` e registre licença
+   (`CC0-1.0` ou `MIT`), autor, origem e SHA-256 em
+   [catalogo.tsv](../temas/papeis-de-parede/catalogo.tsv).
+3. Acrescente a entrada na lista ordenada de [temas.json](../temas/temas.json)
+   com `slug`, `nome`, `papel`, `bloqueio`, `login` e, se necessário,
+   `brilho_bloqueio` (0.1 a 1).
+4. Rode `testes/verificar.sh` para conferir paleta, catálogo, ciclo, bloqueio e
+   login.
+5. Depois de instalar a versão nova na máquina, rode `jangada-sddm aplicar` uma
+   vez para copiar a imagem do novo tema para `fundos/`.

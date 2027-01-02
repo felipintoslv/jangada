@@ -75,31 +75,35 @@ por imagem, use `jangada-tema IMAGEM`. Uma imagem chamada `paleta`
 continua aceita como argumento único; `jangada-tema ./paleta` também explicita
 esse caminho.
 
-`jangada-tema proximo` (atalho `SUPER + SHIFT + T`) percorre os quatro temas na
-ordem fixa `crepusculo`, `turquesa`, `lumon` e `tokyo-night`, voltando ao
-começo. Sem registro ou com tema desconhecido, começa por `crepusculo`. Uma
-imagem chamada `proximo` só é aceita por caminho (`./proximo`). O comando aplica
-a paleta pelo mesmo fluxo de `paleta NOME`, sem recalcular as cores pela imagem,
-e só então grava `JANGADA_PAPEL` em `~/.config/jangada/jangada.conf` (com cópia
-de segurança antes), aplica o papel na tela e recarrega a interface. Sem
-`jangada.conf`, aplica o papel e avisa que ele não foi guardado. A tela de login
-não muda e o aviso de `jangada-sddm aplicar` continua no terminal.
+`jangada-tema proximo` (atalho `SUPER + SHIFT + T`) percorre os temas na ordem
+definida em `temas/temas.json` (`crepusculo`, `turquesa`, `lumon` e
+`tokyo-night`), voltando ao começo. Sem registro ou com tema desconhecido,
+começa pelo primeiro da tabela. Uma imagem chamada `proximo` só é aceita por
+caminho (`./proximo`). O comando aplica a paleta pelo mesmo fluxo de
+`paleta NOME`, sem recalcular as cores pela imagem, grava `JANGADA_PAPEL` em
+`~/.config/jangada/jangada.conf` (com cópia de segurança antes), aplica o papel
+na área de trabalho, regrava o bloqueio do tema, recarrega a interface e atualiza
+o `theme.conf.user` do login (se o tema do SDDM estiver instalado). Sem
+`jangada.conf`, aplica o papel e avisa que ele não foi guardado. O aviso de
+`jangada-sddm aplicar` só aparece quando falta permissão ou imagem atualizada no
+login instalado.
 
 O papel de cada tema é o último usado nele, se ainda existe e é legível; senão,
-entra o padrão do repositório (`horizonte-mineral.png`, `vento.jpg`,
-`montanhas-azuis.jpg` e `arch-mar-luar.png`). Ao sair de um tema nomeado (por
+entra o `papel` de `temas/temas.json`. Ao sair de um tema nomeado (por
 `proximo` ou por `paleta` de outro tema), o `JANGADA_PAPEL` em uso é guardado em
 `~/.local/state/jangada/tema/estado.json` como o último dele, mesmo quando foi
 escolhido por `jangada-tema IMAGEM`; reaplicar `paleta` do próprio tema atual
 não altera o papel guardado. `paleta NOME` define o tema atual preservando o
-papel; `IMAGEM` e `--cor` deixam o tema atual sem nome, mas o próximo toque
-segue do último tema nomeado. Em `paleta`, `IMAGEM` e `--cor`, uma falha ao
-gravar o registro gera aviso no terminal e não interrompe a recarga. Uma trava
-(`flock`) evita trocas simultâneas: um toque durante uma troca em andamento é
-ignorado sem fila nem notificação, e a configuração é relida depois da trava
-antes de decidir a troca. Concluída a troca, uma notificação curta mostra o nome
-do tema substituindo a anterior; em caso de falha, a notificação avisa, o
-registro anterior é mantido e o comando sai com erro.
+papel da área de trabalho, mas regrava o bloqueio e atualiza o login; `IMAGEM`
+e `--cor` deixam o tema atual sem nome, mas o próximo toque segue do último tema
+nomeado. Em `paleta`, `IMAGEM` e `--cor`, uma falha ao gravar o registro gera
+aviso no terminal e não interrompe a recarga (em `paleta`, bloqueio e login usam
+o tema recém-aplicado). Uma trava (`flock`) evita trocas simultâneas: um toque
+durante uma troca em andamento é ignorado sem fila nem notificação, e a
+configuração é relida depois da trava antes de decidir a troca. Concluída a
+troca, uma notificação curta mostra o nome do tema substituindo a anterior; em
+caso de falha, a notificação avisa, o registro anterior é mantido e o comando
+sai com erro.
 
 A paleta gera os dez arquivos numa pasta exclusiva em
 `$JANGADA_ESTADO/tema`, removida ao terminar. A configuração de preparação
@@ -129,12 +133,12 @@ Preferências inválidas ou fundos não reconhecidos recusam a aplicação.
 O estilo pessoal da Waybar é preservado; a paleta publica só as dez saídas.
 
 A recarga da paleta usa os mesmos procedimentos para Waybar, mako e Hyprland.
-Não executa o gancho por imagem. A tela de login exige que o dono rode
-`jangada-sddm aplicar`; a paleta somente prepara seu arquivo de cores e avisa.
-O papel usado no modelo do bloqueio é conferido pelo ImageMagick, quando
-disponível. Sem imagem utilizável, uma imagem sintética fica somente na
-preparação e a saída usa a cor de fundo, sem `path = Null`. O estado do papel
-e os blocos de imagens por tela são preservados.
+Não executa o gancho por imagem. Se o tema de login estiver instalado e com
+permissão de escrita em `theme.conf.user`, a paleta atualiza cores e imagem do
+tema no login automaticamente; senão, avisa para rodar `jangada-sddm aplicar`.
+O bloqueio de tela é regravado com a imagem de bloqueio do tema (ou
+`JANGADA_PAPEL_BLOQUEIO`, se preenchida pelo usuário), preservando apenas o
+papel da área de trabalho.
 
 ### Tema turquesa e papel Vento
 
@@ -158,7 +162,7 @@ JANGADA_PAPEL_AJUSTE=cobrir
 
 `JANGADA_PAPEL` vale para todas as telas: com `cobrir`, uma tela 16:9 mostra
 o centro da versão larga, com as laterais cortadas. O ajuste vale também para o
-bloqueio e a tela de login; esta só muda com `jangada-sddm aplicar`. A função
+bloqueio e a tela de login. A função
 de cada cor está em [identidade visual](identidade-visual.md#função-das-cores-na-barra-nas-bordas-e-nas-notificações).
 
 ### Terminal
@@ -183,7 +187,7 @@ o desfoque; vídeos embutidos numa página não são detectados automaticamente.
 
 `jangada-sddm aplicar` instala o tema `jangada` em `/usr/share/sddm/themes/jangada` e faz o SDDM ler as sessões de `/usr/local/share/jangada/sessoes`, que só contém o jangada. Os arquivos de sessão dos outros pacotes (Hyprland, niri, Plasma) não são movidos nem apagados; `jangada-sddm restaurar` remove `/etc/sddm.conf.d/zz-jangada.conf` e todas voltam a aparecer. O prefixo `zz-` faz o arquivo ser lido depois do `kde_settings.conf`, que de outro modo imporia o tema escolhido no Plasma.
 
-O tema imita o menu de energia (`SUPER + Esc`): caixa centralizada com as mesmas medidas do fuzzel, linhas `usuário >` e `senha >` e a lista **Entrar**, **Suspender**, **Reiniciar** e **Desligar**. Setas escolhem a ação e Enter executa; digitar a senha volta a seleção para Entrar. As cores vêm de um modelo próprio do matugen (`default/matugen/modelos/sddm.conf`, gerado em `~/.config/jangada/sddm/theme.conf.user`), com os mesmos papéis de cor do fuzzel, e o fundo é o papel de parede atual, copiados no momento do `aplicar`. O SDDM fica numa pasta do sistema, então o `jangada-tema` não consegue atualizá-lo sozinho: quando as cores ou o papel de parede mudam, ele avisa que é preciso rodar `jangada-sddm aplicar` de novo. `jangada-sddm testar` abre o tema numa janela, sem alterar o sistema.
+O tema imita o menu de energia (`SUPER + Esc`): caixa centralizada com as mesmas medidas do fuzzel, linhas `usuário >` e `senha >` e a lista **Entrar**, **Suspender**, **Reiniciar** e **Desligar**. Setas escolhem a ação e Enter executa; digitar a senha volta a seleção para Entrar. `jangada-sddm aplicar` copia as imagens `login` de todos os temas de `temas/temas.json` para `/usr/share/sddm/themes/jangada/fundos/` e o `JANGADA_PAPEL` atual para `fundo.EXT`, tudo de `root` (pastas `755`, arquivos `644`), deixando somente `theme.conf.user` do usuário que chamou (`644`). Assim, cada troca de tema no `jangada-tema` atualiza cores e imagem do login sem `sudo`. O aviso para rodar `jangada-sddm aplicar` só aparece quando falta permissão, quando entra tema novo ou imagem alterada, ou quando `jangada-tema IMAGEM` usa uma foto diferente da instalada. `jangada-sddm testar` abre uma prévia do tema atual numa janela sem alterar o sistema, e `jangada-sddm status` diz se o login acompanha o tema sozinho.
 
 A instalação pergunta se deve aplicar a exclusividade; a resposta padrão é não.
 
