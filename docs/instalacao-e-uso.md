@@ -93,9 +93,9 @@ linha, para evitar execução parcial se o download for interrompido. O que ele
 faz em cada etapa:
 
 1. Confere Arch Linux, usuário comum, `sudo`, rede (`git ls-remote`) e instala
-   `git`, `base-devel`, `python` e `jq` se faltarem (conferidos com
-   `pacman -T`). Sem `paru` nem `yay`, oferece compilar o `yay` do AUR mediante
-   confirmação.
+   `git`, `base-devel`, `python`, `jq` e `tmux` se faltarem (conferidos com
+   `pacman -T` e no `PATH`). Sem `paru` nem `yay`, oferece compilar o `yay` do
+   AUR mediante confirmação.
 2. Clona Core (`~/.local/share/jangada-core`) e Shell (`~/.local/share/jangada`)
    quando ausentes, via pasta temporária ao lado do destino e `mv -T`. No
    primeiro clone não há conferência de assinatura: o script confia no HTTPS do
