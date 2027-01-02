@@ -531,6 +531,9 @@ EOF
     if ! command -v jq >/dev/null 2>&1 || ! mm_pacote_atendido jq; then
       faltando_base+=(jq)
     fi
+    if ! command -v tmux >/dev/null 2>&1 || ! mm_pacote_atendido tmux; then
+      faltando_base+=(tmux)
+    fi
 
     if ((${#faltando_base[@]})); then
       if (( simular )); then
@@ -550,10 +553,11 @@ EOF
         command -v git >/dev/null 2>&1 || mm_morrer "git continua indisponível no PATH após instalação"
         command -v python3 >/dev/null 2>&1 || mm_morrer "python3 continua indisponível no PATH após instalação"
         command -v jq >/dev/null 2>&1 || mm_morrer "jq continua indisponível no PATH após instalação"
+        command -v tmux >/dev/null 2>&1 || mm_morrer "tmux continua indisponível no PATH após instalação"
         _mm_feitos+=("Pré-requisitos instalados: ${faltando_base[*]}")
       fi
     else
-      mm_ok "git, base-devel, python e jq já instalados"
+      mm_ok "git, base-devel, python, jq e tmux já instalados"
     fi
 
     mm_testar_rede
