@@ -1,0 +1,989 @@
+#!/usr/bin/env bash
+# Testa o jangada-agenda, a leitura de eventos RFC 5545 (RRULE, EXDATE, RDATE,
+# RECURRENCE-ID, vários dias, fusos e horário de verão), os limites contra
+# entradas hostis, a migração 202701012330-agenda.sh e a janela Qt offscreen.
+# Usa casa temporária, data fixa e dados sintéticos.
+#
+# Uso: testes/agenda.sh
+set -uo pipefail
+export LC_ALL=C.UTF-8
+cd "$(dirname "$0")/.." || exit 1
+repo="$PWD"
+falhas=0
+ok()    { printf 'ok    %s\n' "$*"; }
+falha() { printf 'FALHA %s\n' "$*"; falhas=$((falhas + 1)); }
+conferir() { local d="$1"; shift; if "$@"; then ok "$d"; else falha "$d"; fi; }
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# Extrai o módulo Python do jangada-calendario para importar nos testes de data.
+sed -n '/^exec python3/,/^PYEOF$/p' "$repo/bin/jangada-calendario" | sed '1d;$d' >"$tmp/calendario_mod.py"
+
+# 1. Ajuda do jangada-agenda.
+for flag in -h --ajuda; do
+    "$repo/bin/jangada-agenda" "$flag" >"$tmp/ajuda.out" 2>"$tmp/ajuda.err"; rc=$?
+    conferir "jangada-agenda $flag sai com 0" test "$rc" -eq 0
+    conferir "jangada-agenda $flag mostra uso" grep -q "jangada-agenda" "$tmp/ajuda.out"
+    conferir "jangada-agenda $flag sem travessões" bash -c '! grep -q "[—–]" "$1"' _ "$tmp/ajuda.out"
+done
+
+# 2. Downloads, descoberta do mais novo, zip com múltiplos .ics, SHA-256,
+# atomicidade, resumo, falhas, limites e ausência do dateutil.
+conferir "descoberta, zip, SHA-256, eventos RFC 5545, limites e dateutil" \
+    python3 - "$tmp" "$repo" <<'PY'
+import builtins
+import datetime
+import importlib.util
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+
+tmp, repo = sys.argv[1], sys.argv[2]
+casa = os.path.join(tmp, "casa_py")
+cfg_home = os.path.join(casa, ".config")
+est_home = os.path.join(casa, ".local", "state")
+downloads = os.path.join(casa, "Downloads")
+os.makedirs(downloads, exist_ok=True)
+os.makedirs(cfg_home, exist_ok=True)
+os.makedirs(est_home, exist_ok=True)
+
+os.environ["HOME"] = casa
+os.environ["XDG_CONFIG_HOME"] = cfg_home
+os.environ["XDG_STATE_HOME"] = est_home
+os.environ["TZ"] = "America/Sao_Paulo"
+if hasattr(time, "tzset"):
+    time.tzset()
+
+spec = importlib.util.spec_from_file_location("cal", f"{tmp}/calendario_mod.py")
+cal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cal)
+
+HOJE = datetime.date(2027, 1, 1)
+FUSO = "America/Sao_Paulo"
+
+# 2a. xdg-user-dir DOWNLOAD: pasta própria, retorno igual à casa -> ~/Downloads, ausente -> ~/Downloads.
+bin_falso = os.path.join(tmp, "bin_xdg")
+os.makedirs(bin_falso, exist_ok=True)
+path_orig = os.environ.get("PATH", "")
+
+xdg_script = os.path.join(bin_falso, "xdg-user-dir")
+pasta_custom = os.path.join(casa, "Baixados")
+os.makedirs(pasta_custom, exist_ok=True)
+with open(xdg_script, "w", encoding="utf-8") as f:
+    f.write(f"#!/bin/sh\necho '{pasta_custom}'\n")
+os.chmod(xdg_script, 0o755)
+os.environ["PATH"] = f"{bin_falso}:{path_orig}"
+assert cal.obter_pasta_downloads() == pasta_custom
+
+with open(xdg_script, "w", encoding="utf-8") as f:
+    f.write(f"#!/bin/sh\necho '{casa}'\n")
+assert cal.obter_pasta_downloads() == downloads
+
+os.unlink(xdg_script)
+os.environ["PATH"] = bin_falso
+assert cal.obter_pasta_downloads() == downloads
+os.environ["PATH"] = path_orig
+
+# 2b. Busca em Downloads: só arquivo regular na própria pasta; ignora link, pasta e subpasta.
+sub = os.path.join(downloads, "sub")
+os.makedirs(sub, exist_ok=True)
+arq_sub = os.path.join(sub, "muito_novo.ics")
+with open(arq_sub, "w", encoding="utf-8") as f:
+    f.write("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+
+arq_antigo = os.path.join(downloads, "antigo.ics")
+arq_novo = os.path.join(downloads, "export.ical (1).zip")
+arq_ignorado = os.path.join(downloads, "outro.zip")
+os.makedirs(os.path.join(downloads, "pasta.ics"), exist_ok=True)
+arq_alvo_link = os.path.join(tmp, "fora.ics")
+with open(arq_alvo_link, "w", encoding="utf-8") as f:
+    f.write("x")
+os.symlink(arq_alvo_link, os.path.join(downloads, "link_mais_novo.ics"))
+
+for p, mtime in [
+    (arq_antigo, 1798700000),
+    (arq_novo, 1798761600),
+    (arq_ignorado, 1798769999),
+    (arq_sub, 1798779999),
+]:
+    with open(p, "wb") as f:
+        f.write(b"x")
+    os.utime(p, (mtime, mtime))
+
+assert cal.encontrar_arquivo_agenda_mais_novo(downloads) == arq_novo
+
+# 2c. RRULE, EXDATE, RDATE (com vírgula), horizonte 31/12/(hoje+2), RECURRENCE-ID
+# (substituição e cancelamento no mesmo calendário, sem afetar outro calendário),
+# evento cancelado, dia inteiro (DTEND exclusivo, DURATION, negativa e >366d),
+# com hora (cruza meia-noite, termina 00:00), UNTIL em data e UTC, DST, TZID desconhecido,
+# sem título, sanitização e ordem por dia.
+ics_cal1 = (
+    "BEGIN:VCALENDAR\r\n"
+    "VERSION:2.0\r\n"
+    # 1. RRULE diária com EXDATE (vírgula) e RDATE (vírgula), sem fim (corta em 2029-12-31)
+    "BEGIN:VEVENT\r\n"
+    "UID:serie-anual\r\n"
+    "DTSTART;VALUE=DATE:20270110\r\n"
+    "RRULE:FREQ=YEARLY\r\n"
+    "EXDATE;VALUE=DATE:20280110\r\n"
+    "RDATE;VALUE=DATE:20270210,20270310\r\n"
+    "SUMMARY:Aniversário\r\n"
+    "END:VEVENT\r\n"
+    # 2. RRULE com RECURRENCE-ID substituída e outra cancelada
+    "BEGIN:VEVENT\r\n"
+    "UID:reuniao-sem\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270104T090000\r\n"
+    "DTEND;TZID=America/Sao_Paulo:20270104T100000\r\n"
+    "RRULE:FREQ=DAILY;COUNT=4\r\n"
+    "SUMMARY:Standup\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:reuniao-sem\r\n"
+    "RECURRENCE-ID;TZID=America/Sao_Paulo:20270105T090000\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270105T113000\r\n"
+    "DTEND;TZID=America/Sao_Paulo:20270105T123000\r\n"
+    "SUMMARY:Standup remarcado\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:reuniao-sem\r\n"
+    "RECURRENCE-ID;TZID=America/Sao_Paulo:20270106T090000\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270106T090000\r\n"
+    "STATUS:CANCELLED\r\n"
+    "SUMMARY:Standup\r\n"
+    "END:VEVENT\r\n"
+    # 3. Evento cancelado isolado não entra
+    "BEGIN:VEVENT\r\n"
+    "UID:cancelado-1\r\n"
+    "DTSTART;VALUE=DATE:20270115\r\n"
+    "STATUS:CANCELLED\r\n"
+    "SUMMARY:Cancelado\r\n"
+    "END:VEVENT\r\n"
+    # 4. Dia inteiro de vários dias (DTEND exclusivo: 10, 11, 12)
+    "BEGIN:VEVENT\r\n"
+    "UID:multi-dia\r\n"
+    "DTSTART;VALUE=DATE:20270120\r\n"
+    "DTEND;VALUE=DATE:20270123\r\n"
+    "SUMMARY:Congresso\r\n"
+    "END:VEVENT\r\n"
+    # 5. Dia inteiro com duração negativa vale zero (só o primeiro dia)
+    "BEGIN:VEVENT\r\n"
+    "UID:neg-dia\r\n"
+    "DTSTART;VALUE=DATE:20270125\r\n"
+    "DURATION:-P2D\r\n"
+    "SUMMARY:Duracao negativa\r\n"
+    "END:VEVENT\r\n"
+    # 6. Duração de 366 dias é aceita; 367 dias é recusada (entra nos de fora)
+    "BEGIN:VEVENT\r\n"
+    "UID:ano-bissexto\r\n"
+    "DTSTART;VALUE=DATE:20280101\r\n"
+    "DURATION:P366D\r\n"
+    "SUMMARY:Ano inteiro\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:longo-demais\r\n"
+    "DTSTART;VALUE=DATE:20270201\r\n"
+    "DURATION:P367D\r\n"
+    "SUMMARY:Muito longo\r\n"
+    "END:VEVENT\r\n"
+    # 7. Com hora que passa da meia-noite (hora só no primeiro dia)
+    "BEGIN:VEVENT\r\n"
+    "UID:madrugada\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270126T223000\r\n"
+    "DTEND;TZID=America/Sao_Paulo:20270127T011500\r\n"
+    "SUMMARY:Plantão\r\n"
+    "END:VEVENT\r\n"
+    # 8. Com hora que termina às 00:00 (não conta o dia seguinte)
+    "BEGIN:VEVENT\r\n"
+    "UID:ate-meia-noite\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270128T210000\r\n"
+    "DURATION:PT3H\r\n"
+    "SUMMARY:Turno noite\r\n"
+    "END:VEVENT\r\n"
+    # 9. UNTIL em UTC num evento de dia inteiro + UNTIL em DATA num evento com hora
+    "BEGIN:VEVENT\r\n"
+    "UID:until-utc-dia\r\n"
+    "DTSTART;VALUE=DATE:20270401\r\n"
+    "RRULE:FREQ=DAILY;UNTIL=20270403T235959Z\r\n"
+    "SUMMARY:Feira\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:until-data-hora\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270410T080000\r\n"
+    "RRULE:FREQ=DAILY;UNTIL=20270412\r\n"
+    "SUMMARY:Curso\r\n"
+    "END:VEVENT\r\n"
+    # 10. Horário de verão em America/New_York (spring-forward em 2027-03-14)
+    # 2027-03-13 09:00 EST (-05:00) -> 11:00 SP (-03:00)
+    # 2027-03-14 09:00 EDT (-04:00) -> 10:00 SP (-03:00)
+    "BEGIN:VEVENT\r\n"
+    "UID:dst-ny\r\n"
+    "DTSTART;TZID=America/New_York:20270313T090000\r\n"
+    "RRULE:FREQ=DAILY;COUNT=2\r\n"
+    "SUMMARY:Chamada NY\r\n"
+    "END:VEVENT\r\n"
+    # 11. TZID desconhecido -> hora local + sem título + evento ilegível isolado
+    "BEGIN:VEVENT\r\n"
+    "UID:tz-desconhecido\r\n"
+    "DTSTART;TZID=Fuso/Ficticio:20270505T154500\r\n"
+    "END:VEVENT\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:quebrado\r\n"
+    "DTSTART:DATA_INVALIDA\r\n"
+    "SUMMARY:Quebrado\r\n"
+    "END:VEVENT\r\n"
+    # 12. Evento no passado (2026) para testar contagem "de hoje em diante"
+    "BEGIN:VEVENT\r\n"
+    "UID:passado\r\n"
+    "DTSTART;VALUE=DATE:20261220\r\n"
+    "SUMMARY:Ano passado\r\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+).encode("utf-8")
+
+# Segundo calendário no zip reutiliza UID "reuniao-sem" (isolamento por calendário)
+ics_cal2 = (
+    "BEGIN:VCALENDAR\r\n"
+    "VERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:reuniao-sem\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270105T090000\r\n"
+    "SUMMARY:Outro calendário\r\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+).encode("utf-8")
+
+ics_vazio = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+
+zip_arq = os.path.join(downloads, "minha.ical.zip")
+with zipfile.ZipFile(zip_arq, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr("principal.ics", ics_cal1)
+    zf.writestr("trabalho.ics", ics_cal2)
+    zf.writestr("vazio.ics", ics_vazio)
+    zf.writestr("zero_bytes.ics", b"")
+os.utime(zip_arq, (1798800000, 1798800000))
+
+# Evento local pré-existente não pode ser alterado.
+cal.alterar_eventos(lambda e: e.setdefault("2027-01-04", []).append("Local intacto"))
+eventos_locais_antes = json.load(open(cal.EVENTOS_FILE, encoding="utf-8"))
+
+res = cal.atualizar_agenda(caminho=zip_arq, hoje=HOJE, fuso=FUSO)
+assert not res["mesmo_arquivo"], res
+assert res["ignorados"] == 2, res  # longo-demais (367d) + quebrado (DTSTART inválido)
+assert "minha.ical.zip" in res["mensagem"], res["mensagem"]
+assert "evento(s) lido(s)" in res["mensagem"], res["mensagem"]
+assert "registro(s) de hoje em diante" in res["mensagem"], res["mensagem"]
+assert "2 de fora" in res["mensagem"], res["mensagem"]
+
+ev = res["eventos"]
+# Horizonte 2029-12-31 + EXDATE 2028 + RDATE 2027-02-10 e 2027-03-10
+assert "Aniversário" in ev.get("2027-01-10", []), ev
+assert "Aniversário" not in ev.get("2028-01-10", []), ev
+assert "Aniversário" in ev.get("2029-01-10", []), ev
+assert "2030-01-10" not in ev, ev
+assert "Aniversário" in ev.get("2027-02-10", []), ev
+assert "Aniversário" in ev.get("2027-03-10", []), ev
+
+# RECURRENCE-ID e isolamento de UID entre calendários do zip
+assert "09:00 Standup" in ev.get("2027-01-04", []), ev
+assert "09:00 Standup" not in ev.get("2027-01-05", []), ev
+assert "11:30 Standup remarcado" in ev.get("2027-01-05", []), ev
+assert "09:00 Outro calendário" in ev.get("2027-01-05", []), ev
+assert "09:00 Standup" not in ev.get("2027-01-06", []), ev
+assert "09:00 Standup" in ev.get("2027-01-07", []), ev
+# Ordem no dia 2027-01-05: 09:00 antes de 11:30
+assert ev["2027-01-05"].index("09:00 Outro calendário") < ev["2027-01-05"].index("11:30 Standup remarcado")
+
+# Cancelado isolado não entra
+assert "2027-01-15" not in ev, ev
+
+# Vários dias (DTEND exclusivo)
+assert ev.get("2027-01-20") == ["Congresso"], ev
+assert ev.get("2027-01-21") == ["Congresso"], ev
+assert ev.get("2027-01-22") == ["Congresso"], ev
+assert "2027-01-23" not in ev, ev
+
+# Duração negativa vale zero; 366 dias aceita e 367 dias recusada
+assert ev.get("2027-01-25") == ["Duracao negativa"], ev
+assert "Ano inteiro" in ev.get("2028-01-01", []) and "Ano inteiro" in ev.get("2028-12-31", [])
+assert "Ano inteiro" not in ev.get("2029-01-01", [])
+assert "Muito longo" not in ev.get("2027-02-01", [])
+
+# Cruza meia-noite: hora só no primeiro dia
+assert ev.get("2027-01-26") == ["22:30 Plantão"], ev
+assert ev.get("2027-01-27") == ["Plantão"], ev
+
+# Termina às 00:00: não conta o dia seguinte
+assert ev.get("2027-01-28") == ["21:00 Turno noite"], ev
+assert "2027-01-29" not in ev, ev
+
+# UNTIL em UTC no dia inteiro e UNTIL em DATA no evento com hora
+assert ev.get("2027-04-01") == ["Feira"] and ev.get("2027-04-03") == ["Feira"] and "2027-04-04" not in ev
+assert ev.get("2027-04-10") == ["08:00 Curso"] and ev.get("2027-04-12") == ["08:00 Curso"] and "2027-04-13" not in ev
+
+# Horário de verão NY -> SP
+assert ev.get("2027-03-13") == ["11:00 Chamada NY"], ev.get("2027-03-13")
+assert ev.get("2027-03-14") == ["10:00 Chamada NY"], ev.get("2027-03-14")
+
+# TZID desconhecido + sem título
+assert ev.get("2027-05-05") == ["15:45 (sem título)"], ev.get("2027-05-05")
+
+# Passado gravado mas fora da contagem de hoje em diante
+assert ev.get("2026-12-20") == ["Ano passado"], ev
+esperado_futuros = sum(len(v) for k, v in ev.items() if k >= "2027-01-01")
+assert res["registros_futuros"] == esperado_futuros
+
+# Arquivo agenda.json modo 0600, esquema v1 e eventos.json intacto
+st_ag = os.stat(cal.AGENDA_FILE)
+assert stat.S_IMODE(st_ag.st_mode) == 0o600
+ag_json = json.load(open(cal.AGENDA_FILE, encoding="utf-8"))
+assert ag_json["versao"] == 1
+assert isinstance(ag_json["atualizado_em"], str)
+assert isinstance(ag_json["sha256"], str) and len(ag_json["sha256"]) == 64
+assert json.load(open(cal.EVENTOS_FILE, encoding="utf-8")) == eventos_locais_antes
+
+# 2d. Mesmo SHA-256: avisa, não regrava e sai com 0.
+ino_antes = st_ag.st_ino
+mtime_antes = st_ag.st_mtime_ns
+res_mesmo = cal.atualizar_agenda(caminho=zip_arq, hoje=HOJE, fuso=FUSO)
+assert res_mesmo["mesmo_arquivo"] is True
+assert "mesmo arquivo" in res_mesmo["mensagem"]
+assert "baixar" in res_mesmo["mensagem"]
+st_ag2 = os.stat(cal.AGENDA_FILE)
+assert st_ag2.st_ino == ino_antes and st_ag2.st_mtime_ns == mtime_antes
+
+# 2e. Teto de 20000 passos contado inclusive nos excluídos (EXDATE).
+ics_passos = (
+    "BEGIN:VCALENDAR\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:muitos-passos\r\n"
+    "DTSTART;TZID=America/Sao_Paulo:20270101T000000\r\n"
+    "RRULE:FREQ=HOURLY\r\n"
+    "EXDATE;TZID=America/Sao_Paulo:20270101T000000,20270101T010000\r\n"
+    "SUMMARY:Hora em hora\r\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+t0 = time.monotonic()
+pares_passos = cal.parsear_ics(ics_passos, hoje=HOJE, fuso=FUSO)
+assert time.monotonic() - t0 < 3.0
+assert len(pares_passos) == 20000 - 2, len(pares_passos)
+
+# 2f. Entradas hostis e limites: todos terminam em segundos sem trocar agenda.json.
+agenda_snapshot = open(cal.AGENDA_FILE, "rb").read()
+
+# Zip bomba: 52 MiB compactados em menos de 1 MiB -> bloqueado nos bytes lidos.
+bomba_path = os.path.join(tmp, "bomba.ical.zip")
+with zipfile.ZipFile(bomba_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr("grande.ics", b"A" * (52 * 1024 * 1024))
+assert os.path.getsize(bomba_path) < 1024 * 1024
+t0 = time.monotonic()
+try:
+    cal.atualizar_agenda(caminho=bomba_path, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+    assert time.monotonic() - t0 < 5.0
+else:
+    raise AssertionError("zip bomba deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# Zip corrompido
+corrompido_path = os.path.join(tmp, "quebrado.ical.zip")
+with open(corrompido_path, "wb") as f:
+    f.write(b"PK\x03\x04lixo-corrompido-sem-cabecalho")
+try:
+    cal.atualizar_agenda(caminho=corrompido_path, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+else:
+    raise AssertionError("zip corrompido deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# .ics enorme (> 50 MiB, arquivo esparso para criar instantaneamente)
+enorme_path = os.path.join(tmp, "enorme.ics")
+with open(enorme_path, "wb") as f:
+    f.truncate(51 * 1024 * 1024)
+t0 = time.monotonic()
+try:
+    cal.atualizar_agenda(caminho=enorme_path, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+    assert time.monotonic() - t0 < 2.0
+else:
+    raise AssertionError(".ics > 50 MiB deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# Zip com 21 arquivos .ics (> 20)
+zip21_path = os.path.join(tmp, "muitos_ics.ical.zip")
+with zipfile.ZipFile(zip21_path, "w") as zf:
+    for i in range(21):
+        zf.writestr(f"c{i}.ics", b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+try:
+    cal.atualizar_agenda(caminho=zip21_path, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "20" in str(e) and "mantida" in str(e)
+else:
+    raise AssertionError("zip com 21 .ics deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# Zip com 1001 entradas (> 1000)
+zip1001_path = os.path.join(tmp, "muitas_entradas.ical.zip")
+with zipfile.ZipFile(zip1001_path, "w") as zf:
+    zf.writestr("ok.ics", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270102\r\nSUMMARY:A\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+    for i in range(1000):
+        zf.writestr(f"n{i}.txt", b"x")
+try:
+    cal.atualizar_agenda(caminho=zip1001_path, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "1000" in str(e) and "mantida" in str(e)
+else:
+    raise AssertionError("zip com 1001 entradas deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# Passar de MAX_EVENTOS_ICS recusa o arquivo em vez de cortar em silêncio
+ics_6 = os.path.join(tmp, "seis_vevents.ics")
+with open(ics_6, "w", encoding="utf-8") as f:
+    f.write("BEGIN:VCALENDAR\r\n")
+    for i in range(6):
+        f.write(f"BEGIN:VEVENT\r\nDTSTART:2027010{i+1}\r\nSUMMARY:Ev {i}\r\nEND:VEVENT\r\n")
+    f.write("END:VCALENDAR\r\n")
+try:
+    cal.atualizar_agenda(caminho=ics_6, hoje=HOJE, fuso=FUSO, max_eventos_ics=5)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+else:
+    raise AssertionError("passar de MAX_EVENTOS_ICS deveria recusar")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# Registros demais no total recusa antes de gravar
+try:
+    cal.atualizar_agenda(caminho=ics_6, hoje=HOJE, fuso=FUSO, max_registros=3)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+else:
+    raise AssertionError("passar de max_registros deveria recusar")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# FREQ=SECONDLY (simples e com filtro impossível BYMONTH=2;BYMONTHDAY=30)
+for nome_sec, regra_sec in [
+    ("sec_simples.ics", "FREQ=SECONDLY"),
+    ("sec_impossivel.ics", "FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30"),
+    ("min_impossivel.ics", "FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30"),
+]:
+    p_sec = os.path.join(tmp, nome_sec)
+    with open(p_sec, "w", encoding="utf-8") as f:
+        f.write(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"
+            "DTSTART:20270101T000000Z\r\n"
+            f"RRULE:{regra_sec}\r\n"
+            "SUMMARY:Alta freq\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    t0 = time.monotonic()
+    try:
+        cal.atualizar_agenda(caminho=p_sec, hoje=HOJE, fuso=FUSO)
+    except cal.ErroAgenda as e:
+        assert "mantida" in str(e)
+        assert time.monotonic() - t0 < 2.0
+    else:
+        raise AssertionError(f"{regra_sec} deveria ter falhado")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# FREQ=SECONDLY e FREQ=MINUTELY junto de evento válido são contados como de fora
+p_misto_freq = os.path.join(tmp, "misto_freq.ics")
+with open(p_misto_freq, "w", encoding="utf-8") as f:
+    f.write(
+        "BEGIN:VCALENDAR\r\n"
+        "BEGIN:VEVENT\r\nDTSTART:20270101T000000Z\r\nRRULE:FREQ=SECONDLY\r\nSUMMARY:S\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nDTSTART:20270101T000000Z\r\nRRULE:FREQ=MINUTELY\r\nSUMMARY:M\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270707\r\nSUMMARY:Valido\r\nEND:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+res_misto = cal.atualizar_agenda(caminho=p_misto_freq, hoje=HOJE, fuso=FUSO)
+assert res_misto["eventos_lidos"] == 1 and res_misto["ignorados"] == 2, res_misto
+assert "2 de fora" in res_misto["mensagem"], res_misto["mensagem"]
+assert res_misto["eventos"] == {"2027-07-07": ["Valido"]}, res_misto["eventos"]
+
+# Prazo total de 20 s verificado fora da iteração: eventos com regra
+# FREQ=DAILY;COUNT=5;BYYEARDAY=366;BYMONTH=1 (não devolvem nada e levariam >10 s)
+# são interrompidos pelo prazo curto passado por parâmetro, mantendo a agenda anterior.
+assert cal.TIMEOUT_EXPANSAO_AGENDA == 20
+snapshot_prazo = open(cal.AGENDA_FILE, "rb").read()
+ics_lento = os.path.join(tmp, "lento_yearday.ics")
+with open(ics_lento, "w", encoding="utf-8") as f:
+    f.write("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+    for i in range(6):
+        f.write(
+            f"BEGIN:VEVENT\r\nUID:lento-{i}\r\n"
+            "DTSTART:20270101T090000Z\r\n"
+            "RRULE:FREQ=DAILY;COUNT=5;BYYEARDAY=366;BYMONTH=1\r\n"
+            f"SUMMARY:Lento {i}\r\nEND:VEVENT\r\n"
+        )
+    f.write("END:VCALENDAR\r\n")
+
+t0 = time.monotonic()
+try:
+    cal.atualizar_agenda(caminho=ics_lento, hoje=HOJE, fuso=FUSO, timeout=0.5)
+except cal.ErroAgenda as e:
+    dur = time.monotonic() - t0
+    assert dur < 3.0, dur
+    assert "prazo" in str(e) and "mantida" in str(e), str(e)
+else:
+    raise AssertionError("expansão lenta deveria estourar o prazo")
+assert open(cal.AGENDA_FILE, "rb").read() == snapshot_prazo
+
+# Restaura zip_arq na agenda para os testes seguintes.
+cal.atualizar_agenda(caminho=zip_arq, hoje=HOJE, fuso=FUSO)
+agenda_snapshot = open(cal.AGENDA_FILE, "rb").read()
+
+# Zero eventos legíveis mantém agenda anterior
+ics_zero = os.path.join(tmp, "zero.ics")
+with open(ics_zero, "w", encoding="utf-8") as f:
+    f.write("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270101\r\nSTATUS:CANCELLED\r\nSUMMARY:X\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+try:
+    cal.atualizar_agenda(caminho=ics_zero, hoje=HOJE, fuso=FUSO)
+except cal.ErroAgenda as e:
+    assert "mantida" in str(e)
+else:
+    raise AssertionError("zero eventos legíveis deveria falhar")
+assert open(cal.AGENDA_FILE, "rb").read() == agenda_snapshot
+
+# 2g. Sem dateutil: atualizar falha citando python-dateutil; o resto funciona.
+orig_import = builtins.__import__
+def import_sem_dateutil(name, *args, **kwargs):
+    if name == "dateutil" or name.startswith("dateutil."):
+        raise ImportError("No module named 'dateutil'")
+    return orig_import(name, *args, **kwargs)
+
+salvos = {k: sys.modules.pop(k) for k in list(sys.modules) if k == "dateutil" or k.startswith("dateutil.")}
+builtins.__import__ = import_sem_dateutil
+try:
+    try:
+        cal.atualizar_agenda(caminho=ics_6, hoje=HOJE, fuso=FUSO)
+    except cal.ErroAgenda as e:
+        assert "python-dateutil" in str(e), str(e)
+    else:
+        raise AssertionError("sem dateutil deveria falhar")
+    # O resto do calendário segue funcionando, inclusive importar com RRULE.
+    assert "2027-01-04" in cal.carregar_eventos()
+    assert "2027-01-04" in cal.carregar_agenda()
+    assert cal.parsear_ics(b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270102\r\nSUMMARY:Ok\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n") == [("2027-01-02", "Ok")]
+
+    ics_imp = os.path.join(tmp, "imp_igual_base.ics")
+    with open(ics_imp, "w", encoding="utf-8") as f:
+        f.write(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270801\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Recorrente imp\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270810\r\nDTEND;VALUE=DATE:20270813\r\nSUMMARY:Varios dias imp\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nDTSTART:20270820T140000\r\nSUMMARY:Com hora imp\r\nEND:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+    cal.cli_importar([ics_imp])
+    ev_locais = cal.carregar_eventos()
+    assert ev_locais.get("2027-08-01") == ["Recorrente imp"], ev_locais
+    assert "2027-08-02" not in ev_locais and "2027-08-03" not in ev_locais, ev_locais
+    assert ev_locais.get("2027-08-10") == ["Varios dias imp"], ev_locais
+    assert "2027-08-11" not in ev_locais and "2027-08-12" not in ev_locais, ev_locais
+    assert ev_locais.get("2027-08-20") == ["Com hora imp"], ev_locais
+finally:
+    builtins.__import__ = orig_import
+    sys.modules.update(salvos)
+
+# 2i. Fuso real do sistema em processo com TZ=America/New_York:
+# janeiro (UTC-5) e julho (UTC-4) em UTC convertem com o deslocamento de cada data,
+# tanto via ZoneInfo(TZ) quanto no fallback astimezone() sem argumento.
+ics_dst_sys = os.path.join(tmp, "dst_sistema.ics")
+with open(ics_dst_sys, "w", encoding="utf-8") as f:
+    f.write(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\nUID:jan-utc\r\nDTSTART:20270115T150000Z\r\nSUMMARY:Inverno NY\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:jul-utc\r\nDTSTART:20270715T150000Z\r\nSUMMARY:Verao NY\r\nEND:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+casa_ny = os.path.join(tmp, "casa_ny")
+os.makedirs(os.path.join(casa_ny, ".config", "jangada"), exist_ok=True)
+env_ny = os.environ.copy()
+env_ny.update({
+    "HOME": casa_ny,
+    "XDG_CONFIG_HOME": os.path.join(casa_ny, ".config"),
+    "XDG_STATE_HOME": os.path.join(casa_ny, ".local", "state"),
+    "TZ": "America/New_York",
+})
+subprocess.run(
+    [f"{repo}/bin/jangada-agenda", ics_dst_sys],
+    check=True,
+    capture_output=True,
+    env=env_ny,
+)
+ag_ny = json.load(open(os.path.join(casa_ny, ".config", "jangada", "agenda.json"), encoding="utf-8"))
+assert ag_ny["eventos"].get("2027-01-15") == ["10:00 Inverno NY"], ag_ny["eventos"]
+assert ag_ny["eventos"].get("2027-07-15") == ["11:00 Verao NY"], ag_ny["eventos"]
+
+# Confere também o fallback astimezone() sem ZoneInfo num processo com TZ=America/New_York.
+subprocess.run(
+    [
+        sys.executable, "-c",
+        "import importlib.util, sys; "
+        "spec = importlib.util.spec_from_file_location('cal', sys.argv[1]); "
+        "cal = importlib.util.module_from_spec(spec); spec.loader.exec_module(cal); "
+        "cal._obter_zoneinfo_sistema = lambda: None; "
+        "pares = cal.parsear_ics(open(sys.argv[2], 'rb').read()); "
+        "assert pares == [('2027-01-15', '10:00 Inverno NY'), ('2027-07-15', '11:00 Verao NY')], pares",
+        f"{tmp}/calendario_mod.py",
+        ics_dst_sys,
+    ],
+    check=True,
+    env=env_ny,
+)
+
+# 2h. Leitura tolerante de agenda.json ilegível ou com formato inválido.
+with open(cal.AGENDA_FILE, "w", encoding="utf-8") as f:
+    f.write("{corrompido")
+cal.AVISOS_PENDENTES.clear()
+assert cal.carregar_agenda() == {}
+assert cal.AVISOS_PENDENTES
+
+with open(cal.AGENDA_FILE, "w", encoding="utf-8") as f:
+    json.dump({"versao": 99, "atualizado_em": None, "sha256": None, "eventos": {}}, f)
+cal.AVISOS_PENDENTES.clear()
+assert cal.carregar_agenda() == {}
+assert cal.AVISOS_PENDENTES
+PY
+
+# 3. Fluxo ponta a ponta do comando bin/jangada-agenda (sem argumento e repetição SHA-256).
+casa_cli="$tmp/casa_cli"
+mkdir -p "$casa_cli/Downloads" "$casa_cli/.config/jangada" "$casa_cli/.local/state/jangada"
+printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' >"$casa_cli/.config/user-dirs.dirs"
+cat >"$casa_cli/Downloads/export.ics" <<'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:cli-1
+DTSTART;VALUE=DATE:20270601
+DTEND;VALUE=DATE:20270603
+SUMMARY:Oficina
+END:VEVENT
+END:VCALENDAR
+ICS
+
+env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/cli1.out" 2>"$tmp/cli1.err"; rc=$?
+conferir "CLI jangada-agenda sem argumento atualiza com código 0" test "$rc" -eq 0
+conferir "CLI jangada-agenda informa nome do arquivo" grep -q "export.ics" "$tmp/cli1.out"
+conferir "CLI jangada-agenda grava agenda.json" test -f "$casa_cli/.config/jangada/agenda.json"
+
+env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/cli2.out" 2>"$tmp/cli2.err"; rc=$?
+conferir "CLI jangada-agenda repetido (mesmo SHA-256) sai com 0" test "$rc" -eq 0
+conferir "CLI jangada-agenda repetido avisa que é o mesmo arquivo" grep -q "mesmo arquivo" "$tmp/cli2.out"
+
+env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" "$casa_cli/Downloads/inexistente.ics" \
+    >"$tmp/cli3.out" 2>"$tmp/cli3.err"; rc=$?
+conferir "CLI jangada-agenda com falha sai com código 1" test "$rc" -eq 1
+conferir "CLI jangada-agenda com falha diz que a agenda anterior foi mantida" grep -q "mantida" "$tmp/cli3.err"
+
+ln -s "$casa_cli/Downloads/export.ics" "$casa_cli/Downloads/atalho.ics"
+env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" "$casa_cli/Downloads/atalho.ics" \
+    >"$tmp/cli4.out" 2>"$tmp/cli4.err"; rc=$?
+conferir "CLI jangada-agenda recusa link simbólico com código 1" test "$rc" -eq 1
+
+mkfifo "$casa_cli/Downloads/canal.ics"
+timeout 5 env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" "$casa_cli/Downloads/canal.ics" \
+    >"$tmp/cli5.out" 2>"$tmp/cli5.err"; rc=$?
+conferir "CLI jangada-agenda recusa FIFO sem travar" test "$rc" -eq 1
+rm -f "$casa_cli/Downloads/canal.ics"
+
+# 4. Migração migrations/202701012330-agenda.sh (todos os cenários).
+mig="$repo/migrations/202701012330-agenda.sh"
+rodar_mig() {
+    local c="$1" sim="${2:-0}"
+    env HOME="$c" XDG_CONFIG_HOME="$c/.config" XDG_STATE_HOME="$c/.local/state" \
+        JANGADA_PATH="$repo" JANGADA_SIMULAR="$sim" TZ="America/Sao_Paulo" \
+        bash "$mig"
+}
+
+# 4a. Sem linha ativa em jangada.conf + cache válido -> cria linha, migra cache, remove antigo sem .bak ao lado.
+c1="$tmp/mig_sem_linha"
+mkdir -p "$c1/.config/jangada" "$c1/.local/state/jangada"
+printf 'JANGADA_INTERFACE=componentes\n' >"$c1/.config/jangada/jangada.conf"
+printf '{"2027-02-01": ["Consulta"]}\n' >"$c1/.local/state/jangada/calendario-cache.json"
+touch -d '2027-01-01 12:34:00 -0300' "$c1/.local/state/jangada/calendario-cache.json"
+
+rodar_mig "$c1" 1 >"$tmp/m1_sim.out" 2>"$tmp/m1_sim.err"; rc=$?
+conferir "migração (simulação) sai com 0" test "$rc" -eq 0
+conferir "migração (simulação) não altera jangada.conf" \
+    bash -c '! grep -q JANGADA_ISOLAR_OCULTAR_EXTRA "$1"' _ "$c1/.config/jangada/jangada.conf"
+conferir "migração (simulação) não cria agenda.json" test ! -e "$c1/.config/jangada/agenda.json"
+conferir "migração (simulação) não remove calendario-cache.json" \
+    test -f "$c1/.local/state/jangada/calendario-cache.json"
+conferir "migração (simulação) não cria .bak" \
+    test -z "$(find "$c1/.config/jangada" -name '*.bak')"
+
+rodar_mig "$c1" 0 >"$tmp/m1.out" 2>"$tmp/m1.err"; rc=$?
+conferir "migração sem linha sai com 0" test "$rc" -eq 0
+conferir "migração criou cópia de segurança de jangada.conf" \
+    test -n "$(find "$c1/.config/jangada" -maxdepth 1 -name 'jangada.conf.jangada-*.bak')"
+conferir "migração acrescentou linha JANGADA_ISOLAR_OCULTAR_EXTRA" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json' \
+    "$c1/.config/jangada/jangada.conf"
+conferir "migração criou agenda.json válido (0600, sha256 nulo, data do cache) e removeu cache sem .bak" \
+    python3 - "$c1" <<'PY'
+import json, os, stat, sys
+c1 = sys.argv[1]
+ag = os.path.join(c1, ".config", "jangada", "agenda.json")
+ca = os.path.join(c1, ".local", "state", "jangada", "calendario-cache.json")
+assert os.path.isfile(ag) and not os.path.exists(ca)
+assert not [n for n in os.listdir(os.path.dirname(ca)) if ".bak" in n]
+assert stat.S_IMODE(os.stat(ag).st_mode) == 0o600
+d = json.load(open(ag, encoding="utf-8"))
+assert d["versao"] == 1
+assert d["sha256"] is None
+assert d["atualizado_em"].startswith("2027-01-01T12:34:00"), d["atualizado_em"]
+assert d["eventos"] == {"2027-02-01": ["Consulta"]}, d
+PY
+
+# Repetição (idempotência): rodar de novo não altera nada nem cria novo .bak.
+baks_antes="$(find "$c1/.config/jangada" -maxdepth 1 -name '*.bak' | wc -l)"
+rodar_mig "$c1" 0 >"$tmp/m1_rep.out" 2>"$tmp/m1_rep.err"; rc=$?
+baks_depois="$(find "$c1/.config/jangada" -maxdepth 1 -name '*.bak' | wc -l)"
+conferir "migração repetida sai com 0 e não cria novo .bak" \
+    test "$rc" -eq 0 -a "$baks_antes" -eq "$baks_depois"
+
+# 4b. Com linha ativa existente: preserva valor e ordem, acrescenta só o que falta,
+# reconhecendo ~/, $HOME/, absoluta e relativa à casa.
+c2="$tmp/mig_com_linha"
+mkdir -p "$c2/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos:.config/jangada/eventos.json\n' \
+    >"$c2/.config/jangada/jangada.conf"
+rodar_mig "$c2" 0 >"$tmp/m2.out" 2>"$tmp/m2.err"; rc=$?
+conferir "migração com linha parcial preserva ordem e acrescenta só o faltante" \
+    grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/segredos:.config/jangada/eventos.json:~/.config/jangada/agenda.json' \
+    "$c2/.config/jangada/jangada.conf"
+
+c2b="$tmp/mig_formas"
+mkdir -p "$c2b/.config/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=$HOME/.config/jangada/agenda.json:%s/.config/jangada/eventos.json\n' "$c2b" \
+    >"$c2b/.config/jangada/jangada.conf"
+rodar_mig "$c2b" 0 >"$tmp/m2b.out" 2>"$tmp/m2b.err"; rc=$?
+conferir "migração reconhece \$HOME/ e caminho absoluto sem mexer nem criar .bak" \
+    test "$rc" -eq 0 -a -z "$(find "$c2b/.config/jangada" -name '*.bak')"
+
+# 4c. Duas linhas ativas ou valor entre aspas: avisa (código 0), não mexe e não roda (b).
+for caso in duas_linhas aspas; do
+    cx="$tmp/mig_$caso"
+    mkdir -p "$cx/.config/jangada" "$cx/.local/state/jangada"
+    if [ "$caso" = duas_linhas ]; then
+        printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/a\nJANGADA_ISOLAR_OCULTAR_EXTRA=~/b\n' \
+            >"$cx/.config/jangada/jangada.conf"
+    else
+        printf 'JANGADA_ISOLAR_OCULTAR_EXTRA="~/a:~/b"\n' >"$cx/.config/jangada/jangada.conf"
+    fi
+    cp "$cx/.config/jangada/jangada.conf" "$tmp/orig_$caso"
+    printf '{"2027-02-02": ["Fica"]}\n' >"$cx/.local/state/jangada/calendario-cache.json"
+    rodar_mig "$cx" 0 >"$tmp/m_$caso.out" 2>"$tmp/m_$caso.err"; rc=$?
+    conferir "migração ($caso) avisa com código 0" test "$rc" -eq 0 -a -s "$tmp/m_$caso.err"
+    conferir "migração ($caso) não altera jangada.conf" \
+        cmp -s "$tmp/orig_$caso" "$cx/.config/jangada/jangada.conf"
+    conferir "migração ($caso) não roda passo (b)" \
+        test ! -e "$cx/.config/jangada/agenda.json" -a -f "$cx/.local/state/jangada/calendario-cache.json"
+done
+
+# 4d. Sem jangada.conf: cria do padrão e migra cache.
+c3="$tmp/mig_sem_conf"
+mkdir -p "$c3/.local/state/jangada"
+printf '{"2027-03-01": ["Criado do padrao"]}\n' >"$c3/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c3" 0 >"$tmp/m3.out" 2>"$tmp/m3.err"; rc=$?
+conferir "migração sem jangada.conf cria do padrão e migra cache" \
+    test "$rc" -eq 0 -a -f "$c3/.config/jangada/jangada.conf" -a -f "$c3/.config/jangada/agenda.json" -a ! -e "$c3/.local/state/jangada/calendario-cache.json"
+
+# 4e. Cache inválido: avisa com código 0, não cria agenda.json e mantém cache.
+c4="$tmp/mig_cache_inv"
+mkdir -p "$c4/.config/jangada" "$c4/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c4/.config/jangada/jangada.conf"
+printf '{json-quebrado' >"$c4/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c4" 0 >"$tmp/m4.out" 2>"$tmp/m4.err"; rc=$?
+conferir "migração com cache inválido avisa com 0, não cria agenda.json e mantém cache" \
+    test "$rc" -eq 0 -a -s "$tmp/m4.err" -a ! -e "$c4/.config/jangada/agenda.json" -a -f "$c4/.local/state/jangada/calendario-cache.json"
+
+# 4f. Havendo agenda.json, não mexe em nenhum.
+c5="$tmp/mig_com_agenda"
+mkdir -p "$c5/.config/jangada" "$c5/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c5/.config/jangada/jangada.conf"
+printf '{"versao":1,"atualizado_em":null,"sha256":null,"eventos":{"2027-01-01":["Nova"]}}\n' \
+    >"$c5/.config/jangada/agenda.json"
+printf '{"2027-01-02":["Antiga"]}\n' >"$c5/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c5" 0 >"$tmp/m5.out" 2>"$tmp/m5.err"; rc=$?
+conferir "migração com agenda.json existente mantém ambos intactos" \
+    bash -c 'test "$1" -eq 0 && grep -q Nova "$2" && grep -q Antiga "$3"' _ \
+    "$rc" "$c5/.config/jangada/agenda.json" "$c5/.local/state/jangada/calendario-cache.json"
+
+# 4g. Links simbólicos em jangada.conf, cache ou agenda.json: avisa com 0 e não mexe.
+c6="$tmp/mig_link_conf"
+mkdir -p "$c6/.config/jangada" "$c6/.local/state/jangada"
+printf 'JANGADA_INTERFACE=componentes\n' >"$tmp/alvo_conf"
+ln -s "$tmp/alvo_conf" "$c6/.config/jangada/jangada.conf"
+printf '{"2027-04-01":["X"]}\n' >"$c6/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c6" 0 >"$tmp/m6.out" 2>"$tmp/m6.err"; rc=$?
+conferir "migração com link em jangada.conf avisa (0), não altera alvo e não roda (b)" \
+    bash -c 'test "$1" -eq 0 && test -s "$2" && ! grep -q OCULTAR "$3" && test ! -e "$4" && test -f "$5"' _ \
+    "$rc" "$tmp/m6.err" "$tmp/alvo_conf" "$c6/.config/jangada/agenda.json" "$c6/.local/state/jangada/calendario-cache.json"
+
+c7="$tmp/mig_link_cache"
+mkdir -p "$c7/.config/jangada" "$c7/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c7/.config/jangada/jangada.conf"
+printf '{"2027-04-02":["Alvo"]}\n' >"$tmp/alvo_cache"
+ln -s "$tmp/alvo_cache" "$c7/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c7" 0 >"$tmp/m7.out" 2>"$tmp/m7.err"; rc=$?
+conferir "migração com link no cache avisa (0), não cria agenda.json e mantém alvo" \
+    test "$rc" -eq 0 -a -s "$tmp/m7.err" -a ! -e "$c7/.config/jangada/agenda.json" -a -f "$tmp/alvo_cache"
+
+c8="$tmp/mig_link_agenda"
+mkdir -p "$c8/.config/jangada" "$c8/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+    >"$c8/.config/jangada/jangada.conf"
+ln -s "$tmp/alvo_agenda_mig" "$c8/.config/jangada/agenda.json"
+printf '{"2027-04-03":["Cache"]}\n' >"$c8/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c8" 0 >"$tmp/m8.out" 2>"$tmp/m8.err"; rc=$?
+conferir "migração com link em agenda.json avisa (0), não cria alvo e mantém cache" \
+    test "$rc" -eq 0 -a -s "$tmp/m8.err" -a ! -e "$tmp/alvo_agenda_mig" -a -f "$c8/.local/state/jangada/calendario-cache.json"
+
+# 5. Janela Qt em offscreen: tamanho, rótulo de data em hora local e botão Atualizar agenda.
+conferir "janela Qt offscreen: tamanho, rótulo em hora local e botão Atualizar agenda" \
+    python3 - "$tmp" <<'PY'
+import datetime
+import importlib.util
+import os
+import sys
+import time
+
+tmp = sys.argv[1]
+casa = os.path.join(tmp, "casa_qt")
+cfg = os.path.join(casa, ".config")
+est = os.path.join(casa, ".local", "state")
+dl = os.path.join(casa, "Downloads")
+os.makedirs(dl, exist_ok=True)
+os.makedirs(cfg, exist_ok=True)
+os.makedirs(est, exist_ok=True)
+
+os.environ["HOME"] = casa
+os.environ["XDG_CONFIG_HOME"] = cfg
+os.environ["XDG_STATE_HOME"] = est
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["TZ"] = "America/Sao_Paulo"
+if hasattr(time, "tzset"):
+    time.tzset()
+
+spec = importlib.util.spec_from_file_location("cal", f"{tmp}/calendario_mod.py")
+cal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cal)
+
+if not cal.TEM_QT:
+    print("PyQt6 ausente; pulando verificação da janela")
+    sys.exit(0)
+
+from PyQt6.QtCore import QTimer
+
+hoje = datetime.date(2027, 1, 1)
+app = cal.QApplication.instance() or cal.QApplication([])
+
+# Sem agenda.json: rótulo oculto e janela dentro do tamanho da base (820x520).
+w0 = cal.CalendarioJangada(hoje=hoje, fuso="America/Sao_Paulo")
+assert w0.btn_atualizar_agenda.text() == "Atualizar agenda"
+assert w0.lbl_agenda_atualizada.text() == ""
+assert w0.lbl_agenda_atualizada.isHidden()
+assert w0.size().width() == 820 and w0.size().height() == 520
+hint0 = w0.minimumSizeHint()
+assert hint0.width() <= 820 and hint0.height() <= 520, (hint0.width(), hint0.height())
+w0.close()
+
+# Com agenda.json em UTC: rótulo aparece em hora local (UTC-3) sem aumentar a janela.
+cal.salvar_agenda(
+    {"2027-01-02": ["09:00 Reunião"]},
+    atualizado_em="2027-01-01T23:45:00+00:00",
+    sha256="deadbeef",
+)
+w1 = cal.CalendarioJangada(hoje=hoje, fuso="America/Sao_Paulo")
+assert w1.lbl_agenda_atualizada.text() == "Agenda atualizada em 01/01/2027 20:45", w1.lbl_agenda_atualizada.text()
+assert not w1.lbl_agenda_atualizada.isHidden()
+hint1 = w1.minimumSizeHint()
+assert hint1.width() <= 820 and hint1.height() <= 520, (hint1.width(), hint1.height())
+
+# Botão "Atualizar agenda" executa atualizar_agenda na thread e mostra a mesma mensagem.
+ics_dl = os.path.join(dl, "nova.ics")
+with open(ics_dl, "w", encoding="utf-8") as f:
+    f.write(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+        "DTSTART;VALUE=DATE:20270103\r\nSUMMARY:Da janela\r\n"
+        "END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+# Garante que xdg-user-dir aponta para o Downloads temporário via override da função de pasta.
+orig_dl = cal.obter_pasta_downloads
+cal.obter_pasta_downloads = lambda: dl
+orig_info = cal.QMessageBox.information
+orig_warn = cal.QMessageBox.warning
+mensagens = []
+def capturar_info(_parent, _tit, texto):
+    mensagens.append(("info", texto))
+def capturar_warn(_parent, _tit, texto):
+    mensagens.append(("warn", texto))
+
+cal.QMessageBox.information = capturar_info
+cal.QMessageBox.warning = capturar_warn
+try:
+    w1.iniciar_atualizacao_agenda()
+    w1._thread_atualizar.finished.connect(app.quit)
+    QTimer.singleShot(5000, app.quit)
+    app.exec()
+    app.processEvents()
+    assert len(mensagens) == 1 and mensagens[0][0] == "info", mensagens
+    assert "nova.ics" in mensagens[0][1], mensagens[0][1]
+    assert "1 evento(s) lido(s)" in mensagens[0][1], mensagens[0][1]
+    assert w1.eventos_externos.get("2027-01-03") == ["Da janela"], w1.eventos_externos
+    assert w1.lbl_agenda_atualizada.text().startswith("Agenda atualizada em ")
+
+    # Prazo também funciona dentro da thread Qt (sem signal.alarm) com regra lenta real
+    # e mantém a agenda anterior.
+    mensagens.clear()
+    ics_dl2 = os.path.join(dl, "lenta_qt.ics")
+    with open(ics_dl2, "w", encoding="utf-8") as f:
+        f.write("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+        for i in range(6):
+            f.write(
+                f"BEGIN:VEVENT\r\nUID:qt-lento-{i}\r\n"
+                "DTSTART:20270101T090000Z\r\n"
+                "RRULE:FREQ=DAILY;COUNT=5;BYYEARDAY=366;BYMONTH=1\r\n"
+                f"SUMMARY:Lento Qt {i}\r\nEND:VEVENT\r\n"
+            )
+        f.write("END:VCALENDAR\r\n")
+    os.utime(ics_dl2, (time.time() + 10, time.time() + 10))
+    snap_qt = open(cal.AGENDA_FILE, "rb").read()
+    t0 = time.monotonic()
+    w1.iniciar_atualizacao_agenda(timeout=0.5)
+    w1._thread_atualizar.finished.connect(app.quit)
+    QTimer.singleShot(5000, app.quit)
+    app.exec()
+    app.processEvents()
+    assert time.monotonic() - t0 < 3.0
+    assert len(mensagens) == 1 and mensagens[0][0] == "warn", mensagens
+    assert "prazo" in mensagens[0][1] and "mantida" in mensagens[0][1], mensagens[0][1]
+    assert open(cal.AGENDA_FILE, "rb").read() == snap_qt
+    assert w1.btn_atualizar_agenda.isEnabled()
+finally:
+    cal.obter_pasta_downloads = orig_dl
+    cal.QMessageBox.information = orig_info
+    cal.QMessageBox.warning = orig_warn
+    w1.close()
+PY
+
+if [ "$falhas" -eq 0 ]; then echo "agenda: tudo certo"; else echo "agenda: $falhas falha(s)"; exit 1; fi

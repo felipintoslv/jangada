@@ -126,6 +126,7 @@ testes/rede.sh || falha "testes/rede.sh"
 testes/bluetooth.sh || falha "testes/bluetooth.sh"
 testes/snapshot.sh || falha "testes/snapshot.sh"
 testes/calendario.sh || falha "testes/calendario.sh"
+testes/agenda.sh || falha "testes/agenda.sh"
 testes/importar.sh || falha "testes/importar.sh"
 testes/mapear.sh || falha "testes/mapear.sh"
 

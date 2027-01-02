@@ -52,6 +52,7 @@ cat >"$tmp/leituras" <<'FIM'
 ~/.gemini/antigravity-cli/log
 ~/.gnupg
 ~/.ssh
+~/Downloads
 ~/Imagens/Papeis
 ~/Pictures/Wallpapers
 ~/Projetos
