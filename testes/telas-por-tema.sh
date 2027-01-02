@@ -151,43 +151,43 @@ r = subprocess.run(args)
 sys.exit(r.returncode)
 '''
 
-PYTHON_AUDITOR = '''#!/usr/bin/env python3
+PYTHON_SHIM = '''#!/usr/bin/env python3
 import os, subprocess, sys
 
 real = os.environ['PYTHON_REAL']
 args = sys.argv[1:]
-if os.environ.get('AUDITAR_SDDM_REAL') == '1' and '-' in args:
+if '-' in args and (os.environ.get('SIMULAR_OUTRO_DONO') == '1' or os.environ.get('SIMULAR_CASA_PWD')):
     codigo = sys.stdin.read()
-    gancho = (
-        "import os as _os, sys as _sys\\n"
-        "def _auditar(evento, valores):\\n"
-        "    for v in valores:\\n"
-        "        if isinstance(v, (str, bytes)):\\n"
-        "            s = v.decode('utf-8', 'ignore') if isinstance(v, bytes) else v\\n"
-        "            if '/usr/share/sddm' in s:\\n"
-        "                with open(_os.environ['ENSAIO'] + '/acesso-sddm-real', 'a') as _f:\\n"
-        "                    _f.write(f'{evento}:{s}\\\\n')\\n"
-        "_sys.addaudithook(_auditar)\\n"
-    )
-    r = subprocess.run([real, *args], input=gancho + codigo, text=True)
-    sys.exit(r.returncode)
-if os.environ.get('SIMULAR_OUTRO_DONO') == '1' and '-' in args:
-    codigo = sys.stdin.read()
-    gancho = (
-        "import os as _os\\n"
-        "_fstat_orig = _os.fstat\\n"
-        "_alvo_ino = int(_os.environ['OUTRO_DONO_INO'])\\n"
-        "def _fstat_falso(fd):\\n"
-        "    st = _fstat_orig(fd)\\n"
-        "    if st.st_ino == _alvo_ino:\\n"
-        "        class _St:\\n"
-        "            def __getattr__(self, k): return getattr(st, k)\\n"
-        "            st_uid = _os.getuid() + 1\\n"
-        "        return _St()\\n"
-        "    return st\\n"
-        "_os.fstat = _fstat_falso\\n"
-    )
-    r = subprocess.run([real, *args], input=gancho + codigo, text=True)
+    ganchos = []
+    if os.environ.get('SIMULAR_OUTRO_DONO') == '1':
+        ganchos.append(
+            "import os as _os\\n"
+            "_fstat_orig = _os.fstat\\n"
+            "_alvo_ino = int(_os.environ['OUTRO_DONO_INO'])\\n"
+            "def _fstat_falso(fd):\\n"
+            "    st = _fstat_orig(fd)\\n"
+            "    if st.st_ino == _alvo_ino:\\n"
+            "        class _St:\\n"
+            "            def __getattr__(self, k): return getattr(st, k)\\n"
+            "            st_uid = _os.getuid() + 1\\n"
+            "        return _St()\\n"
+            "    return st\\n"
+            "_os.fstat = _fstat_falso\\n"
+        )
+    if os.environ.get('SIMULAR_CASA_PWD'):
+        ganchos.append(
+            "import os as _os, pwd as _pwd\\n"
+            "_getpwuid_orig = _pwd.getpwuid\\n"
+            "_casa_falsa = _os.environ['SIMULAR_CASA_PWD']\\n"
+            "def _getpwuid_falso(uid):\\n"
+            "    pw = _getpwuid_orig(uid)\\n"
+            "    class _Pw:\\n"
+            "        def __getattr__(self, k): return getattr(pw, k)\\n"
+            "        pw_dir = _casa_falsa\\n"
+            "    return _Pw()\\n"
+            "_pwd.getpwuid = _getpwuid_falso\\n"
+        )
+    r = subprocess.run([real, *args], input=''.join(ganchos) + codigo, text=True)
     sys.exit(r.returncode)
 os.execv(real, [real, *args])
 '''
@@ -235,7 +235,7 @@ class TelasPorTema(unittest.TestCase):
             if real:
                 (self.falsos / util).symlink_to(real)
         self.python_real = shutil.which('python3')
-        self.comando('python3', PYTHON_AUDITOR.replace('#!/usr/bin/env python3', f'#!{self.python_real}', 1))
+        self.comando('python3', PYTHON_SHIM.replace('#!/usr/bin/env python3', f'#!{self.python_real}', 1))
         self.comando('sudo', SUDO_FALSO)
         self.comando('matugen', MATUGEN_FALSO)
         self.comando('sddm', '#!/bin/sh\nexit 0\n')
@@ -298,7 +298,7 @@ for ultimo; do :; done
         )
         for nome in ('JANGADA_PAPEL', 'JANGADA_PAPEL_BLOQUEIO', 'JANGADA_PAPEL_AJUSTE',
                      'JANGADA_INTERFACE', 'JANGADA_CONFIG', 'JANGADA_ESTADO',
-                     'AUDITAR_SDDM_REAL', 'SIMULAR_OUTRO_DONO', 'OUTRO_DONO_INO'):
+                     'SIMULAR_CASA_PWD', 'SIMULAR_OUTRO_DONO', 'OUTRO_DONO_INO'):
             self.ambiente.pop(nome, None)
 
         self.papel_inicial = self.raiz / 'inicial.png'
@@ -520,13 +520,20 @@ for ultimo; do :; done
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(alvo_conf.stat().st_mtime_ns, mtime_antes)
 
-        # Mudando ajuste, --aplicar-papel regrava.
+        # Mudando ajuste, --aplicar-papel regrava; ajuste fora dos quatro valores cai em espelho.
         (self.config / 'jangada.conf').write_text(
             f'JANGADA_PAPEL={self.papel_inicial}\nJANGADA_PAPEL_AJUSTE=cor\n', encoding='utf-8',
         )
         r = self.tema('--aplicar-papel')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.parse_kv(self.ler_sddm_conf())['ajuste'], 'cor')
+
+        (self.config / 'jangada.conf').write_text(
+            f'JANGADA_PAPEL={self.papel_inicial}\nJANGADA_PAPEL_AJUSTE=esticar\n', encoding='utf-8',
+        )
+        r = self.tema('--aplicar-papel')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.parse_kv(self.ler_sddm_conf())['ajuste'], 'espelho')
 
         # IMAGEM diferente de papel_origem -> login só com cores + aviso, mantendo papel_origem.
         outra = self.raiz / 'outra-foto.png'
@@ -814,14 +821,69 @@ for ultimo; do :; done
         self.assertTrue(greeter['conf'].startswith('[General]\nfundo='))
 
     def test_trava_caminho_real_e_protecao_sudo_teste(self):
-        primeiro = self.temas[0]['slug']
-        # 1. Com HOME temporário e sem JANGADA_SDDM_TEMA_TESTE, nenhuma abertura em /usr/share/sddm acontece.
-        registro_acesso = self.raiz / 'acesso-sddm-real'
-        for args in (('paleta', primeiro), ('proximo',), ('--aplicar-papel',), ('--cor', '#4f8fba')):
-            with self.subTest(args=args):
-                r = self.tema(*args, sem_sddm_teste=True, extra_env={'AUDITAR_SDDM_REAL': '1'})
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertFalse(registro_acesso.exists(), f'tocou /usr/share/sddm em {args}')
+        t0, t1, t2 = self.temas[0], self.temas[1], self.temas[2]
+        # 1. Na cópia do ensaio, troca SDDM_REAL por uma pasta do ensaio com tema instalado.
+        sddm_real_sim = self.raiz / 'sddm-real-simulado'
+        self.assertEqual(self.tema('paleta', t0['slug']).returncode, 0)
+        r_inst = self.sddm('aplicar', extra_env={'JANGADA_SDDM_TEMA_TESTE': str(sddm_real_sim)})
+        self.assertEqual(r_inst.returncode, 0, r_inst.stdout + r_inst.stderr)
+        conf_real_sim = sddm_real_sim / 'theme.conf.user'
+        conf_real_antes = conf_real_sim.read_text(encoding='utf-8')
+
+        tema_script = self.repo / 'bin/jangada-tema'
+        src_original = tema_script.read_text(encoding='utf-8')
+        marcador_real = "SDDM_REAL = '/usr/share/sddm/themes/jangada'"
+        self.assertIn(marcador_real, src_original)
+        tema_script.write_text(
+            src_original.replace(marcador_real, f'SDDM_REAL = {str(sddm_real_sim)!r}', 1),
+            encoding='utf-8',
+        )
+        casa_pwd = self.raiz / 'casa-pwd'
+        cfg_padrao = casa_pwd / '.config/jangada'
+        shutil.copytree(self.config, cfg_padrao)
+        try:
+            # 1a. Trava de HOME (isolada): JANGADA_CONFIG bate com pwd, mas HOME difere -> não grava.
+            for args in (('paleta', t1['slug']), ('proximo',), ('--aplicar-papel',), ('--cor', '#4f8fba')):
+                with self.subTest(trava='home', args=args):
+                    r = self.tema(
+                        *args,
+                        sem_sddm_teste=True,
+                        extra_env={
+                            'XDG_CONFIG_HOME': str(casa_pwd / '.config'),
+                            'SIMULAR_CASA_PWD': str(casa_pwd),
+                        },
+                    )
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(conf_real_sim.read_text(encoding='utf-8'), conf_real_antes)
+
+            # 1b. Trava de JANGADA_CONFIG (isolada): HOME igual a pwd, mas XDG_CONFIG_HOME em outro lugar -> não grava.
+            for args in (('paleta', t2['slug']), ('proximo',), ('--aplicar-papel',), ('--cor', '#4f8fba')):
+                with self.subTest(trava='config', args=args):
+                    r = self.tema(
+                        *args,
+                        sem_sddm_teste=True,
+                        extra_env={'HOME': str(casa_pwd), 'SIMULAR_CASA_PWD': str(casa_pwd)},
+                    )
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(conf_real_sim.read_text(encoding='utf-8'), conf_real_antes)
+
+            # 1c. Controle positivo: HOME igual a pwd e JANGADA_CONFIG padrão -> grava no caminho real.
+            r = self.tema(
+                'paleta', t2['slug'],
+                sem_sddm_teste=True,
+                extra_env={
+                    'HOME': str(casa_pwd),
+                    'XDG_CONFIG_HOME': str(casa_pwd / '.config'),
+                    'SIMULAR_CASA_PWD': str(casa_pwd),
+                },
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            kv_real = self.parse_kv(conf_real_sim.read_text(encoding='utf-8'))
+            self.assertEqual(kv_real['fundo'], f'fundos/{self.arquivo_fundo_login(t2)}')
+            pal_t2 = json.loads((self.repo / f"default/paletas/{t2['slug']}.json").read_text(encoding='utf-8'))
+            self.assertEqual(kv_real['cor_destaque'].lower(), pal_t2['dark']['primary'].lower())
+        finally:
+            tema_script.write_text(src_original, encoding='utf-8')
 
         # 2. JANGADA_SDDM_TEMA_TESTE dentro do jangada.conf é ignorado (inclusive em proximo sob trava).
         self.instalar_sddm()
@@ -869,10 +931,13 @@ for ultimo; do :; done
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_sddm_conf(), conf_antes)
 
-        # 7. JANGADA_SDDM_TEMA_TESTE fora de /tmp é recusado pelo jangada-tema.
-        r = self.tema('--aplicar-papel', extra_env={'JANGADA_SDDM_TEMA_TESTE': '/etc/nao-existe'})
+        # 7. JANGADA_SDDM_TEMA_TESTE fora de TMPDIR não grava no tema mesmo existindo e sendo gravável.
+        outro_tmp = self.raiz / 'outro-tmp'
+        outro_tmp.mkdir()
+        conf_antes = self.ler_sddm_conf()
+        r = self.tema('paleta', t2['slug'], extra_env={'TMPDIR': str(outro_tmp)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn('jangada-sddm aplicar', r.stderr)
+        self.assertEqual(self.ler_sddm_conf(), conf_antes)
 
     def test_tema_novo_so_por_dados_entra_no_ciclo_bloqueio_e_login(self):
         # Escolhe um slug ausente da tabela para não colidir com temas reais futuros.
@@ -921,21 +986,47 @@ for ultimo; do :; done
 
     def test_main_qml_valida_fundo_ajuste_e_tamanho(self):
         qml = (RAIZ / 'temas/sddm/jangada/Main.qml').read_text(encoding='utf-8')
-        # Confere que o regex de fundo aceita apenas fundo.EXT e fundos/SLUG.EXT.
-        m = re.search(r'/\^([^/]+\\/)?(.+?)\$/\.test\(f\)', qml)
-        self.assertIsNotNone(m, 'validação de config.fundo ausente no Main.qml')
-        self.assertIn('readonly property bool temFigura: fundoSeguro !== ""', qml)
-        self.assertNotIn('source: config.fundo', qml)
-        self.assertIn('v >= 6 && v <= 48', qml)
-        self.assertIn('a === "espelho" || a === "desfoque" || a === "cor" || a === "cobrir"', qml)
-        # Exercita a mesma expressão regular do Main.qml contra entradas válidas e inválidas.
-        padrao = re.compile(r'\A(?:fundo\.(?:png|jpg|jpeg|webp)|fundos/[a-z][a-z0-9_-]*\.(?:png|jpg|jpeg|webp))\Z')
+        # Extrai a expressão regular de config.fundo diretamente do Main.qml e a exercita.
+        bloco_fundo = re.search(r'readonly property string fundoSeguro:\s*\{([^}]+)\}', qml, flags=re.S)
+        self.assertIsNotNone(bloco_fundo, 'propriedade fundoSeguro ausente no Main.qml')
+        m_re = re.search(r'return\s+/(.+?)/([a-z]*)\.test\(f\)\s*\?\s*f\s*:\s*""', bloco_fundo.group(1))
+        self.assertIsNotNone(m_re, 'expressão regular de fundoSeguro ausente no Main.qml')
+        bruto, flags = m_re.group(1), m_re.group(2)
+        self.assertEqual(flags, '', f'flags inesperadas na expressão do QML: {flags!r}')
+        self.assertTrue(bruto.startswith('^') and bruto.endswith('$'), f'expressão sem âncoras: {bruto!r}')
+        padrao = re.compile(r'\A' + bruto[1:-1].replace(r'\/', '/') + r'\Z', re.ASCII)
         for valido in ('fundo.png', 'fundo.jpg', 'fundo.jpeg', 'fundo.webp',
                        'fundos/crepusculo.png', 'fundos/tokyo-night.png', 'fundos/oceano_2.webp'):
-            self.assertRegex(valido, padrao)
-        for invalido in ('', '/etc/passwd', '../fora.png', 'file:///etc/hosts',
-                         'fundos/../x.png', 'fundos/A.png', 'fundos/x.svg', 'fundo.bmp'):
-            self.assertNotRegex(invalido, padrao)
+            self.assertRegex(valido, padrao, f'Main.qml deveria aceitar {valido!r}')
+        for invalido in ('', '/etc/passwd', '../fora.png', 'file:///etc/hosts', 'fundos/../x.png',
+                         'fundos/A.png', 'fundos/x.svg', 'fundo.bmp', 'fundo.png\n', 'fundos/a/b.png',
+                         'fundos/.png', 'fundos/1abc.png'):
+            self.assertNotRegex(invalido, padrao, f'Main.qml deveria recusar {invalido!r}')
+
+        self.assertIn('readonly property bool temFigura: fundoSeguro !== ""', qml)
+        self.assertNotIn('source: config.fundo', qml)
+        # Toda Image do fundo usa fundoSeguro.
+        fontes = re.findall(r'source:\s*([^\n]+)', qml)
+        self.assertGreaterEqual(len(fontes), 3)
+        self.assertTrue(all(f.strip() == 'fundoSeguro' for f in fontes), f'fontes inesperadas: {fontes}')
+
+        # Extrai os valores aceitos de ajuste diretamente do Main.qml.
+        bloco_ajuste = re.search(r'readonly property string ajuste:\s*\{([^}]+)\}', qml, flags=re.S)
+        self.assertIsNotNone(bloco_ajuste, 'propriedade ajuste ausente no Main.qml')
+        aceitos_ajuste = re.findall(r'a\s*===\s*"([^"]+)"', bloco_ajuste.group(1))
+        self.assertEqual(set(aceitos_ajuste), {'espelho', 'desfoque', 'cor', 'cobrir'})
+        self.assertIn('? a : "espelho"', bloco_ajuste.group(1))
+
+        # Extrai limites e reserva de tamanho diretamente do Main.qml.
+        bloco_tam = re.search(r'readonly property real tamanhoBase:\s*\{([^}]+)\}', qml, flags=re.S)
+        self.assertIsNotNone(bloco_tam, 'propriedade tamanhoBase ausente no Main.qml')
+        m_tam = re.search(
+            r'isFinite\(v\)\s*&&\s*v\s*>=\s*(\d+)\s*&&\s*v\s*<=\s*(\d+)\)\s*\?\s*v\s*:\s*(\d+)',
+            bloco_tam.group(1),
+        )
+        self.assertIsNotNone(m_tam, 'validação de faixa de tamanho ausente no Main.qml')
+        t_min, t_max, t_pad = map(int, m_tam.groups())
+        self.assertEqual((t_min, t_max, t_pad), (6, 48, 12))
 
 
 if __name__ == '__main__':
