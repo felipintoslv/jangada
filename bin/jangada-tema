@@ -72,6 +72,9 @@ papel_para_tela() {
   fi
   chave="$(printf '%s %s' "$img" "$(stat -c %Y "$img")" | sha1sum | cut -c1-12)"
   saida="$cache_papel/$chave-${lt}x$at-$modo.png"
+  if [[ -L "$cache_papel" || -L "$saida" ]]; then
+    return 1
+  fi
   if [[ -f "$saida" ]]; then
     printf '%s\n' "$saida"
     return 0
@@ -326,10 +329,12 @@ def ler_dados(arquivo):
 def main():
     acao, *args = sys.argv[1:]
     if acao == 'verificar':
-        estado, conf = Path(args[0]), Path(args[1])
+        estado, config, conf = Path(args[0]), Path(args[1]), Path(args[2])
         caminho_seguro(estado / 'tema')
         caminho_seguro(estado / 'tema/estado.json', arquivo=True)
         caminho_seguro(estado / 'tema/troca.lock', arquivo=True)
+        caminho_seguro(estado / 'papel')
+        caminho_seguro(config / 'hyprlock/papeis.conf', arquivo=True)
         if conf.exists() or conf.is_symlink():
             caminho_seguro(conf, arquivo=True)
     elif acao == 'verificar-registro':
@@ -470,15 +475,15 @@ salvar_papel_ciclo() {
 aplicar_paleta() {
   local nome="$1" papel="$2" gerador plano arquivo destino novo
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
-  plano="$(python3 "$gerador" plano "$nome" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+  plano="$(python3 -E -s "$gerador" plano "$nome" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
     "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
   command -v matugen >/dev/null 2>&1 || morrer "matugen não instalado"
   # Sem local: precisa continuar visível quando o trap EXIT do subshell rodar.
-  _paleta_tmp="$(python3 "$gerador" temporario "$JANGADA_ESTADO")"
+  _paleta_tmp="$(python3 -E -s "$gerador" temporario "$JANGADA_ESTADO")"
   trap 'rm -rf -- "${_paleta_tmp:-}"' EXIT
-  python3 "$gerador" gerar "$nome" "$_paleta_tmp" "$papel" \
+  python3 -E -s "$gerador" gerar "$nome" "$_paleta_tmp" "$papel" \
     "$JANGADA_INTERFACE" "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA"
-  python3 "$gerador" destinos "$JANGADA_CONFIG" "$JANGADA_ESTADO"
+  python3 -E -s "$gerador" destinos "$JANGADA_CONFIG" "$JANGADA_ESTADO"
   while IFS= read -r arquivo; do
     mkdir -p -- "$(dirname "$JANGADA_CONFIG/$arquivo")"
   done <<<"$plano"
@@ -510,7 +515,7 @@ aplicar_paleta() {
 if (( modo_paleta )); then
   [[ $# -eq 2 ]] || morrer "uso: jangada-tema paleta NOME"
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
-  plano="$(python3 "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+  plano="$(python3 -E -s "$gerador" plano "$2" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
     "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
   if simulando; then
     info "[simulação] jangada-tema paleta $2: prepararia e conferiria dez arquivos com Matugen em $JANGADA_ESTADO/tema"
@@ -534,14 +539,14 @@ if (( modo_proximo )); then
   [[ $# -eq 1 ]] || morrer "uso: jangada-tema proximo"
   gerador="$JANGADA_PATH/default/visual/gerar_paleta.py"
   if simulando; then
-    tema_estado verificar "$JANGADA_ESTADO" "$conf_usuario"
+    tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario"
     leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"
     {
       IFS= read -r proximo_tema
       IFS= read -r _
       IFS= read -r papel_novo
     } <<<"$leitura"
-    plano="$(python3 "$gerador" plano "$proximo_tema" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
+    plano="$(python3 -E -s "$gerador" plano "$proximo_tema" "$JANGADA_CONFIG" "$JANGADA_ESTADO" \
       "$JANGADA_VIDRO" "$JANGADA_VIDRO_ALPHA")"
     rotulo="$(rotulo_tema "$proximo_tema")"
     info "[simulação] jangada-tema proximo: aplicaria o tema $rotulo ($proximo_tema)"
@@ -561,7 +566,7 @@ if (( modo_proximo )); then
   fi
   estado_tema="$JANGADA_ESTADO/tema"
   trava="$estado_tema/troca.lock"
-  if ! tema_estado verificar "$JANGADA_ESTADO" "$conf_usuario"; then
+  if ! tema_estado verificar "$JANGADA_ESTADO" "$JANGADA_CONFIG" "$conf_usuario"; then
     jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao preparar troca de tema"
     exit 1
   fi
@@ -576,8 +581,8 @@ if (( modo_proximo )); then
   if ! flock -n 9; then
     exit 0
   fi
-  if ! leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH")"; then
-    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao ler estado do tema"
+  if ! leitura="$(tema_estado proximo "$JANGADA_ESTADO" "$JANGADA_PATH" 9>&-)"; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao ler estado do tema" 9>&-
     exit 1
   fi
   {
@@ -588,28 +593,29 @@ if (( modo_proximo )); then
   rotulo="$(rotulo_tema "$proximo_tema")"
   # Fora de if/||/&& para manter set -e ativo dentro do subshell.
   set +e
-  ( set -euo pipefail; aplicar_paleta "$proximo_tema" "$papel_novo" )
+  ( set -euo pipefail; aplicar_paleta "$proximo_tema" "$papel_novo" ) 9>&-
   rc=$?
   set -e
   if (( rc != 0 )); then
-    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao aplicar $rotulo"
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao aplicar $rotulo" 9>&-
     exit "$rc"
   fi
   set +e
-  ( set -euo pipefail; salvar_papel_ciclo "$papel_novo" )
+  ( set -euo pipefail; salvar_papel_ciclo "$papel_novo" ) 9>&-
   rc=$?
   set -e
   if (( rc != 0 )); then
-    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao guardar papel de $rotulo"
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao guardar papel de $rotulo" 9>&-
     exit "$rc"
   fi
-  if ! tema_estado gravar "$JANGADA_ESTADO" proximo "$proximo_tema" "$tema_anterior" "$JANGADA_PAPEL"; then
-    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao registrar $rotulo"
+  if ! tema_estado gravar "$JANGADA_ESTADO" proximo "$proximo_tema" "$tema_anterior" "$JANGADA_PAPEL" 9>&-; then
+    jangada_notificar -s jangada-tema -u critical "Tema" "Falha ao registrar $rotulo" 9>&-
     exit 1
   fi
-  aplicar_papel "$papel_novo"
-  recarregar
-  jangada_notificar -s jangada-tema "Tema" "$rotulo"
+  # Fecha o descritor 9 nos filhos para nenhum processo residente reter a trava.
+  aplicar_papel "$papel_novo" 9>&-
+  recarregar 9>&-
+  jangada_notificar -s jangada-tema "Tema" "$rotulo" 9>&-
   info "tema $rotulo aplicado"
   info "SDDM: o dono precisa executar jangada-sddm aplicar"
   exit 0

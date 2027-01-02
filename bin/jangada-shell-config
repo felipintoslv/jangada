@@ -185,8 +185,9 @@ jangada_notificar() {
     esac
     shift 2
   done
+  [[ "${1:-}" == -- ]] && shift
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "$app" "${opcoes[@]}" "$1" "$2" 2>/dev/null || true
+    notify-send -a "$app" "${opcoes[@]}" -- "$1" "$2" 2>/dev/null || true
   fi
 }
 
