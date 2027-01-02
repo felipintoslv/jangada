@@ -569,6 +569,10 @@ class TestePerfil(unittest.TestCase):
             ('exp-padrao-menos-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA-{val_api}}}"\n', 1, val_api),
             ('exp-padrao-dois-pontos-igual', 'export MY_' + 'TOK' + f'EN=${{OUTRA:={val_api}}}\n', 1, val_api),
             ('exp-padrao-igual-aspas', 'export MY_' + 'TOK' + f'EN="${{OUTRA={val_api}}}"\n', 1, val_api),
+            ('exp-sozinha-dois-pontos-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, val_api),
+            ('exp-sozinha-dois-pontos-menos', 'echo "${' + 'DB_' + 'PASS:-' + val_api + '}"\n', 1, val_api),
+            ('caminho-com-token-conhecido', 'TOK' + 'EN_FILE=$HOME/' + f'{tok_gh}\n', 1, tok_gh[:10]),
+            ('var-sem-barra-sufixo', 'export MY_' + 'TOK' + f'EN="${{OUTRA}}{val_api}"\n', 1, val_api),
             ('auth-bearer', 'curl -H "Author' + 'ization: Bea' + f'rer {val_auth}"\n', 1, val_auth),
             ('auth-basic-min', 'author' + 'ization: ba' + f'sic {val_auth}\n', 1, val_auth),
             ('url-senha-cifrao', 'url = "https://' + f'user:{val_url}@exemplo.invalid"\n', 1, val_url),
@@ -596,6 +600,10 @@ class TestePerfil(unittest.TestCase):
             'export SEC' + 'RET_KEY=${MINHA_VAR:-$OUTRA_REF}\n'
             'export SEC' + 'RET_KEY="${MINHA_VAR:-${OUTRA_REF:-}}"\n'
             'export SEC' + 'RET_KEY=${MINHA_VAR-curto}\n'
+            'export API_' + 'KEY=${API_' + 'KEY:-${OUTRA_REF}}\n'
+            ': "${API_' + 'KEY:=${OUTRA_REF}}"\n'
+            'TOK' + 'EN_FILE=$HOME/.config/meu-app/x\n'
+            'TOK' + 'EN_FILE="${HOME}/.segredos/y"\n'
             'curl -H "Author' + 'ization: Bea' + 'rer $MEU_REF"\n'
             'curl -H "Author' + 'ization: Ba' + 'sic ${MEU_REF}"\n'
             'PWD=/caminho/qualquer/muito/longo\n'
@@ -609,7 +617,7 @@ class TestePerfil(unittest.TestCase):
         )
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
-        self.assertIn('alacritty.toml:19', r_ok.stderr)
+        self.assertIn('alacritty.toml:23', r_ok.stderr)
 
         # 7. Limite de 5 MiB em texto; 600 cópias ignoradas não contam no limite de 500 itens;
         # 501 arquivos válidos excedem o limite.
