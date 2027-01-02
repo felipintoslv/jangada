@@ -71,6 +71,7 @@ entrar aqui do mesmo jeito.
 | `~/GoogleDrive/Jangada-perfil` ou a pasta de `JANGADA_PERFIL_PASTA` | `jangada-perfil exportar` | uma subpasta nova por exportação, com as preferências e um manifesto; nunca altera nem apaga as anteriores |
 | `~/.local/share/jangada-core` e as pastas temporárias `~/.local/share/.jangada*.tmp-*` | `montar-maquina.sh` | clone do Core e do Shell em máquina nova, primeiro numa pasta temporária que o próprio script cria e apaga; clone existente só muda pelo atualizador |
 | `~/.zshrc` | `montar-maquina.sh` | arquivo vazio, só quando não existe, para a etapa 30 do instalador gravar o bloco do jangada |
+| `/usr/share/sddm/themes/jangada/theme.conf.user` | `jangada-tema` | cores e imagem do tema atual na tela de login, sem senha; só esse arquivo, e só depois que o `jangada-sddm aplicar` o deixou gravável pelo usuário |
 | `/etc/sddm.conf.d/zz-jangada.conf`, `/usr/share/sddm/themes/jangada`, `/usr/local/share/jangada` | `jangada-sddm` | tema e sessões da tela de login, só com o comando do usuário |
 
 Pacotes, serviços do systemd e o estado dos serviços (redes do
