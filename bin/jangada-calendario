@@ -518,10 +518,11 @@ def formatar_data_atualizacao(atualizado_em, fuso=None):
 
 
 def sanitizar_texto_evento(texto, limite=MAX_TITULO_CHARS):
-    """Remove ANSI/OSC/CSI, controles C0/DEL/C1 e controles bidirecionais Unicode."""
+    """Remove substitutos inválidos, ANSI/OSC/CSI, controles C0/DEL/C1 e controles bidirecionais."""
     if not isinstance(texto, str):
         return ""
-    limpo = _RE_ANSI.sub("", texto)
+    limpo = texto.encode("utf-8", "replace").decode("utf-8")
+    limpo = _RE_ANSI.sub("", limpo)
     limpo = limpo.replace("\r", " ").replace("\n", " ").replace("\t", " ")
     limpo = limpo.replace("\x85", " ").replace("\u2028", " ").replace("\u2029", " ")
     limpo = _RE_CONTROLES.sub("", limpo)
@@ -529,6 +530,26 @@ def sanitizar_texto_evento(texto, limite=MAX_TITULO_CHARS):
     if len(limpo) > limite:
         limpo = limpo[:limite].rstrip()
     return limpo
+
+
+def _texto_caminho_seguro(texto, limite=200, padrao="arquivo"):
+    """Remove caracteres substitutos e controles de nomes de arquivo antes de exibir ou serializar."""
+    if not isinstance(texto, str):
+        return padrao
+    limpo = sanitizar_texto_evento(texto, limite=limite)
+    return limpo or padrao
+
+
+def _formatar_data_arquivo(st, fuso_local):
+    """Formata st_mtime em hora local; devolve None quando a data não cabe no datetime."""
+    try:
+        dt = _para_fuso_local(
+            datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.timezone.utc),
+            fuso_local,
+        )
+        return dt.strftime("%d/%m/%Y %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return None
 
 
 def desdobrar_ics(dados):
@@ -642,7 +663,7 @@ def _parsear_linhas_ics_simples(
     incluir_hora=True,
     fuso=None,
 ):
-    """Parser simples da base para o subcomando importar (só DTSTART e SUMMARY, sem dateutil)."""
+    """Leitura do subcomando importar: lê só DTSTART e SUMMARY, sem expandir repetição nem usar dateutil."""
     lidos = []
     em_vevent = False
     subnivel = 0
@@ -694,7 +715,7 @@ def _parsear_linhas_ics_simples(
 
 
 def _parsear_duracao_ics(valor):
-    """Retorna timedelta (>= 0 e <= 366 dias), ou None se inválida ou acima do limite."""
+    """Retorna (dias_nominais, delta_exato), ou None se inválida ou acima de 366 dias."""
     val = valor.strip().upper()
     m = _RE_DURACAO.match(val)
     if not m:
@@ -705,20 +726,19 @@ def _parsear_duracao_ics(valor):
     if val.endswith("T"):
         return None
     if sinal == "-":
-        return datetime.timedelta(0)
+        return 0, datetime.timedelta(0)
     try:
-        total_seg = (
-            int(sem or 0) * 604800
-            + int(dias or 0) * 86400
-            + int(horas or 0) * 3600
+        dias_nominais = int(sem or 0) * 7 + int(dias or 0)
+        seg_exatos = (
+            int(horas or 0) * 3600
             + int(minutos or 0) * 60
             + int(segundos or 0)
         )
     except ValueError:
         return None
-    if total_seg > MAX_DURACAO_DIAS * 86400:
+    if dias_nominais * 86400 + seg_exatos > MAX_DURACAO_DIAS * 86400:
         return None
-    return datetime.timedelta(seconds=total_seg)
+    return dias_nominais, datetime.timedelta(seconds=seg_exatos)
 
 
 def _parsear_sequence(valor):
@@ -1049,7 +1069,7 @@ def _coletar_vevents_brutos(linhas, max_eventos=MAX_EVENTOS_ICS, recusar_excesso
 
 
 def _calcular_duracao_vevent(eh_dia_inteiro, dtstart_val, ev, fuso_local):
-    """Retorna timedelta (>= 0 e <= 366 dias), ou None se DTEND/DURATION for inválido."""
+    """Retorna (dias_nominais, delta_exato), ou None se DTEND/DURATION for inválido."""
     if ev["dtend"] is not None:
         parsed_end = _parsear_valor_data_hora(ev["dtend"][0], ev["dtend"][1], fuso_local)
         if parsed_end is None:
@@ -1059,10 +1079,10 @@ def _calcular_duracao_vevent(eh_dia_inteiro, dtstart_val, ev, fuso_local):
             end_date = end_val if end_dia_int else _para_fuso_local(end_val, fuso_local).date()
             delta_dias = (end_date - dtstart_val).days
             if delta_dias <= 0:
-                return datetime.timedelta(0)
+                return 0, datetime.timedelta(0)
             if delta_dias > MAX_DURACAO_DIAS:
                 return None
-            return datetime.timedelta(days=delta_dias)
+            return delta_dias, datetime.timedelta(0)
         if end_dia_int:
             end_dt = datetime.datetime(
                 end_val.year, end_val.month, end_val.day, 0, 0, 0, tzinfo=dtstart_val.tzinfo
@@ -1074,15 +1094,15 @@ def _calcular_duracao_vevent(eh_dia_inteiro, dtstart_val, ev, fuso_local):
         except (OverflowError, ValueError, OSError):
             return None
         if duracao <= datetime.timedelta(0):
-            return datetime.timedelta(0)
+            return 0, datetime.timedelta(0)
         if duracao > datetime.timedelta(days=MAX_DURACAO_DIAS):
             return None
-        return duracao
+        return 0, duracao
 
     if ev["duration"] is not None:
         return _parsear_duracao_ics(ev["duration"])
 
-    return datetime.timedelta(0)
+    return 0, datetime.timedelta(0)
 
 
 def _expandir_ocorrencia(
@@ -1093,14 +1113,20 @@ def _expandir_ocorrencia(
     incluir_hora,
     max_titulo,
     fuso_local,
+    sem_fuso_local=False,
 ):
     """Expande uma ocorrência (inclusive de vários dias) em pares (aaaa-mm-dd, titulo)."""
+    dias_nominais, delta_exato = duracao
     pares = []
     if eh_dia_inteiro:
         dia_ini = occ.date() if isinstance(occ, datetime.datetime) else occ
-        if duracao > datetime.timedelta(0):
+        if dias_nominais > 0 or delta_exato > datetime.timedelta(0):
             try:
-                fim_dt = datetime.datetime(dia_ini.year, dia_ini.month, dia_ini.day) + duracao
+                fim_dt = (
+                    datetime.datetime(dia_ini.year, dia_ini.month, dia_ini.day)
+                    + datetime.timedelta(days=dias_nominais)
+                    + delta_exato
+                )
             except OverflowError:
                 return []
             dia_fim = (fim_dt - datetime.timedelta(microseconds=1)).date()
@@ -1121,16 +1147,28 @@ def _expandir_ocorrencia(
     dia_ini = inicio_local.date()
     hora_str = inicio_local.strftime("%H:%M")
 
-    if duracao > datetime.timedelta(0):
+    if dias_nominais > 0 or delta_exato > datetime.timedelta(0):
         try:
-            fim_local = _para_fuso_local(
-                occ.astimezone(datetime.timezone.utc) + duracao, fuso_local
-            )
+            # Semanas e dias são nominais na hora local do evento; horas/minutos/segundos são exatos em UTC.
+            if dias_nominais > 0:
+                base_naive = occ.replace(tzinfo=None) + datetime.timedelta(days=dias_nominais)
+                base_apos_dias = (
+                    _em_fuso_local(base_naive, None)
+                    if sem_fuso_local
+                    else base_naive.replace(tzinfo=occ.tzinfo)
+                )
+            else:
+                base_apos_dias = occ
+            fim_utc = base_apos_dias.astimezone(datetime.timezone.utc) + delta_exato
+            fim_local = _para_fuso_local(fim_utc, fuso_local)
         except (OverflowError, ValueError, OSError):
             return []
-        dia_fim = (fim_local - datetime.timedelta(microseconds=1)).date()
-        if dia_fim < dia_ini:
+        if fim_utc <= occ.astimezone(datetime.timezone.utc):
             dia_fim = dia_ini
+        else:
+            dia_fim = (fim_local - datetime.timedelta(microseconds=1)).date()
+            if dia_fim < dia_ini:
+                dia_fim = dia_ini
     else:
         dia_fim = dia_ini
 
@@ -1313,6 +1351,11 @@ def _processar_um_vevent(
             raise ValueError("RDATE inválido")
         rdates_lista.extend(lista_rd)
 
+    sem_fuso_local = (
+        not eh_dia_inteiro
+        and fuso_local is None
+        and _dtstart_usa_fuso_local(ev["dtstart"][0], ev["dtstart"][1])
+    )
     ocorrencias = _gerar_ocorrencias_vevent(
         ev,
         eh_dia_inteiro,
@@ -1336,6 +1379,7 @@ def _processar_um_vevent(
                 incluir_hora,
                 max_titulo,
                 fuso_local,
+                sem_fuso_local=sem_fuso_local,
             )
         )
     return pares_ev
@@ -1504,7 +1548,7 @@ def obter_pasta_downloads():
 def encontrar_arquivo_agenda_mais_novo(pasta_downloads=None):
     """Retorna o caminho do arquivo regular mais novo entre *.ical*.zip e *.ics na pasta."""
     pasta = pasta_downloads if pasta_downloads is not None else obter_pasta_downloads()
-    pasta_segura = sanitizar_texto_evento(pasta, limite=200) or "Downloads"
+    pasta_segura = _texto_caminho_seguro(pasta, limite=200, padrao="Downloads")
     if not os.path.isdir(pasta):
         raise ErroAgenda(
             f"pasta de downloads não encontrada: {pasta_segura}. A agenda anterior foi mantida."
@@ -1858,7 +1902,7 @@ def _expandir_arquivo_agenda_com_prazo(
         )
 
     cab = {
-        "nome_arquivo": nome_arquivo,
+        "nome_arquivo": _texto_caminho_seguro(nome_arquivo, limite=200),
         "hoje": hoje_ref.isoformat(),
         "fuso": _serializar_fuso(fuso),
         "max_entrada": max_entrada,
@@ -1871,7 +1915,7 @@ def _expandir_arquivo_agenda_com_prazo(
     }
     try:
         with tempfile.TemporaryFile() as arq_dados:
-            arq_dados.write(json.dumps(cab, ensure_ascii=False).encode("utf-8") + b"\n")
+            arq_dados.write(json.dumps(cab, ensure_ascii=True).encode("ascii") + b"\n")
             arq_dados.write(bruto)
             arq_dados.flush()
             arq_dados.seek(0)
@@ -1896,7 +1940,7 @@ def _expandir_arquivo_agenda_com_prazo(
             except BaseException:
                 _encerrar_grupo_filho(proc)
                 raise
-    except OSError as e:
+    except (OSError, ValueError, OverflowError) as e:
         raise ErroAgenda(_garantir_aviso_mantida(f"falha ao iniciar a leitura da agenda: {e}")) from None
 
     if proc.returncode != 0 or not stdout:
@@ -1936,15 +1980,11 @@ def atualizar_agenda(
     hoje_ref = _hoje_referencia(hoje, fuso_local)
 
     alvo = os.path.expanduser(caminho) if caminho else encontrar_arquivo_agenda_mais_novo(pasta_downloads)
-    alvo_seguro = sanitizar_texto_evento(alvo, limite=200) or "arquivo"
-    nome_exibicao = sanitizar_texto_evento(os.path.basename(alvo), limite=120) or "arquivo"
+    alvo_seguro = _texto_caminho_seguro(alvo, limite=200)
+    nome_exibicao = _texto_caminho_seguro(os.path.basename(alvo), limite=120)
     data_arq_str = None
-    with contextlib.suppress(OSError, OverflowError, ValueError):
-        st_l = os.lstat(alvo)
-        data_arq_str = _para_fuso_local(
-            datetime.datetime.fromtimestamp(st_l.st_mtime, tz=datetime.timezone.utc),
-            fuso_local,
-        ).strftime("%d/%m/%Y %H:%M")
+    with contextlib.suppress(OSError):
+        data_arq_str = _formatar_data_arquivo(os.lstat(alvo), fuso_local)
 
     try:
         bruto, st = _ler_bytes_seguro(alvo, max_entrada)
@@ -1963,11 +2003,12 @@ def atualizar_agenda(
             motivo = f"não consegui ler o arquivo {alvo_seguro}: {e.strerror or e}."
         raise ErroAgenda(_erro_com_arquivo(motivo, nome_exibicao, data_arq_str)) from None
 
-    data_arq_dt = _para_fuso_local(
-        datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.timezone.utc),
-        fuso_local,
+    data_arq_str = _formatar_data_arquivo(st, fuso_local)
+    cabecalho_arquivo = (
+        f"Arquivo usado: {nome_exibicao} ({data_arq_str})."
+        if data_arq_str
+        else f"Arquivo usado: {nome_exibicao}."
     )
-    data_arq_str = data_arq_dt.strftime("%d/%m/%Y %H:%M")
     sha256_atual = hashlib.sha256(bruto).hexdigest()
 
     try:
@@ -1977,7 +2018,7 @@ def atualizar_agenda(
                 agenda_atual = _carregar_agenda_travado(avisar_ilegivel=False)
             if agenda_atual.get("sha256") and agenda_atual["sha256"] == sha256_atual:
                 msg = (
-                    f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
+                    f"{cabecalho_arquivo}\n"
                     "A agenda já está atualizada com este mesmo arquivo; "
                     "talvez falte baixar a agenda de novo."
                 )
@@ -1994,7 +2035,7 @@ def atualizar_agenda(
                 }
 
         eventos_ordenados, total_eventos_lidos, total_ignorados = _expandir_arquivo_agenda_com_prazo(
-            os.path.basename(alvo),
+            nome_exibicao,
             bruto,
             hoje_ref,
             fuso,
@@ -2026,11 +2067,11 @@ def atualizar_agenda(
         salvar_agenda(eventos_ordenados, atualizado_em=atualizado_em, sha256=sha256_atual)
     except ErroAgenda as e:
         raise ErroAgenda(_erro_com_arquivo(e, nome_exibicao, data_arq_str)) from None
-    except (ErroEventos, OSError) as e:
+    except (ErroEventos, OSError, ValueError, OverflowError) as e:
         raise ErroAgenda(_erro_com_arquivo(e, nome_exibicao, data_arq_str)) from None
 
     msg = (
-        f"Arquivo usado: {nome_exibicao} ({data_arq_str}).\n"
+        f"{cabecalho_arquivo}\n"
         f"{total_eventos_lidos} evento(s) lido(s), "
         f"{registros_futuros} registro(s) de hoje em diante, "
         f"{total_ignorados} de fora."
@@ -2164,7 +2205,7 @@ def cli_importar(args):
             print(f"jangada-calendario: não consegui ler o arquivo: {e.strerror or e}", file=sys.stderr)
         sys.exit(1)
 
-    # Lê e analisa o .ics antes, fora da trava, mantendo o comportamento simples da base.
+    # O importar lê só DTSTART e SUMMARY fora da trava, sem expandir repetição e sem depender da dateutil.
     lidos = _parsear_linhas_ics_simples(desdobrar_ics(bruto), incluir_hora=False)
 
     adicionados = 0

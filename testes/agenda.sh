@@ -682,6 +682,48 @@ assert "Feriado" in mapa_exc.get("2027-01-04", []), mapa_exc
 assert "Feriado" not in mapa_exc.get("2027-01-05", []), mapa_exc
 assert "Feriado" in mapa_exc.get("2027-01-06", []), mapa_exc
 
+# Duração nominal (dias/semanas na hora local do evento) vs exata (horas em UTC)
+# nos dias de 23 horas (2027-03-14) e de 25 horas (2027-11-07) em America/New_York.
+ics_dur_dst = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VEVENT\r\nUID:ny23-p1d\r\n"
+    "DTSTART;TZID=America/New_York:20270314T000000\r\n"
+    "DURATION:P1D\r\nSUMMARY:Dia 23h\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny23-pt24h\r\n"
+    "DTSTART;TZID=America/New_York:20270314T000000\r\n"
+    "DURATION:PT24H\r\nSUMMARY:Exato 24h\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny25-p1d\r\n"
+    "DTSTART;TZID=America/New_York:20271107T000000\r\n"
+    "DURATION:P1D\r\nSUMMARY:Dia 25h\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny25-p1d-meia\r\n"
+    "DTSTART;TZID=America/New_York:20271107T003000\r\n"
+    "DURATION:P1D\r\nSUMMARY:Dia 25h meia\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny25-p1dt1h\r\n"
+    "DTSTART;TZID=America/New_York:20271107T000000\r\n"
+    "DURATION:P1DT1H\r\nSUMMARY:Dia 25h mais 1h\r\nEND:VEVENT\r\n"
+    "BEGIN:VEVENT\r\nUID:ny25-pt25h\r\n"
+    "DTSTART;TZID=America/New_York:20271107T000000\r\n"
+    "DURATION:PT25H\r\nSUMMARY:Exato 25h\r\nEND:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+pares_dd, _, _ = cal._processar_calendario_linhas(
+    cal.desdobrar_ics(ics_dur_dst), hoje=HOJE, fuso="America/New_York", recusar_excesso=True
+)
+mapa_dd = {}
+for d, t in pares_dd:
+    mapa_dd.setdefault(d, []).append(t)
+assert "00:00 Dia 23h" in mapa_dd.get("2027-03-14", []) and "Dia 23h" not in mapa_dd.get("2027-03-15", []), mapa_dd
+assert "00:00 Exato 24h" in mapa_dd.get("2027-03-14", []) and "Exato 24h" in mapa_dd.get("2027-03-15", []), mapa_dd
+assert "00:00 Dia 25h" in mapa_dd.get("2027-11-07", []) and "Dia 25h" not in mapa_dd.get("2027-11-08", []), mapa_dd
+assert "00:30 Dia 25h meia" in mapa_dd.get("2027-11-07", []) and "Dia 25h meia" in mapa_dd.get("2027-11-08", []), mapa_dd
+assert "00:00 Dia 25h mais 1h" in mapa_dd.get("2027-11-07", []) and "Dia 25h mais 1h" in mapa_dd.get("2027-11-08", []), mapa_dd
+assert "00:00 Exato 25h" in mapa_dd.get("2027-11-07", []) and "Exato 25h" not in mapa_dd.get("2027-11-08", []), mapa_dd
+
+# Data de arquivo além do ano 9999 não gera traceback.
+class _StExtremo:
+    st_mtime = 1e18
+assert cal._formatar_data_arquivo(_StExtremo(), cal._resolver_fuso(FUSO)) is None
+
 # Números anômalos (dígito sobrescrito ² e >4300 dígitos em SEQUENCE e DURATION)
 # nunca derrubam a agenda.
 ics_nums = (
@@ -1033,6 +1075,28 @@ conferir "CLI jangada-agenda com falha sem argumento informa nome e data do arqu
     bash -c 'test "$1" -eq 1 && grep -q "convite_cancelado.ics" "$2" && grep -q "02/01/2027 15:45" "$2" && grep -q "mantida" "$2"' _ \
     "$rc" "$tmp/cli_falha_auto.err"
 rm -f "$casa_cli/Downloads/convite_cancelado.ics"
+
+# Nome de arquivo fora de UTF-8 (Latin-1, ex.: reuni\xe3o.ics) sem argumento: sai com 0 na 1a vez e na repetição, sem Traceback.
+casa_latin1="$tmp/casa_latin1"
+mkdir -p "$casa_latin1/Downloads" "$casa_latin1/.config/jangada" "$casa_latin1/.local/state/jangada"
+printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' >"$casa_latin1/.config/user-dirs.dirs"
+python3 -I - "$casa_latin1/Downloads" <<'PY'
+import os, sys
+caminho = os.path.join(os.fsencode(sys.argv[1]), b"reuni\xe3o.ics")
+with open(caminho, "wb") as f:
+    f.write(
+        b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+        b"DTSTART;VALUE=DATE:20270615\r\nSUMMARY:Latin1 ok\r\n"
+        b"END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+PY
+env HOME="$casa_latin1" XDG_CONFIG_HOME="$casa_latin1/.config" XDG_STATE_HOME="$casa_latin1/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/l1_1.out" 2>"$tmp/l1_1.err"; rc1=$?
+env HOME="$casa_latin1" XDG_CONFIG_HOME="$casa_latin1/.config" XDG_STATE_HOME="$casa_latin1/.local/state" \
+    TZ="America/Sao_Paulo" "$repo/bin/jangada-agenda" >"$tmp/l1_2.out" 2>"$tmp/l1_2.err"; rc2=$?
+conferir "CLI jangada-agenda com nome não UTF-8 sai com 0 na 1a vez e na repetição, sem Traceback" \
+    bash -c 'test "$1" -eq 0 && test "$2" -eq 0 && ! grep -q "Traceback" "$3" "$4" "$5" "$6" && grep -q "mesmo arquivo" "$5"' _ \
+    "$rc1" "$rc2" "$tmp/l1_1.out" "$tmp/l1_1.err" "$tmp/l1_2.out" "$tmp/l1_2.err"
 
 ln -s "$casa_cli/Downloads/export.ics" "$casa_cli/Downloads/atalho.ics"
 env HOME="$casa_cli" XDG_CONFIG_HOME="$casa_cli/.config" XDG_STATE_HOME="$casa_cli/.local/state" \
