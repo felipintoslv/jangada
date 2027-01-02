@@ -82,6 +82,8 @@ CHAVES_MAQUINA_EXATAS = frozenset({
     'JANGADA_PROJETOS',
     'JANGADA_REPO',
     'JANGADA_WORKTREES',
+    'JANGADA_PAPEL_BLOQUEIO',
+    'JANGADA_PERFIL_PASTA',
 })
 
 NOMES_PROIBIDOS = frozenset({
@@ -158,13 +160,20 @@ RE_TOKENS_CONHECIDOS = (
     re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'),
 )
 RE_URL_SENHA = re.compile(r'://[^/:@\s]+:([^/@\s]{8,})@')
-RE_ATRIB_SEGREDO = re.compile(
-    r'''(?:^|[\s,{;(])(?:export\s+|local\s+)?["']?([A-Za-z0-9_.-]*(?:senha|password|token|secret|api[_-]?key)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*''',
+RE_AUTH_HEADER = re.compile(
+    r'''\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+''',
     re.IGNORECASE,
 )
-RE_REF_VAR = re.compile(
-    r'^(?:\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]+\}|\([^)]+\))|`[^`]+`)$'
+RE_ATRIB_GENERICA = re.compile(
+    r'''(?:^|[\s,{;(])(?:export\s+|local\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
 )
+RE_NOME_SEGREDO_SUB = re.compile(
+    r'(?:senha|password|token|secret|api[_-]?key|apikey)',
+    re.IGNORECASE,
+)
+RE_VAR_SIMPLES = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$')
+RE_CMD_SUBST = re.compile(r'^(?:\$\([^)]+\)|`[^`]+`)$')
+RE_EXP_PADRAO = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-=])(.*)\}$')
 RE_CHAMADA_FUNC = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*\(')
 
 MARCA_ZSH_INI = '# >>> jangada >>>'
@@ -415,6 +424,20 @@ def ler_arquivo_unico(caminho: Path, limite: int) -> tuple[bytes, os.stat_result
         os.close(fd)
 
 
+def extrair_bloco_delimitado(texto: str, abre: str, fecha: str) -> str:
+    nivel = 0
+    for i in range(1, len(texto)):
+        ch = texto[i]
+        if ch == abre:
+            nivel += 1
+        elif ch == fecha:
+            nivel -= 1
+            if nivel == 0:
+                return texto[: i + 1]
+    m = re.match(r'^([^\s;,\]#]+)', texto)
+    return m.group(1) if m else texto
+
+
 def extrair_valor_atribuicao(bruto: str) -> tuple[str, bool]:
     texto = bruto.strip()
     if not texto:
@@ -434,10 +457,63 @@ def extrair_valor_atribuicao(bruto: str) -> tuple[str, bool]:
             chars.append(ch)
             i += 1
         return ''.join(chars), True
+    if texto.startswith('${'):
+        return extrair_bloco_delimitado(texto, '{', '}'), False
+    if texto.startswith('$('):
+        return extrair_bloco_delimitado(texto, '(', ')'), False
     m = re.match(r'^([^\s;,}\]#)]+)', texto)
     if not m:
         return '', False
     return m.group(1), False
+
+
+def eh_nome_segredo(nome: str) -> bool:
+    baixo = nome.lower()
+    if baixo in ('pwd', 'oldpwd'):
+        return False
+    if RE_NOME_SEGREDO_SUB.search(nome):
+        return True
+    partes = [p for p in re.split(r'[_.-]+', baixo) if p]
+    if 'passwd' in partes or 'pass' in partes:
+        return True
+    if 'pwd' in partes and len(partes) >= 2:
+        return True
+    return False
+
+
+def eh_referencia_segura(valor: str, *, exigir_minimo_8: bool = True, profundidade: int = 0) -> bool:
+    if profundidade > 6:
+        return False
+    v = valor.strip()
+    if not v:
+        return True
+    if RE_VAR_SIMPLES.match(v) or RE_CMD_SUBST.match(v):
+        return True
+    m_exp = RE_EXP_PADRAO.match(v)
+    if m_exp:
+        padrao = m_exp.group(2).strip()
+        if len(padrao) >= 2 and padrao[0] == padrao[-1] and padrao[0] in ('"', "'"):
+            padrao = padrao[1:-1]
+        if not padrao:
+            return True
+        if exigir_minimo_8 and len(padrao) < 8:
+            return True
+        return eh_referencia_segura(
+            padrao, exigir_minimo_8=exigir_minimo_8, profundidade=profundidade + 1
+        )
+    return False
+
+
+def extrair_valor_auth(bruto: str) -> str:
+    texto = bruto.strip()
+    if not texto:
+        return ''
+    if texto.startswith('${'):
+        return extrair_bloco_delimitado(texto, '{', '}')
+    if texto.startswith('$('):
+        return extrair_bloco_delimitado(texto, '(', ')')
+    m = re.match(r'''^([^\s"',;}\]#)]+)''', texto)
+    return m.group(1) if m else ''
 
 
 def detectar_segredo(texto: str) -> tuple[int, str] | None:
@@ -452,24 +528,29 @@ def detectar_segredo(texto: str) -> tuple[int, str] | None:
                 return num, 'token conhecido'
         for m_url in RE_URL_SENHA.finditer(linha):
             senha_url = m_url.group(1)
-            if not RE_REF_VAR.match(senha_url):
+            if not eh_referencia_segura(senha_url):
                 return num, 'senha em endereço'
+        for m_auth in RE_AUTH_HEADER.finditer(linha):
+            val_auth = extrair_valor_auth(linha[m_auth.end() :])
+            if val_auth and not eh_referencia_segura(val_auth, exigir_minimo_8=False):
+                return num, 'cabeçalho de autorização'
         if limpa.startswith(('#', '//', '--', ';', '/*', '*')):
             continue
-        for m in RE_ATRIB_SEGREDO.finditer(linha):
+        for m in RE_ATRIB_GENERICA.finditer(linha):
+            nome = m.group(1)
+            if not eh_nome_segredo(nome):
+                continue
             resto = linha[m.end() :].strip()
             if not resto:
                 continue
             if not resto[0] in ('"', "'") and RE_CHAMADA_FUNC.match(resto):
                 continue
             valor, com_aspas = extrair_valor_atribuicao(resto)
+            if eh_referencia_segura(valor):
+                continue
             if len(valor) < 8:
                 continue
-            if RE_REF_VAR.match(valor):
-                continue
             if not com_aspas and valor.lower() in ('true', 'false', 'null', 'none', 'nil'):
-                continue
-            if not com_aspas and (valor.startswith('$') or '${' in valor or '$(' in valor):
                 continue
             return num, 'atribuição com possível segredo'
     return None
@@ -799,42 +880,61 @@ def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: boo
         os.mkdir(pasta_perfil, 0o700)
 
     subpasta = criar_subpasta_exportacao(pasta_perfil)
-    for item in itens:
-        destino = subpasta / item.rel_perfil
-        destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        gravar_bytes_atomico(destino, item.conteudo, 0o600)
+    try:
+        for item in itens:
+            destino = subpasta / item.rel_perfil
+            destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            gravar_bytes_atomico(destino, item.conteudo, 0o600)
 
-    if papel_exp is not None:
-        destino_papel = subpasta / papel_exp.rel_perfil
-        destino_papel.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        gravar_bytes_atomico(destino_papel, papel_exp.conteudo, 0o600)
+        if papel_exp is not None:
+            destino_papel = subpasta / papel_exp.rel_perfil
+            destino_papel.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            gravar_bytes_atomico(destino_papel, papel_exp.conteudo, 0o600)
 
-    manifesto = {
-        'versao': 1,
-        'criado_em': datetime.now().isoformat(timespec='seconds'),
-        'marcador_home': MARCADOR_HOME,
-        'arquivos': [
-            {
-                'caminho': item.rel_perfil,
-                'sha256': item.sha256,
-                'tamanho': len(item.conteudo),
-            }
-            for item in itens
-        ],
-        'papel': (
-            {
-                'caminho': papel_exp.rel_perfil,
-                'nome': papel_exp.nome,
-                'origem': papel_exp.origem_marcada,
-                'sha256': papel_exp.sha256,
-                'tamanho': len(papel_exp.conteudo),
-            }
-            if papel_exp is not None
-            else None
-        ),
-    }
-    dados_manifesto = (json.dumps(manifesto, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-    gravar_bytes_atomico(subpasta / 'manifesto.json', dados_manifesto, 0o600)
+        manifesto = {
+            'versao': 1,
+            'criado_em': datetime.now().isoformat(timespec='seconds'),
+            'marcador_home': MARCADOR_HOME,
+            'arquivos': [
+                {
+                    'caminho': item.rel_perfil,
+                    'sha256': item.sha256,
+                    'tamanho': len(item.conteudo),
+                }
+                for item in itens
+            ],
+            'papel': (
+                {
+                    'caminho': papel_exp.rel_perfil,
+                    'nome': papel_exp.nome,
+                    'origem': papel_exp.origem_marcada,
+                    'sha256': papel_exp.sha256,
+                    'tamanho': len(papel_exp.conteudo),
+                }
+                if papel_exp is not None
+                else None
+            ),
+        }
+        dados_manifesto = (json.dumps(manifesto, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        gravar_bytes_atomico(subpasta / 'manifesto.json', dados_manifesto, 0o600)
+    except KeyboardInterrupt:
+        print(
+            f'\nERRO exportação interrompida; subpasta incompleta em {limpar_nome(str(subpasta))}; '
+            'as exportações anteriores não mudaram',
+            file=sys.stderr,
+        )
+        return 130
+    except BaseException as exc:
+        print(
+            f'ERRO falha durante a exportação: {limpar_nome(str(exc))}',
+            file=sys.stderr,
+        )
+        print(
+            f'ERRO subpasta incompleta em {limpar_nome(str(subpasta))}; '
+            'as exportações anteriores não mudaram',
+            file=sys.stderr,
+        )
+        return 1
 
     total = contar_perfis_completos(pasta_perfil)
     info(f'perfil exportado em {limpar_nome(str(subpasta))}')
@@ -1059,49 +1159,66 @@ def avisar_arquivos_extras(subpasta: Path, esperados: set[str]) -> None:
                     aviso(f'arquivo fora do manifesto ignorado: {limpar_nome(rel)}')
 
 
-def extrair_bloco_jangada_zshrc(texto: str) -> tuple[str | None, list[str]]:
+def decodificar_utf8_local(caminho: Path, dados: bytes) -> str:
+    try:
+        return dados.decode('utf-8', errors='strict')
+    except UnicodeDecodeError:
+        raise ErroPerfil(
+            f'arquivo local não está em UTF-8: {limpar_nome(str(caminho))}'
+        ) from None
+
+
+def localizar_bloco_jangada_zshrc(texto: str, origem: str) -> tuple[int | None, int | None, list[str]]:
     linhas = dividir_linhas_n(texto)
     ini = None
     fim = None
     for idx, linha in enumerate(linhas):
-        if ini is None and linha == MARCA_ZSH_INI:
+        if linha == MARCA_ZSH_INI:
+            if ini is not None:
+                raise ErroPerfil(
+                    f'bloco {MARCA_ZSH_INI} repetido em {limpar_nome(origem)}'
+                )
             ini = idx
-        elif ini is not None and linha == MARCA_ZSH_FIM:
+        elif linha == MARCA_ZSH_FIM:
+            if ini is None:
+                raise ErroPerfil(
+                    f'marca {MARCA_ZSH_FIM} sem início {MARCA_ZSH_INI} em {limpar_nome(origem)}'
+                )
+            if fim is not None:
+                raise ErroPerfil(
+                    f'marca {MARCA_ZSH_FIM} repetida em {limpar_nome(origem)}'
+                )
             fim = idx
-            break
-    if ini is None or fim is None:
-        return None, linhas
-    bloco = '\n'.join(linhas[ini : fim + 1])
-    restante = linhas[:ini] + linhas[fim + 1 :]
-    return bloco, restante
+    if ini is not None and fim is None:
+        raise ErroPerfil(
+            f'bloco {MARCA_ZSH_INI} sem marca de fim {MARCA_ZSH_FIM} em {limpar_nome(origem)}'
+        )
+    return ini, fim, linhas
 
 
-def mesclar_zshrc(texto_perfil: str, texto_local: str | None) -> str:
-    bloco_local = None
+def mesclar_zshrc(
+    texto_perfil: str, texto_local: str | None, *, caminho_local: Path | None = None
+) -> str:
+    bloco_local: list[str] | None = None
     if texto_local is not None:
-        bloco_local, _ = extrair_bloco_jangada_zshrc(texto_local)
+        origem_local = str(caminho_local) if caminho_local is not None else '~/.zshrc local'
+        ini_l, fim_l, linhas_l = localizar_bloco_jangada_zshrc(texto_local, origem_local)
+        if ini_l is not None and fim_l is not None:
+            bloco_local = linhas_l[ini_l : fim_l + 1]
 
-    linhas_p = dividir_linhas_n(texto_perfil)
-    ini = None
-    fim = None
-    for idx, linha in enumerate(linhas_p):
-        if ini is None and linha == MARCA_ZSH_INI:
-            ini = idx
-        elif ini is not None and linha == MARCA_ZSH_FIM:
-            fim = idx
-            break
+    ini_p, fim_p, linhas_p = localizar_bloco_jangada_zshrc(texto_perfil, 'home/.zshrc do perfil')
 
-    if ini is not None and fim is not None:
+    if ini_p is not None and fim_p is not None:
         if bloco_local is not None:
-            saida = linhas_p[:ini] + dividir_linhas_n(bloco_local) + linhas_p[fim + 1 :]
+            saida = linhas_p[:ini_p] + bloco_local + linhas_p[fim_p + 1 :]
         else:
-            saida = linhas_p[:ini] + linhas_p[fim + 1 :]
+            saida = linhas_p[:ini_p] + linhas_p[fim_p + 1 :]
     else:
         saida = list(linhas_p)
         if bloco_local is not None:
             if saida and saida[-1] != '':
                 saida.append('')
-            saida.extend(dividir_linhas_n(bloco_local))
+            saida.extend(bloco_local)
 
     if not saida:
         return ''
@@ -1139,9 +1256,14 @@ def mesclar_jangada_conf(
             saida.append(linha)
             continue
         chave, valor_perfil = m.group(1), m.group(2)
-        if chave == 'JANGADA_PAPEL' and novo_papel is not None:
-            saida.append(f'JANGADA_PAPEL={novo_papel}')
+        if chave == 'JANGADA_PAPEL':
             papel_emitido = True
+            if novo_papel is not None:
+                saida.append(f'JANGADA_PAPEL={novo_papel}')
+            elif 'JANGADA_PAPEL' in chaves_locais:
+                saida.append(chaves_locais['JANGADA_PAPEL'][1])
+            else:
+                saida.append('JANGADA_PAPEL=')
             continue
         if eh_chave_maquina(chave):
             vistas_maquina.add(chave)
@@ -1168,8 +1290,13 @@ def mesclar_jangada_conf(
                     f'{chave}: local={limpar_nome(valor_local)} | perfil=(ausente)'
                 )
 
-    if novo_papel is not None and not papel_emitido:
-        saida.append(f'JANGADA_PAPEL={novo_papel}')
+    if not papel_emitido:
+        if novo_papel is not None:
+            saida.append(f'JANGADA_PAPEL={novo_papel}')
+        elif 'JANGADA_PAPEL' in chaves_locais:
+            saida.append(chaves_locais['JANGADA_PAPEL'][1])
+        else:
+            saida.append('JANGADA_PAPEL=')
 
     return ('\n'.join(saida) + '\n') if saida else '', diferencas
 
@@ -1377,7 +1504,7 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
         if rel_str == 'config/jangada/jangada.conf':
             tem_jangada_conf = True
             local_txt = (
-                estado_antes.conteudo.decode('utf-8', errors='replace')
+                decodificar_utf8_local(destino, estado_antes.conteudo)
                 if estado_antes.existe and estado_antes.conteudo is not None
                 else None
             )
@@ -1386,11 +1513,11 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
             )
         elif rel_str == 'home/.zshrc':
             local_txt = (
-                estado_antes.conteudo.decode('utf-8', errors='replace')
+                decodificar_utf8_local(destino, estado_antes.conteudo)
                 if estado_antes.existe and estado_antes.conteudo is not None
                 else None
             )
-            texto_proc = mesclar_zshrc(texto_proc, local_txt)
+            texto_proc = mesclar_zshrc(texto_proc, local_txt, caminho_local=destino)
 
         bytes_finais = texto_proc.encode('utf-8')
         modo_alvo = estado_antes.modo if estado_antes.existe and estado_antes.modo is not None else modo_novo
@@ -1443,7 +1570,7 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
             estado_conf = ler_estado_destino(amb.jangada_config, conf_dest)
             conferir_permissao_escrita_destino(conf_dest)
             local_txt = (
-                estado_conf.conteudo.decode('utf-8', errors='replace')
+                decodificar_utf8_local(conf_dest, estado_conf.conteudo)
                 if estado_conf.existe and estado_conf.conteudo is not None
                 else ''
             )
@@ -1508,9 +1635,8 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
         sys.stdout.flush()
         resposta = sys.stdin.readline()
     except KeyboardInterrupt:
-        print()
-        aviso('importação cancelada; nada alterado')
-        return 0
+        print('\njangada-perfil: interrompido pelo usuário; nada alterado', file=sys.stderr)
+        return 130
 
     if resposta.strip().lower() not in ('s', 'sim'):
         info('importação cancelada; nada alterado')
@@ -1522,12 +1648,41 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
 
     # Todas as cópias de segurança precedem a primeira escrita.
     copias: list[tuple[Path, str]] = []
-    for item in mudancas:
-        if item.estado_antes.existe:
-            caminho_bak = criar_copia_seguranca(amb.jangada_path, item.destino)
-            copias.append((item.destino, caminho_bak))
-            if caminho_bak:
-                info(f'cópia de segurança: {limpar_nome(caminho_bak)}')
+    try:
+        for item in mudancas:
+            if item.estado_antes.existe:
+                caminho_bak = criar_copia_seguranca(amb.jangada_path, item.destino)
+                copias.append((item.destino, caminho_bak))
+                if caminho_bak:
+                    info(f'cópia de segurança: {limpar_nome(caminho_bak)}')
+    except KeyboardInterrupt:
+        print(
+            '\nERRO importação interrompida durante as cópias de segurança; '
+            'nenhum destino foi alterado',
+            file=sys.stderr,
+        )
+        if copias:
+            print('ERRO cópias de segurança já feitas:', file=sys.stderr)
+            for orig, bak in copias:
+                print(
+                    f'   {limpar_nome(str(orig))} -> {limpar_nome(bak or "(sem caminho)")}',
+                    file=sys.stderr,
+                )
+        return 130
+    except BaseException as exc:
+        print(
+            f'ERRO falha durante as cópias de segurança: {limpar_nome(str(exc))}',
+            file=sys.stderr,
+        )
+        print('ERRO nenhum destino foi alterado', file=sys.stderr)
+        if copias:
+            print('ERRO cópias de segurança já feitas:', file=sys.stderr)
+            for orig, bak in copias:
+                print(
+                    f'   {limpar_nome(str(orig))} -> {limpar_nome(bak or "(sem caminho)")}',
+                    file=sys.stderr,
+                )
+        return 1
 
     # Garante que nenhum destino mudou durante a etapa de cópias.
     for item in mudancas:
@@ -1541,6 +1696,22 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
             revalidar_destino_inalterado(item)
             gravar_bytes_atomico(item.destino, item.conteudo_final, item.modo_alvo)
             alterados.append(item.destino)
+    except KeyboardInterrupt:
+        print('\nERRO importação interrompida durante a publicação', file=sys.stderr)
+        if alterados:
+            print('ERRO arquivos já alterados antes da interrupção:', file=sys.stderr)
+            for caminho in alterados:
+                print(f'   {limpar_nome(str(caminho))}', file=sys.stderr)
+        else:
+            print('ERRO nenhum arquivo de destino chegou a ser alterado', file=sys.stderr)
+        if copias:
+            print('ERRO cópias de segurança criadas:', file=sys.stderr)
+            for orig, bak in copias:
+                print(
+                    f'   {limpar_nome(str(orig))} -> {limpar_nome(bak or "(sem caminho)")}',
+                    file=sys.stderr,
+                )
+        return 130
     except BaseException as exc:
         print(
             f'ERRO falha durante a publicação: {limpar_nome(str(exc))}',
@@ -1632,10 +1803,22 @@ def main(argv: list[str]) -> int:
     return executar_importar(amb, pasta_perfil)
 
 
-if __name__ == '__main__':
+def executar_cli(argv: list[str]) -> int:
     try:
-        raise SystemExit(main(sys.argv[1:]))
+        return main(argv)
     except ErroPerfil as erro:
         print(f'jangada-perfil: {erro}', file=sys.stderr)
-        raise SystemExit(1)
+        return 1
+    except KeyboardInterrupt:
+        print('\njangada-perfil: interrompido pelo usuário', file=sys.stderr)
+        return 130
+    except OSError as erro:
+        detalhe = erro.strerror or str(erro)
+        alvo = f' ({limpar_nome(str(erro.filename))})' if erro.filename else ''
+        print(f'jangada-perfil: {limpar_nome(detalhe)}{alvo}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(executar_cli(sys.argv[1:]))
 PY
