@@ -1310,6 +1310,74 @@ conferir "migração com valor começando com : não expande \$HOME/ e preserva 
     grep -qxF 'JANGADA_ISOLAR_OCULTAR_EXTRA=:$HOME/.config/jangada/agenda.json:~/.config/jangada/eventos.json:~/.config/jangada/agenda.json' \
     "$c2g/.config/jangada/jangada.conf"
 
+# 4b2. Última linha completa sem quebra de linha final: acrescenta \n com cópia de segurança e migra;
+# segunda execução não cria novo .bak.
+c2nl="$tmp/mig_sem_quebra_final"
+mkdir -p "$c2nl/.config/jangada" "$c2nl/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json' \
+    >"$c2nl/.config/jangada/jangada.conf"
+printf '{"2027-02-05": ["Sem quebra"]}\n' >"$c2nl/.local/state/jangada/calendario-cache.json"
+touch -d '2027-01-01 13:00:00 -0300' "$c2nl/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c2nl" 0 >"$tmp/m2nl1.out" 2>"$tmp/m2nl1.err"; rc=$?
+baks_nl1="$(find "$c2nl/.config/jangada" -maxdepth 1 -name '*.bak' | wc -l)"
+conferir "migração sem quebra final grava quebra, cria .bak e migra cache" \
+    bash -c 'test "$1" -eq 0 && test "$2" -eq 1 && test "$(tail -c 1 "$3" | wc -l)" -eq 1 && grep -qxF "JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json" "$3" && test -f "$4" && test ! -e "$5"' _ \
+    "$rc" "$baks_nl1" "$c2nl/.config/jangada/jangada.conf" "$c2nl/.config/jangada/agenda.json" "$c2nl/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c2nl" 0 >"$tmp/m2nl2.out" 2>"$tmp/m2nl2.err"; rc=$?
+baks_nl2="$(find "$c2nl/.config/jangada" -maxdepth 1 -name '*.bak' | wc -l)"
+conferir "segunda execução após corrigir quebra final não cria outro .bak" \
+    test "$rc" -eq 0 -a "$baks_nl2" -eq "$baks_nl1"
+
+# 4b3. Falha ao criar jangada.conf (cp que sai com 1 e cp que grava metade e sai com 1):
+# não diz criado, avisa com código 0, não cria agenda.json e mantém cache.
+for modo_cp in falha_seca metade; do
+    ccp="$tmp/mig_cp_$modo_cp"
+    bincp="$tmp/bin_cp_$modo_cp"
+    mkdir -p "$ccp/.local/state/jangada" "$bincp"
+    printf '{"2027-02-06": ["Cache cp"]}\n' >"$ccp/.local/state/jangada/calendario-cache.json"
+    touch -d '2027-01-01 13:10:00 -0300' "$ccp/.local/state/jangada/calendario-cache.json"
+    if [ "$modo_cp" = falha_seca ]; then
+        printf '#!/bin/sh\nexit 1\n' >"$bincp/cp"
+    else
+        printf '#!/bin/sh\nhead -n 10 "$1" >"$2"\nexit 1\n' >"$bincp/cp"
+    fi
+    chmod +x "$bincp/cp"
+    env PATH="$bincp:$PATH" HOME="$ccp" XDG_CONFIG_HOME="$ccp/.config" XDG_STATE_HOME="$ccp/.local/state" \
+        JANGADA_PATH="$repo" JANGADA_SIMULAR=0 TZ="America/Sao_Paulo" \
+        bash "$mig" >"$tmp/m_cp_$modo_cp.out" 2>"$tmp/m_cp_$modo_cp.err"; rc=$?
+    conferir "migração com cp ($modo_cp) avisa (0), não diz criado, não cria agenda.json e mantém cache" \
+        bash -c 'test "$1" -eq 0 && test -s "$2" && ! grep -q "criado:" "$3" && test ! -e "$4" && test -f "$5"' _ \
+        "$rc" "$tmp/m_cp_$modo_cp.err" "$tmp/m_cp_$modo_cp.out" "$ccp/.config/jangada/agenda.json" "$ccp/.local/state/jangada/calendario-cache.json"
+done
+
+# 4b4. jangada.conf ilegível (chmod 000): avisa com 0, não cria agenda.json e mantém cache.
+if [ "$(id -u)" != 0 ]; then
+    cileg="$tmp/mig_conf_ilegivel"
+    mkdir -p "$cileg/.config/jangada" "$cileg/.local/state/jangada"
+    printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\n' \
+        >"$cileg/.config/jangada/jangada.conf"
+    chmod 000 "$cileg/.config/jangada/jangada.conf"
+    printf '{"2027-02-07": ["Cache ilegivel"]}\n' >"$cileg/.local/state/jangada/calendario-cache.json"
+    touch -d '2027-01-01 13:20:00 -0300' "$cileg/.local/state/jangada/calendario-cache.json"
+    rodar_mig "$cileg" 0 >"$tmp/m_ileg.out" 2>"$tmp/m_ileg.err"; rc=$?
+    chmod 600 "$cileg/.config/jangada/jangada.conf"
+    conferir "migração com jangada.conf ilegível avisa (0), não cria agenda.json e mantém cache" \
+        test "$rc" -eq 0 -a -s "$tmp/m_ileg.err" -a ! -e "$cileg/.config/jangada/agenda.json" -a -f "$cileg/.local/state/jangada/calendario-cache.json"
+fi
+
+# 4b5. Duas linhas ativas onde a última não oculta: avisa (0), não mexe, não cria agenda.json e mantém cache.
+c2ult="$tmp/mig_duas_ultima_nao_oculta"
+mkdir -p "$c2ult/.config/jangada" "$c2ult/.local/state/jangada"
+printf 'JANGADA_ISOLAR_OCULTAR_EXTRA=~/.config/jangada/agenda.json:~/.config/jangada/eventos.json\nJANGADA_ISOLAR_OCULTAR_EXTRA=~/outro\n' \
+    >"$c2ult/.config/jangada/jangada.conf"
+cp "$c2ult/.config/jangada/jangada.conf" "$tmp/orig_duas_ult"
+printf '{"2027-02-08": ["Cache duas"]}\n' >"$c2ult/.local/state/jangada/calendario-cache.json"
+touch -d '2027-01-01 13:30:00 -0300' "$c2ult/.local/state/jangada/calendario-cache.json"
+rodar_mig "$c2ult" 0 >"$tmp/m_duas_ult.out" 2>"$tmp/m_duas_ult.err"; rc=$?
+conferir "migração com duas linhas ativas (última sem ocultar) avisa (0), não altera conf, não cria agenda.json e mantém cache" \
+    bash -c 'test "$1" -eq 0 && test -s "$2" && cmp -s "$3" "$4" && test ! -e "$5" && test -f "$6"' _ \
+    "$rc" "$tmp/m_duas_ult.err" "$tmp/orig_duas_ult" "$c2ult/.config/jangada/jangada.conf" "$c2ult/.config/jangada/agenda.json" "$c2ult/.local/state/jangada/calendario-cache.json"
+
 # 4c. Duas linhas ativas ou valor entre aspas: avisa (código 0), não mexe e não roda (b).
 for caso in duas_linhas aspas; do
     cx="$tmp/mig_$caso"
