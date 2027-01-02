@@ -322,31 +322,33 @@ exec "$@"
                 self.assertEqual(estado['ultimo_nomeado'], slug)
         # Nenhuma chamada ao matugen usou modo image; todas foram modo json.
         chamadas_matugen = self.ler_jsonl('matugen.jsonl')
-        self.assertEqual(len(chamadas_matugen), 5)
+        self.assertEqual(len(chamadas_matugen), len(ORDEM) + 1)
         self.assertTrue(all('json' in c and 'image' not in c for c in chamadas_matugen))
         # Sem pastas temporárias sobrando.
         restantes = sorted(p.name for p in (self.estado / 'tema').iterdir())
         self.assertEqual(restantes, ['estado.json', 'troca.lock'])
 
     def test_argumento_proximo_vs_caminho_e_uso_invalido(self):
+        primeiro = ORDEM[0][0]
         arq = self.raiz / 'proximo'
         png(arq)
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ler_estado()['atual'], 'crepusculo')
+        self.assertEqual(self.ler_estado()['atual'], primeiro)
         # Com ./proximo é tratado como imagem.
         r = self.executar('./proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         chamadas = self.ler_jsonl('matugen.jsonl')
         self.assertEqual(chamadas[-1][:2], ['image', str(arq)])
         self.assertEqual(self.ler_estado()['atual'], '')
-        self.assertEqual(self.ler_estado()['ultimo_nomeado'], 'crepusculo')
+        self.assertEqual(self.ler_estado()['ultimo_nomeado'], primeiro)
         # Argumento extra em proximo falha.
         r = self.executar('proximo', 'extra')
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('uso: jangada-tema proximo', r.stderr)
 
     def test_papel_lembrado_por_tema_inclusive_via_imagem_e_sem_nome_inicial(self):
+        primeiro, segundo = ORDEM[0][0], ORDEM[1][0]
         # Sem tema nomeado no registro: escolher imagem não grava papel sob nenhum tema.
         foto_inicial = self.raiz / 'antes-de-tema.png'
         png(foto_inicial)
@@ -354,61 +356,64 @@ exec "$@"
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_estado(), {'versao': 1, 'atual': '', 'ultimo_nomeado': '', 'papeis': {}})
 
-        # Primeiro ciclo começa em crepusculo sem salvar foto_inicial em papeis.
+        # Primeiro ciclo começa pelo primeiro tema da tabela sem salvar foto_inicial em papeis.
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_estado(), {
-            'versao': 1, 'atual': 'crepusculo', 'ultimo_nomeado': 'crepusculo', 'papeis': {},
+            'versao': 1, 'atual': primeiro, 'ultimo_nomeado': primeiro, 'papeis': {},
         })
 
-        # Dono escolhe papel próprio via IMAGEM estando em crepusculo.
-        foto_crep = self.raiz / 'meu-crepusculo.png'
-        png(foto_crep)
-        r = self.executar(str(foto_crep))
+        # Dono escolhe papel próprio via IMAGEM estando no primeiro tema.
+        foto_primeiro = self.raiz / 'meu-primeiro.png'
+        png(foto_primeiro)
+        r = self.executar(str(foto_primeiro))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_estado()['atual'], '')
-        self.assertEqual(self.ler_estado()['ultimo_nomeado'], 'crepusculo')
-        self.assertEqual(self.papel_conf(), str(foto_crep))
+        self.assertEqual(self.ler_estado()['ultimo_nomeado'], primeiro)
+        self.assertEqual(self.papel_conf(), str(foto_primeiro))
 
-        # Próximo toque sai de crepusculo -> vai para turquesa e guarda foto_crep para crepusculo.
+        # Próximo toque sai do primeiro tema e guarda foto_primeiro para ele.
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         estado = self.ler_estado()
-        self.assertEqual(estado['atual'], 'turquesa')
-        self.assertEqual(estado['papeis'].get('crepusculo'), str(foto_crep))
+        self.assertEqual(estado['atual'], segundo)
+        self.assertEqual(estado['papeis'].get(primeiro), str(foto_primeiro))
 
-        # Completa a volta: lumon -> tokyo-night -> crepusculo.
-        for esperado in ('lumon', 'tokyo-night', 'crepusculo'):
+        # Completa a volta até retornar ao primeiro tema.
+        for esperado in [t[0] for t in ORDEM[2:]] + [primeiro]:
             r = self.executar('proximo')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(self.ler_estado()['atual'], esperado)
 
-        # Ao voltar a crepusculo, aplicou foto_crep na área de trabalho e o bloqueio do tema no hyprlock.
-        self.assertEqual(self.papel_conf(), str(foto_crep))
-        self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_crep), '-m', 'fill'])
+        # Ao voltar ao primeiro tema, aplicou foto_primeiro na área de trabalho e o bloqueio do tema no hyprlock.
+        self.assertEqual(self.papel_conf(), str(foto_primeiro))
+        self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_primeiro), '-m', 'fill'])
         self.assertIn(f'path = {self.repo / ORDEM[0][3]}',
                       (self.config / 'hyprlock/hyprlock.conf').read_text(encoding='utf-8'))
 
     def test_paleta_e_cor_atualizam_registro_e_preservam_comportamento(self):
-        r = self.executar('paleta', 'lumon')
+        base = ORDEM[2][0]
+        seguinte = ORDEM[3 % len(ORDEM)][0]
+        r = self.executar('paleta', base)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ler_estado()['atual'], 'lumon')
-        self.assertEqual(self.ler_estado()['ultimo_nomeado'], 'lumon')
+        self.assertEqual(self.ler_estado()['atual'], base)
+        self.assertEqual(self.ler_estado()['ultimo_nomeado'], base)
         self.assertEqual(self.papel_conf(), str(self.papel_inicial))
         self.assertEqual(self.ler_jsonl('swaybg.jsonl'), [])
 
         r = self.executar('--cor', '#4f8fba')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_estado()['atual'], '')
-        self.assertEqual(self.ler_estado()['ultimo_nomeado'], 'lumon')
+        self.assertEqual(self.ler_estado()['ultimo_nomeado'], base)
 
-        # Próximo toque segue do último tema nomeado (lumon -> tokyo-night).
+        # Próximo toque segue do último tema nomeado.
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ler_estado()['atual'], 'tokyo-night')
-        self.assertEqual(self.ler_estado()['papeis'].get('lumon'), str(self.papel_inicial))
+        self.assertEqual(self.ler_estado()['atual'], seguinte)
+        self.assertEqual(self.ler_estado()['papeis'].get(base), str(self.papel_inicial))
 
     def test_papel_apagado_ou_ilegivel_volta_ao_padrao(self):
+        primeiro, segundo, ultimo = ORDEM[0][0], ORDEM[1][0], ORDEM[-1][0]
         apagado = self.raiz / 'apagado.png'
         ilegivel = self.raiz / 'ilegivel.png'
         png(apagado)
@@ -420,11 +425,11 @@ exec "$@"
         (self.estado / 'tema').mkdir(parents=True, exist_ok=True)
         (self.estado / 'tema/estado.json').write_text(json.dumps({
             'versao': 1,
-            'atual': 'tokyo-night',
-            'ultimo_nomeado': 'tokyo-night',
+            'atual': ultimo,
+            'ultimo_nomeado': ultimo,
             'papeis': {
-                'crepusculo': str(apagado),
-                'turquesa': str(ilegivel),
+                primeiro: str(apagado),
+                segundo: str(ilegivel),
             },
         }), encoding='utf-8')
 
@@ -437,6 +442,7 @@ exec "$@"
         self.assertEqual(self.papel_conf(), str(self.repo / ORDEM[1][2]))
 
     def test_registro_adulterado_e_caminhos_invalidos_ignorados(self):
+        primeiro, segundo, terceiro, ultimo = ORDEM[0][0], ORDEM[1][0], ORDEM[2][0], ORDEM[-1][0]
         pasta = self.estado / 'tema'
         pasta.mkdir(parents=True, exist_ok=True)
         arq = pasta / 'estado.json'
@@ -445,25 +451,25 @@ exec "$@"
         arq.write_text('{json-invalido', encoding='utf-8')
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ler_estado()['atual'], 'crepusculo')
+        self.assertEqual(self.ler_estado()['atual'], primeiro)
 
         # 2. Tema desconhecido e caminhos com controle, quebra de linha, # ou relativos -> ignorados.
         arq.write_text(json.dumps({
             'versao': 1,
             'atual': '../inexistente',
-            'ultimo_nomeado': 'turquesa',
+            'ultimo_nomeado': segundo,
             'papeis': {
-                'crepusculo': '/tmp/com\nquebra.png',
-                'turquesa': '/tmp/com#cerquilha.png',
-                'lumon': '/tmp/com\x07controle.png',
-                'tokyo-night': 'relativo/papel.png',
+                primeiro: '/tmp/com\nquebra.png',
+                segundo: '/tmp/com#cerquilha.png',
+                terceiro: '/tmp/com\x07controle.png',
+                ultimo: 'relativo/papel.png',
             },
         }), encoding='utf-8')
         (self.config / 'jangada.conf').write_text('JANGADA_PAPEL=/tmp/papel#ruim.png\n', encoding='utf-8')
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         estado = self.ler_estado()
-        self.assertEqual(estado['atual'], 'crepusculo')
+        self.assertEqual(estado['atual'], primeiro)
         self.assertEqual(estado['papeis'], {})
         self.assertEqual(self.papel_conf(), str(self.repo / ORDEM[0][2]))
 
@@ -528,7 +534,7 @@ exec "$@"
                     '-u', 'critical', '--',
                 ])
                 self.assertEqual(aviso[7], 'Tema')
-                self.assertIn('Turquesa', aviso[8])
+                self.assertIn(ORDEM[1][1], aviso[8])
                 # Pasta temporária da paleta removida mesmo na falha.
                 self.assertEqual(sorted(p.name for p in (self.estado / 'tema').iterdir()),
                                  ['estado.json', 'troca.lock'])
@@ -541,7 +547,7 @@ exec "$@"
         self.assertIn('não foi guardado', r.stderr)
         self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1],
                          ['-o', '*', '-i', str(self.repo / ORDEM[0][2]), '-m', 'fill'])
-        self.assertEqual(self.ler_estado()['atual'], 'crepusculo')
+        self.assertEqual(self.ler_estado()['atual'], ORDEM[0][0])
 
     def test_dois_toques_juntos_ignoram_segundo_e_swaybg_nao_prende_trava(self):
         inicio = self.raiz / 'trava-inicio'
@@ -569,7 +575,7 @@ exec "$@"
             out1, err1 = p1.communicate(timeout=20)
 
         self.assertEqual(p1.returncode, 0, out1 + err1)
-        self.assertEqual(self.ler_estado()['atual'], 'crepusculo')
+        self.assertEqual(self.ler_estado()['atual'], ORDEM[0][0])
         self.assertEqual(len(self.ler_jsonl('notificacoes.jsonl')), 1)
         self.assertEqual(len(self.ler_jsonl('matugen.jsonl')), 1)
 
@@ -578,7 +584,7 @@ exec "$@"
         self.assertFalse((self.raiz / 'fd9-vazado').exists())
         r3 = self.executar('proximo')
         self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
-        self.assertEqual(self.ler_estado()['atual'], 'turquesa')
+        self.assertEqual(self.ler_estado()['atual'], ORDEM[1][0])
         self.assertEqual(len(self.ler_jsonl('notificacoes.jsonl')), 2)
         self.assertFalse((self.raiz / 'fd9-vazado').exists())
 
@@ -590,7 +596,7 @@ exec "$@"
         r = self.executar('proximo', simular=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('[simulação] jangada-tema proximo', r.stdout)
-        self.assertIn('Crepúsculo', r.stdout)
+        self.assertIn(ORDEM[0][1], r.stdout)
         self.assertEqual(self.arvore(self.raiz), antes)
 
     def test_atalho_e_contrato_notificacao(self):
@@ -683,41 +689,43 @@ exec "$@"
                     self.assertEqual(alvo_fora.read_text(encoding='utf-8'), 'intacto\n')
 
     def test_paleta_guarda_papel_ao_sair_e_preserva_no_mesmo_tema(self):
-        # Sequência: proximo (crepusculo) -> IMAGEM -> paleta lumon -> volta até crepusculo.
+        primeiro, alvo = ORDEM[0][0], ORDEM[2][0]
+        # Sequência: proximo (primeiro) -> IMAGEM -> paleta alvo -> volta até primeiro.
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        foto_crep = self.raiz / 'escolhida-crepusculo.png'
-        png(foto_crep)
-        r = self.executar(str(foto_crep))
+        foto_primeiro = self.raiz / 'escolhida-primeiro.png'
+        png(foto_primeiro)
+        r = self.executar(str(foto_primeiro))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-        r = self.executar('paleta', 'lumon')
+        r = self.executar('paleta', alvo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         estado = self.ler_estado()
-        self.assertEqual(estado['atual'], 'lumon')
-        self.assertEqual(estado['ultimo_nomeado'], 'lumon')
-        self.assertEqual(estado['papeis'].get('crepusculo'), str(foto_crep))
-        self.assertEqual(self.papel_conf(), str(foto_crep))
+        self.assertEqual(estado['atual'], alvo)
+        self.assertEqual(estado['ultimo_nomeado'], alvo)
+        self.assertEqual(estado['papeis'].get(primeiro), str(foto_primeiro))
+        self.assertEqual(self.papel_conf(), str(foto_primeiro))
 
-        # Volta completa: lumon -> tokyo-night -> crepusculo (recupera foto_crep).
-        for esperado in ('tokyo-night', 'crepusculo'):
+        # Volta completa até retornar ao primeiro tema (recupera foto_primeiro).
+        for esperado in [t[0] for t in ORDEM[3:]] + [primeiro]:
             r = self.executar('proximo')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(self.ler_estado()['atual'], esperado)
-        self.assertEqual(self.papel_conf(), str(foto_crep))
-        self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_crep), '-m', 'fill'])
+        self.assertEqual(self.papel_conf(), str(foto_primeiro))
+        self.assertEqual(self.ler_jsonl('swaybg.jsonl')[-1], ['-o', '*', '-i', str(foto_primeiro), '-m', 'fill'])
 
         # Reaplicar paleta do próprio tema atual não mexe no papel guardado.
         outra = self.raiz / 'outra-temporaria.png'
         png(outra)
         (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={outra}\n', encoding='utf-8')
-        r = self.executar('paleta', 'crepusculo')
+        r = self.executar('paleta', primeiro)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ler_estado()['papeis'].get('crepusculo'), str(foto_crep))
+        self.assertEqual(self.ler_estado()['papeis'].get(primeiro), str(foto_primeiro))
 
     def test_config_relida_depois_da_trava(self):
-        # Subcaso A: 2º processo lê config antes da trava; 1º troca crepusculo -> turquesa;
-        # ao adquirir a trava, 2º deve usar o papel já atualizado de turquesa, não o velho.
+        primeiro, segundo, terceiro = ORDEM[0][0], ORDEM[1][0], ORDEM[2][0]
+        # Subcaso A: 2º processo lê config antes da trava; 1º troca primeiro -> segundo;
+        # ao adquirir a trava, 2º deve usar o papel já atualizado de segundo, não o velho.
         r = self.executar('proximo')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         papel_a = self.raiz / 'papel-a.png'
@@ -741,23 +749,23 @@ exec "$@"
             # 1º toque roda inteiro enquanto o 2º espera antes do flock.
             r1 = self.executar('proximo')
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
-            self.assertEqual(self.ler_estado()['atual'], 'turquesa')
-            papel_turquesa = str(self.repo / ORDEM[1][2])
-            self.assertEqual(self.papel_conf(), papel_turquesa)
+            self.assertEqual(self.ler_estado()['atual'], segundo)
+            papel_segundo = str(self.repo / ORDEM[1][2])
+            self.assertEqual(self.papel_conf(), papel_segundo)
         finally:
             liberar.write_text('ok\n', encoding='utf-8')
             out2, err2 = p2.communicate(timeout=20)
         self.assertEqual(p2.returncode, 0, out2 + err2)
         estado = self.ler_estado()
-        self.assertEqual(estado['atual'], 'lumon')
-        self.assertEqual(estado['papeis'].get('crepusculo'), str(papel_a))
-        self.assertEqual(estado['papeis'].get('turquesa'), papel_turquesa)
+        self.assertEqual(estado['atual'], terceiro)
+        self.assertEqual(estado['papeis'].get(primeiro), str(papel_a))
+        self.assertEqual(estado['papeis'].get(segundo), papel_segundo)
 
         # Subcaso B (chave vazia) e Subcaso C (sem jangada.conf) após a leitura inicial.
         for cenario in ('chave-vazia', 'sem-conf'):
             with self.subTest(cenario=cenario):
                 (self.estado / 'tema/estado.json').write_text(json.dumps({
-                    'versao': 1, 'atual': 'turquesa', 'ultimo_nomeado': 'turquesa', 'papeis': {},
+                    'versao': 1, 'atual': segundo, 'ultimo_nomeado': segundo, 'papeis': {},
                 }), encoding='utf-8')
                 (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={papel_a}\n', encoding='utf-8')
                 ini = self.raiz / f'flock-ini-{cenario}'
@@ -782,8 +790,8 @@ exec "$@"
                     out, err = p.communicate(timeout=20)
                 self.assertEqual(p.returncode, 0, out + err)
                 estado = self.ler_estado()
-                self.assertEqual(estado['atual'], 'lumon')
-                self.assertNotIn('turquesa', estado['papeis'])
+                self.assertEqual(estado['atual'], terceiro)
+                self.assertNotIn(segundo, estado['papeis'])
                 if cenario == 'sem-conf':
                     self.assertIn('não foi guardado', err)
                     self.assertFalse((self.config / 'jangada.conf').exists())

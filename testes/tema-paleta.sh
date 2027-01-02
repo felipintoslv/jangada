@@ -675,7 +675,7 @@ print(f'20261129-1200{numero:02d}')
         (self.repo / 'default/visual/fichas.py').write_bytes(fichas_base.stdout)
         r_base = self.executar('paleta')
         self.assertEqual(r_base.returncode, 0, r_base.stdout + r_base.stderr)
-        # Sem telas listadas, papeis.conf agora fica vazio para o jangada-bloquear usar hyprlock.conf.
+        # Sem telas listadas, papeis.conf fica vazio e vale o fundo geral do hyprlock.conf.
         self.assertEqual(resultado.pop('hyprlock/papeis.conf'), ('arquivo', b''))
         arvore_base = self.arvore(self.config)
         arvore_base.pop('hyprlock/papeis.conf', None)
@@ -686,7 +686,7 @@ print(f'20261129-1200{numero:02d}')
         chamadas[chamadas.index('-c') + 1] = '<config>'
         args_base[args_base.index('-c') + 1] = '<config>'
         self.assertEqual(chamadas, args_base)
-        # A base lia /usr/share/sddm/themes/jangada mesmo em HOME de teste; a versão nova respeita a trava 3.7.
+        # A versão de referência lê o tema instalado mesmo com HOME de teste; o aviso dela sai da comparação.
         stdout_base = ''.join(l for l in r_base.stdout.splitlines(keepends=True)
                               if 'jangada-sddm aplicar' not in l)
         self.assertEqual(r.stdout, stdout_base)

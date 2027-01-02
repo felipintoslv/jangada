@@ -371,13 +371,32 @@ for ultimo; do :; done
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r
 
+    def arvore(self, pasta):
+        return {
+            str(p.relative_to(pasta)): ('link', os.readlink(p)) if p.is_symlink()
+            else ('arquivo', p.read_bytes()) if p.is_file() else ('pasta',)
+            for p in pasta.rglob('*')
+        } if pasta.exists() else {}
+
+    def tema_por_slug(self, slug):
+        return next(t for t in self.temas if t['slug'] == slug)
+
+    def arquivo_fundo_login(self, item):
+        ext = item['login'].rsplit('.', 1)[1].lower()
+        return f"{item['slug']}.{ext}"
+
     def test_repositorio_real_temas_json_valido_e_completo(self):
         tabela = RAIZ / 'temas/temas.json'
         self.assertFalse(tabela.is_symlink())
         dados = json.loads(tabela.read_text(encoding='utf-8'))
-        self.assertEqual([t['slug'] for t in dados], ['crepusculo', 'turquesa', 'lumon', 'tokyo-night'])
+        self.assertIsInstance(dados, list)
+        self.assertGreaterEqual(len(dados), 1)
+        vistos = set()
         for item in dados:
             slug = item['slug']
+            self.assertRegex(slug, r'\A[a-z][a-z0-9_-]*\Z')
+            self.assertNotIn(slug, vistos)
+            vistos.add(slug)
             paleta = RAIZ / f'default/paletas/{slug}.json'
             self.assertTrue(paleta.is_file() and not paleta.is_symlink(), f'paleta ausente: {paleta}')
             for campo in ('papel', 'bloqueio', 'login'):
@@ -392,9 +411,9 @@ for ultimo; do :; done
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(r.stdout.splitlines()), len(dados))
 
-    def test_quatro_temas_nas_duas_telas_brilho_e_21x9(self):
-        # Aplica primeiro tema e instala SDDM.
-        r = self.tema('paleta', 'crepusculo')
+    def test_todos_temas_nas_duas_telas_brilho_e_21x9(self):
+        primeiro = self.temas[0]
+        r = self.tema('paleta', primeiro['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.instalar_sddm()
         # Permissões explícitas: 755 em pastas e 644 em arquivos.
@@ -408,37 +427,34 @@ for ultimo; do :; done
         self.assertEqual(st.returncode, 0, st.stdout + st.stderr)
         self.assertIn('acompanha o tema sozinho', st.stdout)
 
-        # Percorre os 4 temas (de crepusculo vai a turquesa -> lumon -> tokyo-night -> crepusculo).
-        esperados = ['turquesa', 'lumon', 'tokyo-night', 'crepusculo']
-        mapa = {t['slug']: t for t in self.temas}
-        for slug in esperados:
+        # Percorre todos os temas da tabela até voltar ao primeiro.
+        esperados = [*self.temas[1:], primeiro]
+        for item in esperados:
+            slug = item['slug']
             with self.subTest(tema=slug):
                 r = self.tema('proximo')
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertNotIn('jangada-sddm aplicar', r.stdout + r.stderr)
 
-                item = mapa[slug]
                 blocos = self.blocos_papeis()
                 self.assertEqual(set(blocos), {'DP-1', 'DP-2'})
-                bloq_16 = str(self.repo / 'temas/papeis-de-parede' / item['bloqueio'])
-                self.assertEqual(blocos['DP-1']['path'], bloq_16)
-                if slug == 'crepusculo':
-                    self.assertEqual(
-                        blocos['DP-2']['path'],
-                        str(self.repo / 'temas/papeis-de-parede/crepusculo/estratos-21x9.png'),
-                    )
+                bloq_16 = self.repo / 'temas/papeis-de-parede' / item['bloqueio']
+                self.assertEqual(blocos['DP-1']['path'], str(bloq_16))
+                bloq_21 = bloq_16.with_name(f'{bloq_16.stem}-21x9{bloq_16.suffix}')
+                if bloq_21.is_file() and not bloq_21.is_symlink():
+                    self.assertEqual(blocos['DP-2']['path'], str(bloq_21))
                 if 'brilho_bloqueio' in item:
-                    self.assertEqual(blocos['DP-1'].get('brightness'), '0.5')
-                    self.assertEqual(blocos['DP-2'].get('brightness'), '0.5')
-                    self.assertIn('    brightness = 0.5\n}', self.ler_papeis_hyprlock())
+                    esperado_brilho = f"{float(item['brilho_bloqueio']):g}"
+                    self.assertEqual(blocos['DP-1'].get('brightness'), esperado_brilho)
+                    self.assertEqual(blocos['DP-2'].get('brightness'), esperado_brilho)
+                    self.assertIn(f'    brightness = {esperado_brilho}\n}}', self.ler_papeis_hyprlock())
                 else:
                     self.assertNotIn('brightness', blocos['DP-1'])
                     self.assertNotIn('brightness', blocos['DP-2'])
 
                 # Login atualizado sem sudo, mantendo papel_origem.
-                ext = item['login'].rsplit('.', 1)[1].lower()
                 kv = self.parse_kv(self.ler_sddm_conf())
-                self.assertEqual(kv['fundo'], f'fundos/{slug}.{ext}')
+                self.assertEqual(kv['fundo'], f'fundos/{self.arquivo_fundo_login(item)}')
                 self.assertEqual(kv['papel_origem'], str(self.papel_inicial))
                 self.assertEqual(kv['ajuste'], 'espelho')
                 paleta = json.loads((self.repo / f'default/paletas/{slug}.json').read_text(encoding='utf-8'))
@@ -448,14 +464,14 @@ for ultimo; do :; done
         t = self.sddm('testar')
         self.assertEqual(t.returncode, 0, t.stdout + t.stderr)
         greeter = json.loads((self.raiz / 'greeter.json').read_text(encoding='utf-8'))
-        self.assertIn('fundo=fundos/crepusculo.png\n', greeter['conf'])
-        self.assertEqual(sorted(greeter['fundos']),
-                         ['crepusculo.png', 'lumon.jpg', 'tokyo-night.png', 'turquesa.jpg'])
+        self.assertIn(f'fundo=fundos/{self.arquivo_fundo_login(primeiro)}\n', greeter['conf'])
+        self.assertEqual(sorted(greeter['fundos']), sorted(self.arquivo_fundo_login(t) for t in self.temas))
 
     def test_precedencia_bloqueio_21x9_generico_e_sem_escurecer_usuario(self):
-        # Aplica tokyo-night (tem brilho 0.5) e depois define JANGADA_PAPEL_BLOQUEIO com irmã 21:9.
-        self.assertEqual(self.tema('paleta', 'tokyo-night').returncode, 0)
-        self.assertEqual(self.blocos_papeis()['DP-1'].get('brightness'), '0.5')
+        com_brilho = next(t for t in self.temas if 'brilho_bloqueio' in t)
+        brilho_esperado = f"{float(com_brilho['brilho_bloqueio']):g}"
+        self.assertEqual(self.tema('paleta', com_brilho['slug']).returncode, 0)
+        self.assertEqual(self.blocos_papeis()['DP-1'].get('brightness'), brilho_esperado)
 
         minha = self.raiz / 'minha-foto.jpg'
         minha_21 = self.raiz / 'minha-foto-21x9.jpg'
@@ -538,15 +554,54 @@ for ultimo; do :; done
         self.assertEqual(kv['fundo'], '')
         self.assertEqual(kv['papel_origem'], str(self.papel_inicial))
 
-    def test_sem_telas_e_sem_magick_mantem_bloqueio_e_brilho(self):
+    def test_sem_telas_copia_hyprlock_e_sem_magick_mantem_bloqueio_e_brilho(self):
+        com_brilho = next(t for t in self.temas if 'brilho_bloqueio' in t)
+        brilho_esp = f"{float(com_brilho['brilho_bloqueio']):g}"
         # Sem telas listadas: papeis.conf vazio e hyprlock.conf com imagem e brilho.
         (self.raiz / 'telas.json').write_text('[]', encoding='utf-8')
-        r = self.tema('paleta', 'tokyo-night')
+        r = self.tema('paleta', com_brilho['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.config / 'hyprlock/papeis.conf').read_bytes(), b'')
-        hl = (self.config / 'hyprlock/hyprlock.conf').read_text(encoding='utf-8')
-        self.assertIn('tokyo-night/rastros-de-luz.jpg', hl)
-        self.assertIn('    brightness = 0.5\n}', hl)
+        hl_arq = self.config / 'hyprlock/hyprlock.conf'
+        hl = hl_arq.read_text(encoding='utf-8')
+        self.assertIn(com_brilho['bloqueio'], hl)
+        self.assertIn(f'    brightness = {brilho_esp}\n}}', hl)
+
+        # Em --aplicar-papel sem mudança, não cria cópia nova de hyprlock.conf.
+        copias_antes = list((self.config / 'hyprlock').glob('hyprlock.conf.jangada-*.bak'))
+        r = self.tema('--aplicar-papel')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(list((self.config / 'hyprlock').glob('hyprlock.conf.jangada-*.bak')), copias_antes)
+
+        # Em --aplicar-papel com mudança em hyprlock.conf, cria cópia de segurança antes de gravar.
+        outra = self.raiz / 'bloqueio-usuario.png'
+        png(outra, cor=(90, 90, 120))
+        hl_antes = hl_arq.read_bytes()
+        (self.config / 'jangada.conf').write_text(
+            f'JANGADA_PAPEL={self.papel_inicial}\nJANGADA_PAPEL_BLOQUEIO={outra}\n', encoding='utf-8',
+        )
+        r = self.tema('--aplicar-papel')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copias_depois = list((self.config / 'hyprlock').glob('hyprlock.conf.jangada-*.bak'))
+        self.assertTrue(any(c.read_bytes() == hl_antes for c in copias_depois))
+        self.assertIn(f'path = {outra}', hl_arq.read_text(encoding='utf-8'))
+        self.assertNotIn('brightness =', hl_arq.read_text(encoding='utf-8'))
+
+        # Falha na cópia de segurança de hyprlock.conf vira aviso, mantém o arquivo e não derruba --aplicar-papel.
+        self.comando('date', '#!/bin/sh\necho 20270102-120000\n')
+        reserva_link = self.config / 'hyprlock/hyprlock.conf.jangada-20270102-120000.bak'
+        reserva_link.unlink(missing_ok=True)
+        reserva_link.symlink_to(self.raiz / 'alvo-inexistente')
+        hl_protegido = hl_arq.read_bytes()
+        (self.config / 'jangada.conf').write_text(f'JANGADA_PAPEL={self.papel_inicial}\n', encoding='utf-8')
+        swaybg_arq = self.raiz / 'swaybg.jsonl'
+        swaybg_arq.unlink(missing_ok=True)
+        r = self.tema('--aplicar-papel')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(hl_arq.read_bytes(), hl_protegido)
+        self.assertIn('cópia de segurança', r.stderr)
+        self.assertTrue(swaybg_arq.exists() and str(self.papel_inicial) in swaybg_arq.read_text(encoding='utf-8'))
+        reserva_link.unlink()
 
         # Sem magick, com duas telas: usa a própria imagem em cada tela e mantém brilho.
         (self.raiz / 'telas.json').write_text(json.dumps(TELAS_DUAS), encoding='utf-8')
@@ -554,14 +609,17 @@ for ultimo; do :; done
         r = self.tema('--aplicar-papel')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         blocos = self.blocos_papeis()
-        esperada = str(self.repo / 'temas/papeis-de-parede/tokyo-night/rastros-de-luz.jpg')
+        esperada = str(self.repo / 'temas/papeis-de-parede' / com_brilho['bloqueio'])
         self.assertEqual(blocos['DP-1']['path'], esperada)
         self.assertEqual(blocos['DP-2']['path'], esperada)
-        self.assertEqual(blocos['DP-1'].get('brightness'), '0.5')
-        self.assertEqual(blocos['DP-2'].get('brightness'), '0.5')
+        self.assertEqual(blocos['DP-1'].get('brightness'), brilho_esp)
+        self.assertEqual(blocos['DP-2'].get('brightness'), brilho_esp)
 
     def test_paleta_com_registro_quebrado_usa_tema_do_argumento(self):
-        self.assertEqual(self.tema('paleta', 'crepusculo').returncode, 0)
+        com_brilho = next(t for t in self.temas if 'brilho_bloqueio' in t)
+        outro = next(t for t in self.temas if t['slug'] != com_brilho['slug'])
+        brilho_esp = f"{float(com_brilho['brilho_bloqueio']):g}"
+        self.assertEqual(self.tema('paleta', outro['slug']).returncode, 0)
         self.instalar_sddm()
         # Estraga estado.json trocando por link simbólico (gravação falha).
         alvo = self.raiz / 'estado-fora.json'
@@ -570,35 +628,41 @@ for ultimo; do :; done
         arq_est.unlink()
         arq_est.symlink_to(alvo)
 
-        r = self.tema('paleta', 'tokyo-night')
+        r = self.tema('paleta', com_brilho['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('tema atual não registrado', r.stderr)
         self.assertEqual(alvo.read_text(encoding='utf-8'), 'intacto\n')
-        # Bloqueio e login usaram tokyo-night (argumento), não o crepusculo antigo.
+        # Bloqueio e login usam o tema passado por argumento, não o estado anterior.
         self.assertEqual(
             self.blocos_papeis()['DP-1']['path'],
-            str(self.repo / 'temas/papeis-de-parede/tokyo-night/rastros-de-luz.jpg'),
+            str(self.repo / 'temas/papeis-de-parede' / com_brilho['bloqueio']),
         )
-        self.assertEqual(self.blocos_papeis()['DP-1'].get('brightness'), '0.5')
-        self.assertEqual(self.parse_kv(self.ler_sddm_conf())['fundo'], 'fundos/tokyo-night.png')
+        self.assertEqual(self.blocos_papeis()['DP-1'].get('brightness'), brilho_esp)
+        self.assertEqual(
+            self.parse_kv(self.ler_sddm_conf())['fundo'],
+            f'fundos/{self.arquivo_fundo_login(com_brilho)}',
+        )
 
-    def test_tabela_invalida_recusada_em_proximo_e_paleta_mas_aplicar_papel_segue(self):
-        self.assertEqual(self.tema('paleta', 'crepusculo').returncode, 0)
+    def test_tabela_invalida_recusada_sem_gravar_em_todos_modos_e_aplicar_papel_segue(self):
+        primeiro = self.temas[0]
+        self.assertEqual(self.tema('paleta', primeiro['slug']).returncode, 0)
         self.instalar_sddm()
         tabela = self.repo / 'temas/temas.json'
         original = tabela.read_text(encoding='utf-8')
         base = json.loads(original)
+        foto_teste = self.raiz / 'foto-tabela-invalida.png'
+        png(foto_teste, cor=(80, 120, 60))
 
         casos = [
             ('vazia', []),
             ('campo_desconhecido', [dict(base[0], extra=1)]),
-            ('slug_invalido', [dict(base[0], slug='Crepusculo')]),
+            ('slug_invalido', [dict(base[0], slug='Invalido')]),
             ('slug_duplicado', [base[0], base[0]]),
             ('paleta_ausente', [dict(base[0], slug='inexistente')]),
             ('caminho_sobe', [dict(base[0], bloqueio='../temas.json')]),
-            ('caminho_ausente', [dict(base[0], login='crepusculo/nao-existe.png')]),
+            ('caminho_ausente', [dict(base[0], login=f"{primeiro['slug']}/nao-existe.png")]),
             ('nome_cerquilha', [dict(base[0], nome='Tema #1')]),
-            ('caminho_chaves', [dict(base[0], papel='crepusculo/{a}.png')]),
+            ('caminho_chaves', [dict(base[0], papel=f"{primeiro['slug']}/{{a}}.png")]),
             ('brilho_booleano', [dict(base[0], brilho_bloqueio=True)]),
             ('brilho_baixo', [dict(base[0], brilho_bloqueio=0.05)]),
             ('brilho_alto', [dict(base[0], brilho_bloqueio=1.5)]),
@@ -606,20 +670,30 @@ for ultimo; do :; done
         for nome, dados in casos:
             with self.subTest(caso=nome):
                 tabela.write_text(json.dumps(dados), encoding='utf-8')
+                cfg_antes = self.arvore(self.config)
+                est_antes = self.arvore(self.estado)
                 conf_antes = self.ler_sddm_conf()
-                r_prox = self.tema('proximo')
-                self.assertNotEqual(r_prox.returncode, 0)
-                r_pal = self.tema('paleta', 'crepusculo')
-                self.assertNotEqual(r_pal.returncode, 0)
+                self.assertNotEqual(self.tema('proximo').returncode, 0)
+                self.assertNotEqual(self.tema('paleta', primeiro['slug']).returncode, 0)
+                self.assertNotEqual(self.tema(str(foto_teste)).returncode, 0)
+                self.assertNotEqual(self.tema('--cor', '#4f8fba').returncode, 0)
+                self.assertEqual(self.arvore(self.config), cfg_antes)
+                self.assertEqual(self.arvore(self.estado), est_antes)
                 self.assertEqual(self.ler_sddm_conf(), conf_antes)
 
-        # Tabela como link simbólico também é recusada.
+        # Tabela como link simbólico também é recusada em todos esses modos sem gravar nada.
         alvo_tab = self.raiz / 'outra-tabela.json'
         alvo_tab.write_text(original, encoding='utf-8')
         tabela.unlink()
         tabela.symlink_to(alvo_tab)
+        cfg_antes = self.arvore(self.config)
+        est_antes = self.arvore(self.estado)
         self.assertNotEqual(self.tema('proximo').returncode, 0)
-        self.assertNotEqual(self.tema('paleta', 'crepusculo').returncode, 0)
+        self.assertNotEqual(self.tema('paleta', primeiro['slug']).returncode, 0)
+        self.assertNotEqual(self.tema(str(foto_teste)).returncode, 0)
+        self.assertNotEqual(self.tema('--cor', '#4f8fba').returncode, 0)
+        self.assertEqual(self.arvore(self.config), cfg_antes)
+        self.assertEqual(self.arvore(self.estado), est_antes)
 
         # Com tabela inválida, --aplicar-papel ainda aplica papel da área, avisa UMA vez e não mexe no login.
         conf_antes = self.ler_sddm_conf()
@@ -634,16 +708,17 @@ for ultimo; do :; done
         tabela.write_text(original, encoding='utf-8')
 
     def test_falhas_seguranca_login_sem_permissao_link_dois_vinculos_outro_dono_e_imagem(self):
-        self.assertEqual(self.tema('paleta', 'crepusculo').returncode, 0)
+        t0, t1, t2, t3 = self.temas[0], self.temas[1], self.temas[2], self.temas[3]
+        self.assertEqual(self.tema('paleta', t0['slug']).returncode, 0)
         self.instalar_sddm()
         conf_arq = self.sddm_dir / 'theme.conf.user'
 
-        # 1. Sem permissão de escrita + tema antigo sem fundos/: troca funciona e sai UM aviso só.
+        # 1. Sem permissão de escrita e sem pasta fundos/: troca funciona e sai UM aviso só.
         shutil.rmtree(self.sddm_dir / 'fundos')
         conf_antes = conf_arq.read_text(encoding='utf-8')
         conf_arq.chmod(0o444)
         self.addCleanup(lambda: conf_arq.chmod(0o644) if conf_arq.exists() and not conf_arq.is_symlink() else None)
-        r = self.tema('paleta', 'turquesa')
+        r = self.tema('paleta', t1['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(conf_arq.read_text(encoding='utf-8'), conf_antes)
         self.assertEqual(r.stderr.count('jangada-sddm aplicar'), 1, r.stderr)
@@ -655,7 +730,7 @@ for ultimo; do :; done
         alvo_fora.write_text('intacto\n', encoding='utf-8')
         conf_arq.unlink()
         conf_arq.symlink_to(alvo_fora)
-        r = self.tema('paleta', 'lumon')
+        r = self.tema('paleta', t2['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(alvo_fora.read_text(encoding='utf-8'), 'intacto\n')
         self.assertIn('jangada-sddm aplicar', r.stderr)
@@ -666,7 +741,7 @@ for ultimo; do :; done
         shutil.move(str(self.sddm_dir), str(sddm_real))
         self.sddm_dir.symlink_to(sddm_real)
         conf_antes = (sddm_real / 'theme.conf.user').read_text(encoding='utf-8')
-        r = self.tema('paleta', 'crepusculo')
+        r = self.tema('paleta', t0['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((sddm_real / 'theme.conf.user').read_text(encoding='utf-8'), conf_antes)
         self.assertIn('jangada-sddm aplicar', r.stderr)
@@ -677,7 +752,7 @@ for ultimo; do :; done
         vinculo = self.raiz / 'segundo-vinculo.conf'
         os.link(conf_arq, vinculo)
         conf_antes = conf_arq.read_text(encoding='utf-8')
-        r = self.tema('paleta', 'tokyo-night')
+        r = self.tema('paleta', t3['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(conf_arq.read_text(encoding='utf-8'), conf_antes)
         self.assertEqual(vinculo.read_text(encoding='utf-8'), conf_antes)
@@ -687,14 +762,14 @@ for ultimo; do :; done
         # 5. Arquivo de outro dono (simulado no fstat) -> recusado sem truncar nem gravar.
         conf_antes = conf_arq.read_text(encoding='utf-8')
         ino = str(conf_arq.stat().st_ino)
-        r = self.tema('paleta', 'turquesa', extra_env={'SIMULAR_OUTRO_DONO': '1', 'OUTRO_DONO_INO': ino})
+        r = self.tema('paleta', t1['slug'], extra_env={'SIMULAR_OUTRO_DONO': '1', 'OUTRO_DONO_INO': ino})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(conf_arq.read_text(encoding='utf-8'), conf_antes)
         self.assertIn('outro dono', r.stderr)
 
         # 6. Imagem do tema atual faltando -> fundo vazio + aviso; status aponta ausente.
-        (self.sddm_dir / 'fundos/lumon.jpg').unlink()
-        r = self.tema('paleta', 'lumon')
+        (self.sddm_dir / 'fundos' / self.arquivo_fundo_login(t2)).unlink()
+        r = self.tema('paleta', t2['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.parse_kv(self.ler_sddm_conf())['fundo'], '')
         self.assertIn('jangada-sddm aplicar', r.stderr)
@@ -703,19 +778,19 @@ for ultimo; do :; done
 
         # 7. Imagem do tema atual diferente do repositório -> avisa; de outro tema não avisa.
         self.instalar_sddm()
-        (self.sddm_dir / 'fundos/turquesa.jpg').write_bytes(b'bytes-antigos')
-        # Aplicando crepusculo: compara só crepusculo, não turquesa -> sem aviso.
-        r = self.tema('paleta', 'crepusculo')
+        (self.sddm_dir / 'fundos' / self.arquivo_fundo_login(t1)).write_bytes(b'bytes-antigos')
+        # Aplicando t0: compara só t0, não t1 -> sem aviso.
+        r = self.tema('paleta', t0['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('jangada-sddm aplicar', r.stdout + r.stderr)
-        # Aplicando turquesa: detecta diferença -> avisa.
-        r = self.tema('paleta', 'turquesa')
+        # Aplicando t1: detecta diferença -> avisa.
+        r = self.tema('paleta', t1['slug'])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('difere do repositório', r.stderr)
         self.assertIn('jangada-sddm aplicar', r.stderr)
 
     def test_sem_cores_validas_nao_apaga_login_e_sddm_usa_general(self):
-        self.assertEqual(self.tema('paleta', 'crepusculo').returncode, 0)
+        self.assertEqual(self.tema('paleta', self.temas[0]['slug']).returncode, 0)
         self.instalar_sddm()
         conf_antes = self.ler_sddm_conf()
         gerado = self.config / 'sddm/theme.conf.user'
@@ -737,10 +812,11 @@ for ultimo; do :; done
         greeter = json.loads((self.raiz / 'greeter.json').read_text(encoding='utf-8'))
         self.assertTrue(greeter['conf'].startswith('[General]\nfundo='))
 
-    def test_trava_3_7_e_protecao_sudo_teste(self):
+    def test_trava_caminho_real_e_protecao_sudo_teste(self):
+        primeiro = self.temas[0]['slug']
         # 1. Com HOME temporário e sem JANGADA_SDDM_TEMA_TESTE, nenhuma abertura em /usr/share/sddm acontece.
         registro_acesso = self.raiz / 'acesso-sddm-real'
-        for args in (('paleta', 'crepusculo'), ('proximo',), ('--aplicar-papel',), ('--cor', '#4f8fba')):
+        for args in (('paleta', primeiro), ('proximo',), ('--aplicar-papel',), ('--cor', '#4f8fba')):
             with self.subTest(args=args):
                 r = self.tema(*args, sem_sddm_teste=True, extra_env={'AUDITAR_SDDM_REAL': '1'})
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -762,10 +838,20 @@ for ultimo; do :; done
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('fora da pasta temporária', r.stderr)
 
-        # 4. jangada-sddm aplicar com JANGADA_SDDM_TEMA_TESTE recusa sudo fora da pasta temporária.
-        if Path('/usr/bin/sudo').exists():
-            r = self.sddm('aplicar', extra_env={'PATH': '/usr/bin:' + str(self.falsos)})
+        # 4. jangada-sddm aplicar com sudo falso em outra pasta temporária recusa sem chamar sudo.
+        with tempfile.TemporaryDirectory(prefix='jangada-sudo-fora-') as outra_pasta:
+            outra = Path(outra_pasta).resolve()
+            reg_sudo = outra / 'chamadas.log'
+            sudo_fora = outra / 'sudo'
+            sudo_fora.write_text(
+                f'#!/bin/sh\nprintf "%s\\n" "$*" >>"{reg_sudo}"\nexit 99\n',
+                encoding='utf-8',
+            )
+            sudo_fora.chmod(0o755)
+            r = self.sddm('aplicar', extra_env={'PATH': str(outra) + ':' + str(self.falsos)})
             self.assertNotEqual(r.returncode, 0)
+            self.assertIn('fora da pasta temporária', r.stderr)
+            self.assertFalse(reg_sudo.exists(), 'sudo falso de fora não deve ser chamado')
 
         # 5. Extensão não aceita em JANGADA_PAPEL -> sem fundo.* e com aviso.
         bmp = self.raiz / 'papel.bmp'
@@ -789,7 +875,7 @@ for ultimo; do :; done
 
     def test_tema_novo_so_por_dados_entra_no_ciclo_bloqueio_e_login(self):
         # Acrescenta "oceano" só por paleta, imagens e linha em temas.json, sem tocar em código.
-        base_pal = json.loads((self.repo / 'default/paletas/lumon.json').read_text(encoding='utf-8'))
+        base_pal = json.loads((self.repo / f"default/paletas/{self.temas[0]['slug']}.json").read_text(encoding='utf-8'))
         base_pal['nome'] = 'oceano'
         base_pal['dark']['primary'] = '#66d9ef'
         (self.repo / 'default/paletas/oceano.json').write_text(json.dumps(base_pal, indent=2), encoding='utf-8')
@@ -811,8 +897,8 @@ for ultimo; do :; done
         self.instalar_sddm()
         self.assertTrue((self.sddm_dir / 'fundos/oceano.webp').is_file())
 
-        # Percorre os 5 temas no ciclo até chegar em oceano.
-        for esperado in ('crepusculo', 'turquesa', 'lumon', 'tokyo-night', 'oceano'):
+        # Percorre todos os temas da tabela (incluindo o novo) no ciclo.
+        for esperado in [t['slug'] for t in dados]:
             r = self.tema('proximo')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             estado = json.loads((self.estado / 'tema/estado.json').read_text(encoding='utf-8'))
