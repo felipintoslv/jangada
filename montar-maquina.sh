@@ -235,6 +235,7 @@ EOF
     if (( ! parcial )); then
       printf 'Passos manuais:\n'
       printf '  - Fazer login no Claude, Codex, agy, Google Drive (rclone config), GitHub (gh auth login) e Orca.\n'
+      printf '  - Depois de instalar e fazer login nos clientes de IA ausentes, rodar: ~/.local/share/jangada-core/install.sh 50\n'
       printf '  - Conferir os nomes dos monitores com hyprctl monitors e ajustar ~/.config/jangada/hypr/monitores.lua.\n'
       printf '  - Para usar o tema de login no SDDM, rodar: jangada-sddm aplicar.\n'
       printf '  - Escolher a sessão jangada no gerenciador de login (se você já estiver numa sessão gráfica jangada, as mudanças da sessão valem no próximo login).\n'
@@ -604,7 +605,11 @@ EOF
     (( ! sem_midia )) && listas+=(pessoal-midia.txt)
 
     if (( simular )) && [[ ! -f "$shell_dir/install/lib.sh" ]]; then
-      mm_aviso "sem clone local em $shell_dir: descrevendo a etapa 3 sem ler as listas do clone"
+      if [[ -d "$shell_dir" ]]; then
+        mm_aviso "o clone atual ainda não traz install/lib.sh; ela chega com a atualização"
+      else
+        mm_aviso "sem clone local em $shell_dir: descrevendo a etapa 3 sem ler as listas do clone"
+      fi
       mm_info "[simulação] carregaria $shell_dir/install/lib.sh em subshell"
       mm_info "[simulação] instalaria as listas: ${listas[*]}"
       mm_info "[simulação] oficiais num lote pelo pacman; AUR um a um acumulando falhas"
@@ -641,7 +646,13 @@ EOF
 
       for lista in "${listas[@]}"; do
         arquivo="$JANGADA_PATH/install/pacotes/$lista"
-        [[ -f "$arquivo" ]] || morrer "lista de pacotes ausente: $arquivo"
+        if [[ ! -f "$arquivo" ]]; then
+          if (( simular )); then
+            aviso "o clone atual ainda não traz $lista; ela chega com a atualização"
+            continue
+          fi
+          morrer "lista de pacotes ausente: $arquivo"
+        fi
         while IFS= read -r pacote; do
           todos+=("$pacote")
         done < <(ler_lista "$arquivo")
@@ -738,13 +749,32 @@ EOF
 
   mm_etapa4_instaladores() {
     mm_info "Etapa 4: instaladores do Core e do Shell"
-    if (( simular )) && [[ ! -x "$core_dir/install.sh" || ! -x "$shell_dir/install.sh" ]]; then
-      mm_aviso "sem clones locais completos: descrevendo a etapa 4"
+    if (( simular )); then
       if [[ ! -e "$HOME/.zshrc" && ! -L "$HOME/.zshrc" ]]; then
         mm_info "[simulação] criaria $HOME/.zshrc vazio antes dos instaladores"
       fi
-      mm_info "[simulação] rodaria $core_dir/install.sh (Core primeiro)"
-      mm_info "[simulação] rodaria $shell_dir/install.sh (Shell depois)"
+      if [[ -x "$core_dir/install.sh" ]]; then
+        mm_info "simulando instalador do Core ($core_dir/install.sh)"
+        mm_executar_sem_jangada JANGADA_SIMULAR=1 "$core_dir/install.sh" \
+          || mm_morrer "simulação de $core_dir/install.sh falhou"
+      elif [[ -d "$core_dir" ]]; then
+        mm_aviso "o clone atual do Core ainda não traz install.sh; ele chega com a atualização"
+        mm_info "[simulação] rodaria $core_dir/install.sh (Core primeiro)"
+      else
+        mm_aviso "sem clone local do Core em $core_dir: descrevendo a etapa 4"
+        mm_info "[simulação] rodaria $core_dir/install.sh (Core primeiro)"
+      fi
+      if [[ -x "$shell_dir/install.sh" ]]; then
+        mm_info "simulando instalador do Shell ($shell_dir/install.sh)"
+        mm_executar_sem_jangada JANGADA_SIMULAR=1 "$shell_dir/install.sh" \
+          || mm_morrer "simulação de $shell_dir/install.sh falhou"
+      elif [[ -d "$shell_dir" ]]; then
+        mm_aviso "o clone atual do Shell ainda não traz install.sh; ele chega com a atualização"
+        mm_info "[simulação] rodaria $shell_dir/install.sh (Shell depois)"
+      else
+        mm_aviso "sem clone local do Shell em $shell_dir: descrevendo a etapa 4"
+        mm_info "[simulação] rodaria $shell_dir/install.sh (Shell depois)"
+      fi
       return 0
     fi
 
@@ -752,33 +782,20 @@ EOF
     [[ -x "$shell_dir/install.sh" ]] || mm_morrer "instalador do Shell ausente ou sem permissão em $shell_dir/install.sh"
 
     if [[ ! -e "$HOME/.zshrc" && ! -L "$HOME/.zshrc" ]]; then
-      if (( simular )); then
-        mm_info "[simulação] criaria $HOME/.zshrc vazio antes dos instaladores"
-      else
-        if ( set -C; : >"$HOME/.zshrc" ) 2>/dev/null; then
-          mm_ok "criado $HOME/.zshrc vazio"
-          _mm_feitos+=("Arquivo ~/.zshrc vazio criado antes da integração do shell")
-        fi
+      if ( set -C; : >"$HOME/.zshrc" ) 2>/dev/null; then
+        mm_ok "criado $HOME/.zshrc vazio"
+        _mm_feitos+=("Arquivo ~/.zshrc vazio criado antes da integração do shell")
       fi
     fi
 
-    if (( simular )); then
-      mm_info "simulando instalador do Core ($core_dir/install.sh)"
-      mm_executar_sem_jangada JANGADA_SIMULAR=1 "$core_dir/install.sh" \
-        || mm_morrer "simulação de $core_dir/install.sh falhou"
-      mm_info "simulando instalador do Shell ($shell_dir/install.sh)"
-      mm_executar_sem_jangada JANGADA_SIMULAR=1 "$shell_dir/install.sh" \
-        || mm_morrer "simulação de $shell_dir/install.sh falhou"
-    else
-      mm_info "executando instalador do Core ($core_dir/install.sh)"
-      mm_executar_sem_jangada "$core_dir/install.sh" \
-        || mm_morrer "falha em $core_dir/install.sh"
-      _mm_feitos+=("Core instalado ($core_dir/install.sh)")
-      mm_info "executando instalador do Shell ($shell_dir/install.sh)"
-      mm_executar_sem_jangada "$shell_dir/install.sh" \
-        || mm_morrer "falha em $shell_dir/install.sh"
-      _mm_feitos+=("Shell instalado ($shell_dir/install.sh)")
-    fi
+    mm_info "executando instalador do Core ($core_dir/install.sh)"
+    mm_executar_sem_jangada "$core_dir/install.sh" \
+      || mm_morrer "falha em $core_dir/install.sh"
+    _mm_feitos+=("Core instalado ($core_dir/install.sh)")
+    mm_info "executando instalador do Shell ($shell_dir/install.sh)"
+    mm_executar_sem_jangada "$shell_dir/install.sh" \
+      || mm_morrer "falha em $shell_dir/install.sh"
+    _mm_feitos+=("Shell instalado ($shell_dir/install.sh)")
   }
 
   mm_etapa5_clientes_ia() {
@@ -790,16 +807,16 @@ EOF
       else
         case "$cliente" in
           claude)
-            mm_aviso "claude não encontrado; consulte a página oficial do Claude Code para instalar e faça login no terminal comum"
-            _mm_pendencias+=("Instalar claude pela página oficial do Claude Code e fazer login")
+            mm_aviso "claude não encontrado; consulte a página oficial do Claude Code para instalar, faça login no terminal comum e rode ~/.local/share/jangada-core/install.sh 50"
+            _mm_pendencias+=("Instalar claude pela página oficial do Claude Code, fazer login e rodar ~/.local/share/jangada-core/install.sh 50")
             ;;
           codex)
-            mm_aviso "codex não encontrado; consulte a página oficial do Codex CLI para instalar e rode codex login no terminal comum"
-            _mm_pendencias+=("Instalar codex pela página oficial do Codex CLI e rodar codex login")
+            mm_aviso "codex não encontrado; consulte a página oficial do Codex CLI para instalar, rode codex login no terminal comum e depois rode ~/.local/share/jangada-core/install.sh 50"
+            _mm_pendencias+=("Instalar codex pela página oficial do Codex CLI, rodar codex login e depois rodar ~/.local/share/jangada-core/install.sh 50")
             ;;
           agy)
-            mm_aviso "agy não encontrado; consulte a página oficial do Antigravity (agy) para instalar e faça login no terminal comum"
-            _mm_pendencias+=("Instalar agy pela página oficial do Antigravity e fazer login")
+            mm_aviso "agy não encontrado; consulte a página oficial do Antigravity (agy) para instalar, faça login no terminal comum e rode ~/.local/share/jangada-core/install.sh 50"
+            _mm_pendencias+=("Instalar agy pela página oficial do Antigravity, fazer login e rodar ~/.local/share/jangada-core/install.sh 50")
             ;;
         esac
       fi
