@@ -37,10 +37,12 @@ git_real="$(command -v git)"
 python_real="$(command -v python3)"
 [[ -n "$git_real" && -n "$python_real" ]] || { echo "git ou python3 ausente"; exit 1; }
 
-# Remotos locais que simulam GitHub (Core e Shell).
+# Remotos locais que simulam GitHub (Core, Shell) e AUR (yay).
 remoto_core="$tmp/remoto-core"
 remoto_shell="$tmp/remoto-shell"
-mkdir -p "$remoto_core/bin" "$remoto_shell/bin" "$remoto_shell/install/pacotes"
+remoto_yay="$tmp/remoto-yay"
+mkdir -p "$remoto_core/bin" "$remoto_shell/bin" "$remoto_shell/install/pacotes" "$remoto_yay"
+printf 'pkgname=yay\npkgver=1\n' >"$remoto_yay/PKGBUILD"
 
 cp "$repo/install/lib.sh" "$remoto_shell/install/lib.sh"
 cp "$repo/install/pacotes/pessoal-essenciais.txt" "$remoto_shell/install/pacotes/"
@@ -59,6 +61,11 @@ cat >"$remoto_core/install.sh" <<EOF
 set -euo pipefail
 $gravar_env_jangada
 printf 'core-install args=[%s] tty=%s jvars=[%s]\n' "\$*" "\$tty_st" "\$jvars" >>"\$REGISTRO"
+if [ "\${JANGADA_SIMULAR:-0}" != "1" ] && [ "\${TESTE_CORE_INSTALL_PARCIAL:-0}" != "1" ]; then
+  mkdir -p "\$HOME/.local/bin"
+  printf '#!/usr/bin/env bash\n# gerado pelo jangada-core; não edite\nexit 0\n' >"\$HOME/.local/bin/jangada-update"
+  chmod +x "\$HOME/.local/bin/jangada-update"
+fi
 EOF
 
 cat >"$remoto_shell/install.sh" <<EOF
@@ -68,6 +75,13 @@ $gravar_env_jangada
 zshrc_st="ausente"
 [ -f "\$HOME/.zshrc" ] && zshrc_st="presente"
 printf 'shell-install args=[%s] tty=%s zshrc=%s jvars=[%s]\n' "\$*" "\$tty_st" "\$zshrc_st" "\$jvars" >>"\$REGISTRO"
+if [ "\${JANGADA_SIMULAR:-0}" != "1" ] && [ "\${TESTE_SHELL_INSTALL_PARCIAL:-0}" != "1" ]; then
+  mkdir -p "\${XDG_CONFIG_HOME:-\$HOME/.config}/jangada"
+  : >"\${XDG_CONFIG_HOME:-\$HOME/.config}/jangada/jangada.conf"
+  if [ -f "\$HOME/.zshrc" ] && ! grep -qF "# >>> jangada >>>" "\$HOME/.zshrc"; then
+    printf '\n# >>> jangada >>>\n# <<< jangada <<<\n' >>"\$HOME/.zshrc"
+  fi
+fi
 EOF
 
 cat >"$remoto_core/bin/jangada-update" <<EOF
@@ -85,16 +99,16 @@ if [ "\$modo" = "sem-fetch-zero" ]; then
   exit 0
 fi
 TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada-core" fetch --quiet origin
-if [ "\$*" != "--so-core" ] && [ -d "\$HOME/.local/share/jangada/.git" ]; then
-  TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada" fetch --quiet origin
-fi
 if [ "\$modo" = "recusar-zero" ]; then
+  if [ "\$*" != "--so-core" ] && command -v jangada-sistema-update >/dev/null 2>&1; then
+    jangada-sistema-update
+  fi
   echo "atualização recusada (saída 0)"
   exit 0
 fi
 TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada-core" merge --ff-only --quiet origin/main
-if [ "\$*" != "--so-core" ] && [ -d "\$HOME/.local/share/jangada/.git" ]; then
-  TESTE_GIT_INTERNO=1 git -C "\$HOME/.local/share/jangada" merge --ff-only --quiet origin/main
+if [ "\$*" != "--so-core" ] && command -v jangada-sistema-update >/dev/null 2>&1; then
+  jangada-sistema-update
 fi
 EOF
 
@@ -145,6 +159,7 @@ git_commit() {
 
 git_setup "$remoto_core" "feat(core): início"
 git_setup "$remoto_shell" "feat(shell): início"
+git_setup "$remoto_yay" "feat(yay): PKGBUILD falso"
 
 # Comandos falsos no PATH fechado.
 cat >"$falsos/git" <<'EOF'
@@ -186,6 +201,7 @@ if [ "$usar_insteadof" = "1" ]; then
     -c protocol.file.allow=always \
     -c "url.file://$TESTE_REMOTO_SHELL.insteadOf=https://github.com/felipintoslv/jangada.git" \
     -c "url.file://$TESTE_REMOTO_CORE.insteadOf=https://github.com/felipintoslv/jangada-core.git" \
+    -c "url.file://$TESTE_REMOTO_YAY.insteadOf=https://aur.archlinux.org/yay.git" \
     "$@"
 else
   exec env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$TESTE_GIT_REAL" "$@"
@@ -268,6 +284,10 @@ case "${1:-}" in
       echo "erro ao compilar $pkg" >&2
       exit 1
     fi
+    if [ -n "${TESTE_YAY_ZERO_SEM_INSTALAR:-}" ] && [ "$pkg" = "$TESTE_YAY_ZERO_SEM_INSTALAR" ]; then
+      echo "instalação de $pkg ignorada pelo usuário"
+      exit 0
+    fi
     printf '%s\n' "$pkg" >>"$INSTALADOS"
     exit 0
     ;;
@@ -287,7 +307,62 @@ fi
 exit 1
 EOF
 
+cat >"$falsos/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >>"$REGISTRO"
+if [ "${1:-}" = "is-enabled" ] && [ "${2:-}" = "display-manager.service" ]; then
+  [ "${TESTE_DM_HABILITADO:-1}" = "1" ] && exit 0
+  exit 1
+fi
+exit 1
+EOF
+
+cat >"$falsos/makepkg" <<'EOF'
+#!/usr/bin/env bash
+printf 'makepkg %s\n' "$*" >>"$REGISTRO"
+modo="${TESTE_MAKEPKG_MODO:-ok}"
+if [ "$modo" = "ctrlc" ]; then
+  printf 'PRONTO_CTRLC_YAY\n'
+  sleep 20
+  exit 0
+fi
+if [ "$modo" = "falha" ]; then
+  echo "erro ao compilar yay" >&2
+  exit 1
+fi
+if [ "$modo" = "ok" ] && [ -n "${TESTE_YAY_DEST:-}" ] && [ -n "${TESTE_YAY_ORIGEM:-}" ]; then
+  mkdir -p "$TESTE_YAY_DEST"
+  cp "$TESTE_YAY_ORIGEM" "$TESTE_YAY_DEST/yay"
+  chmod +x "$TESTE_YAY_DEST/yay"
+fi
+exit 0
+EOF
+
+cat >"$falsos/checkupdates" <<'EOF'
+#!/usr/bin/env bash
+printf 'checkupdates %s\n' "$*" >>"$REGISTRO"
+case "${TESTE_CHECKUPDATES:-nada}" in
+  nada) exit 2 ;;
+  pendente)
+    printf 'linux 6.12.1-1 -> 6.12.2-1\n'
+    exit 0
+    ;;
+  erro) exit 1 ;;
+  *) exit 2 ;;
+esac
+EOF
+
 chmod +x "$falsos"/*
+
+# Pastas de PATH alternativas para testar ausência de yay e de checkupdates.
+falsos_sem_yay="$tmp/falsos-sem-yay"
+falsos_sem_cu="$tmp/falsos-sem-cu"
+mkdir -p "$falsos_sem_yay" "$falsos_sem_cu"
+for f in "$falsos"/*; do
+  bn="$(basename "$f")"
+  [ "$bn" != "yay" ] && ln -sf "$f" "$falsos_sem_yay/$bn"
+  [ "$bn" != "checkupdates" ] && ln -sf "$f" "$falsos_sem_cu/$bn"
+done
 
 # Catálogo fixo de pacotes oficiais e AUR correspondendo às listas pessoais.
 PACOTES_OFICIAIS="$tmp/oficiais.txt"
@@ -370,6 +445,7 @@ import time
 def main():
     saida_arq = sys.argv[1]
     respostas = os.environ.get('TESTE_RESPOSTA_SYU', 's')
+    resposta_yay = os.environ.get('TESTE_RESPOSTA_YAY', 'n')
     ctrlc_marca = os.environ.get('TESTE_ENVIAR_CTRLC_EM', '')
     cwd = os.environ.get('TESTE_CWD', os.getcwd())
     cmd = sys.argv[2:]
@@ -390,6 +466,7 @@ def main():
 
     buf = bytearray()
     syu_respondido = False
+    yay_respondido = False
     ctrlc_enviado = False
     prazo = time.monotonic() + 30.0
 
@@ -410,6 +487,9 @@ def main():
                     continue
                 buf.extend(dados)
                 texto = buf.decode('utf-8', errors='replace')
+                if not yay_respondido and 'Compilar e instalar o yay do AUR?' in texto:
+                    os.write(master, (resposta_yay + '\n').encode('utf-8'))
+                    yay_respondido = True
                 if not syu_respondido and 'pacman -Syu antes de instalar os pacotes?' in texto:
                     os.write(master, (respostas + '\n').encode('utf-8'))
                     syu_respondido = True
@@ -496,6 +576,7 @@ rodar_pty() {
     TESTE_GIT_REAL="$git_real" \
     TESTE_REMOTO_SHELL="$remoto_shell" \
     TESTE_REMOTO_CORE="$remoto_core" \
+    TESTE_REMOTO_YAY="$remoto_yay" \
     REGISTRO="$REGISTRO" \
     INSTALADOS="$INSTALADOS" \
     PROVEDORES="$PROVEDORES" \
@@ -524,6 +605,7 @@ rodar_sem_tty() {
     TESTE_GIT_REAL="$git_real" \
     TESTE_REMOTO_SHELL="$remoto_shell" \
     TESTE_REMOTO_CORE="$remoto_core" \
+    TESTE_REMOTO_YAY="$remoto_yay" \
     REGISTRO="$REGISTRO" \
     INSTALADOS="$INSTALADOS" \
     PROVEDORES="$PROVEDORES" \
@@ -902,6 +984,129 @@ preparar_ambiente
 rodar_pty TESTE_REMOTO_SHELL="$remoto_quebrado" TESTE_RESPOSTA_SYU=n; rc=$?
 conferir "fora da simulação, lista pessoal ausente continua falhando ($rc)" test "$rc" -ne 0
 conferir "fora da simulação explica lista de pacotes ausente" grep -q 'lista de pacotes ausente' "$SAIDA"
+
+echo "== 16. Interrupção após clones: PATH do Shell no jangada-update encontra shell-update"
+preparar_ambiente
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+  remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+  clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+  remote set-url origin "https://github.com/felipintoslv/jangada.git"
+echo "avanco-pos-interrupcao" >"$remoto_shell/avanco-pos-interrupcao.txt"
+git_commit "$remoto_shell" "feat(shell): avanço após interrupção antes do install.sh"
+: >"$REGISTRO"
+rodar_pty --sem-trabalho --sem-midia; rc=$?
+conferir "retomada após clones sem PATH do Shell conclui ($rc)" test "$rc" -eq 0
+conferir "core/bin/jangada-update encontrou e chamou jangada-sistema-update via PATH" \
+  grep -q '^shell-update args=\[\]' "$REGISTRO"
+conferir "Shell avançou para o novo commit" test -f "$HOME_T/.local/share/jangada/avanco-pos-interrupcao.txt"
+
+echo "== 17. Construção do yay, sudo -v negado e pacman -Syu falhando"
+preparar_ambiente
+rodar_pty TESTE_SEM_SUDO=1; rc=$?
+conferir "sudo -v negado falha ($rc)" test "$rc" -ne 0
+conferir "sudo -v negado explica motivo" grep -q 'autenticar com sudo' "$SAIDA"
+
+preparar_ambiente
+rodar_pty TESTE_RESPOSTA_SYU=s TESTE_SYU_FALHA=1 --sem-trabalho --sem-midia; rc=$?
+conferir "pacman -Syu falhando encerra diferente de 0 ($rc)" test "$rc" -ne 0
+conferir "pacman -Syu falhando explica motivo" grep -q 'sudo pacman -Syu falhou' "$SAIDA"
+
+# Sem yay: recusa de compilação.
+preparar_ambiente
+rodar_pty PATH="$falsos_sem_yay:$util" TESTE_RESPOSTA_YAY=n TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "sem yay e recusa conclui ($rc)" test "$rc" -eq 0
+conferir "recusa do yay lista pacotes do AUR pendentes no resumo" \
+  bash -c 'grep -q "Sem paru ou yay" "$1" && grep -q "zen-browser-bin" "$1"' _ "$SAIDA"
+
+# Sem yay: aceite e makepkg instala yay em pasta já presente no PATH.
+yay_dest="$tmp/bin-yay-instalado"
+rm -rf "$yay_dest"; mkdir -p "$yay_dest"
+preparar_ambiente
+rodar_pty PATH="$yay_dest:$falsos_sem_yay:$util" \
+  TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ok TESTE_YAY_DEST="$yay_dest" TESTE_YAY_ORIGEM="$falsos/yay" \
+  TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "compilação do yay com sucesso conclui ($rc)" test "$rc" -eq 0
+conferir "makepkg -si foi chamado e yay usado na etapa 3" \
+  bash -c 'grep -qx "makepkg -si" "$1" && grep -qx "yay -S --needed zen-browser-bin" "$1"' _ "$REGISTRO"
+conferir "resumo registra yay compilado e instalado" grep -q 'yay compilado e instalado do AUR' "$SAIDA"
+
+# Sem yay: aceite e makepkg falha -> segue com pendência.
+preparar_ambiente
+rodar_pty PATH="$falsos_sem_yay:$util" \
+  TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=falha TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "makepkg falhando segue até o resumo ($rc)" test "$rc" -eq 0
+conferir "makepkg falhando registra pendência no resumo" grep -q 'Instalação do yay falhou' "$SAIDA"
+
+# Sem yay: aceite e Ctrl+C durante makepkg -> para e limpa pasta temporária.
+preparar_ambiente
+rodar_pty PATH="$falsos_sem_yay:$util" \
+  TESTE_RESPOSTA_YAY=s TESTE_MAKEPKG_MODO=ctrlc TESTE_ENVIAR_CTRLC_EM=PRONTO_CTRLC_YAY \
+  --sem-trabalho --sem-midia; rc=$?
+conferir "Ctrl+C durante compilação do yay encerra diferente de 0 ($rc)" test "$rc" -ne 0
+conferir "Ctrl+C durante compilação do yay não deixa pasta temporária em TMPDIR" \
+  test -z "$(find "$TMPDIR_SIM" -mindepth 1)"
+
+echo "== 18. display-manager.service (SDDM no resumo, sem habilitar)"
+preparar_ambiente
+rodar_pty TESTE_DM_HABILITADO=0 TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "sem display-manager habilitado conclui ($rc)" test "$rc" -eq 0
+conferir "mostra sudo systemctl enable sddm.service no resumo" grep -q 'sudo systemctl enable sddm.service' "$SAIDA"
+conferir "nunca executa systemctl enable" bash -c '! grep -q "^systemctl enable" "$1"' _ "$REGISTRO"
+
+preparar_ambiente
+rodar_pty TESTE_DM_HABILITADO=1 TESTE_RESPOSTA_SYU=n --sem-trabalho --sem-midia; rc=$?
+conferir "com display-manager habilitado conclui ($rc)" test "$rc" -eq 0
+conferir "não mostra sudo systemctl enable sddm.service quando já há gerenciador" \
+  bash -c '! grep -q "sudo systemctl enable sddm.service" "$1"' _ "$SAIDA"
+
+echo "== 19. checkupdates pós-atualizador (saída 2, saída 0 com pacotes, saída 1 e ausente)"
+clonar_dois() {
+  preparar_ambiente
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+    clone --quiet "file://$remoto_core" "$HOME_T/.local/share/jangada-core"
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada-core" \
+    remote set-url origin "https://github.com/felipintoslv/jangada-core.git"
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -c protocol.file.allow=always \
+    clone --quiet "file://$remoto_shell" "$HOME_T/.local/share/jangada"
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$git_real" -C "$HOME_T/.local/share/jangada" \
+    remote set-url origin "https://github.com/felipintoslv/jangada.git"
+}
+
+clonar_dois
+rodar_pty TESTE_CHECKUPDATES=nada --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates saída 2 (nada pendente) não oferece -Syu ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && ! grep -qx "pacman -Syu" "$2" && ! grep -q "sistema com atualizações pendentes" "$3"' _ "$rc" "$REGISTRO" "$SAIDA"
+
+clonar_dois
+rodar_pty TESTE_CHECKUPDATES=pendente TESTE_RESPOSTA_SYU=s --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates saída 0 com texto registra pendência e oferece -Syu antes do lote ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "sistema com atualizações pendentes" "$3" && grep -qx "pacman -Syu" "$2"' _ "$rc" "$REGISTRO" "$SAIDA"
+
+clonar_dois
+rodar_pty TESTE_CHECKUPDATES=erro --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates saída 1 avisa que não deu para conferir e segue ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "não foi possível conferir atualizações pendentes" "$2"' _ "$rc" "$SAIDA"
+
+clonar_dois
+rodar_pty PATH="$falsos_sem_cu:$util" --sem-trabalho --sem-midia; rc=$?
+conferir "checkupdates ausente avisa e segue sem erro ($rc)" \
+  bash -c '[ "$1" -eq 0 ] && grep -q "checkupdates não encontrado" "$2"' _ "$rc" "$SAIDA"
+
+echo "== 20. Conferência pós-execução (yay sai 0 sem instalar; install.sh sai 0 parcial)"
+preparar_ambiente
+rodar_pty TESTE_RESPOSTA_SYU=n TESTE_YAY_ZERO_SEM_INSTALAR=zen-browser-bin \
+  TESTE_CORE_INSTALL_PARCIAL=1 TESTE_SHELL_INSTALL_PARCIAL=1 --sem-trabalho --sem-midia; rc=$?
+conferir "yay saída 0 sem instalar e install.sh parcial terminam com pendências ($rc)" test "$rc" -eq 0
+conferir "yay saída 0 sem instalar não entra em Concluído e aparece como falha AUR" \
+  bash -c '! grep -q "Pacote do AUR instalado: zen-browser-bin" "$1" && grep -q "Pacotes do AUR com falha: zen-browser-bin" "$1"' _ "$SAIDA"
+conferir "install.sh parcial do Core não entra em Concluído e registra pendência" \
+  bash -c '! grep -q "Core instalado (" "$1" && grep -q "Core: install.sh terminou sem instalar" "$1"' _ "$SAIDA"
+conferir "install.sh parcial do Shell não entra em Concluído e registra pendência" \
+  bash -c '! grep -q "Shell instalado (" "$1" && grep -q "Shell: install.sh terminou sem concluir" "$1"' _ "$SAIDA"
 
 if ((falhas)); then
   echo "--- última saída"
