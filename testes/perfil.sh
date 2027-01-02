@@ -574,6 +574,9 @@ class TestePerfil(unittest.TestCase):
             ('cmd-com-sufixo-sem-aspas', 'export TOK' + 'EN=$(echo ok)' + val_api + '\n', 1, val_api),
             ('exp-sozinha-dois-pontos-igual', ': "${' + 'API_' + 'KEY:=' + val_api + '}"\n', 1, val_api),
             ('exp-sozinha-dois-pontos-menos', 'echo "${' + 'DB_' + 'PASS:-' + val_api + '}"\n', 1, val_api),
+            ('exp-em-aspas-simples', "sh -c ': ${" + 'API_' + 'KEY:=' + val_api + "}'\n", 1, val_api),
+            ('crase-com-sufixo', 'TOK' + 'EN=`cat x`' + val_api + '\n', 1, val_api),
+            ('crase-com-sufixo-aspas', 'TOK' + 'EN="`cat x`' + val_api + '"\n', 1, val_api),
             ('cli-mysql-password', 'mysql --pass' + 'word=' + val_api + ' -u root\n', 1, val_api),
             ('cli-inicio-linha-password', '--pass' + 'word=' + val_api + '\n', 1, val_api),
             ('password-store-sem-traco', 'pass' + 'word-store="' + val_api + '"\n', 1, val_api),
@@ -621,6 +624,10 @@ class TestePerfil(unittest.TestCase):
             'API_' + 'KEY="$(secret-tool lookup service "x")"\n'
             'TOK' + 'EN="$(jq -r .token "$cfg")"\n'
             'SEN' + 'HA=$(pass show "$(hostname)")\n'
+            'TOK' + 'EN=`cat x`\n'
+            'TOK' + 'EN="`cat x`"\n'
+            "sh -c ': ${" + 'API_' + "KEY:=$OUTRA_REF}'\n"
+            'local tok' + 'en = os.getenv("T")\n'
             'chromium --pass' + 'word-store=gnome-libsecret\n'
             'url="https://exemplo.invalid/api?api_' + 'key=curto&outro=valor_muito_longo_123"\n'
             'url="https://exemplo.invalid/api?x=1&tok' + 'en=$MEU_REF&y=valor_muito_longo_123"\n'
@@ -637,12 +644,13 @@ class TestePerfil(unittest.TestCase):
         )
         r_ok = self.rodar(self.casa_a, 'exportar', str(self.pasta_perfil))
         self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
-        self.assertIn('alacritty.toml:33', r_ok.stderr)
+        self.assertIn('alacritty.toml:37', r_ok.stderr)
 
         # 6b. Desempenho em linhas patológicas (< 2 s cada): 200 mil chars, 20 mil ${TOKEN:- e $(.
         casos_perf = [
             ('200k-chars', 'x = "' + ('a' * 200_000) + '"\n', True),
-            ('20k-exp', ('${TOK' + 'EN:-') * 20_000 + '\n', True),
+            ('20k-exp-abertas', ('${TOK' + 'EN:-') * 20_000 + '\n', False),
+            ('20k-exp-curtas', ('${TOK' + 'EN:-a ') * 20_000 + '\n', True),
             ('20k-cmd', 'x=' + ('$('*20_000) + '\n', True),
             ('20k-cmd-segredo', 'TOK' + 'EN=' + ('$('*20_000) + '\n', False),
         ]
