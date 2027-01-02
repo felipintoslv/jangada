@@ -22,7 +22,9 @@ source "$JANGADA_PATH/install/lib.sh"
 
 TEMA_ORIGEM="$JANGADA_PATH/default/sddm/jangada"
 TEMA_DESTINO="/usr/share/sddm/themes/jangada"
-[[ -n "$_sddm_tema_teste" ]] && TEMA_DESTINO="$_sddm_tema_teste"
+if [[ -n "$_sddm_tema_teste" ]]; then
+  TEMA_DESTINO="$_sddm_tema_teste"
+fi
 SESSOES="/usr/local/share/jangada/sessoes"
 SESSOES_X11="/usr/local/share/jangada/sessoes-x11"
 # Os arquivos de /etc/sddm.conf.d são lidos em ordem alfabética e o último

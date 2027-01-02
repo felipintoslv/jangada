@@ -26,6 +26,7 @@ conf_usuario="$JANGADA_CONFIG/jangada.conf"
 cache_papel="$JANGADA_ESTADO/papel"
 papeis_hyprlock="$JANGADA_CONFIG/hyprlock/papeis.conf"
 hyprlock_conf="$JANGADA_CONFIG/hyprlock/hyprlock.conf"
+_aviso_tabela_emitido=0
 
 # Núcleo em Python isolado (-I): leitura validada de temas/temas.json,
 # estado do ciclo, escrita atômica do bloqueio e montagem/gravação do SDDM.
@@ -407,7 +408,8 @@ def atualizar_sddm(tema_teste, jangada_config, jangada_path, estado_dir, modo, t
 
         try:
             ordem, temas = carregar_temas(jangada_path)
-        except ValueError:
+        except ValueError as erro:
+            print(f'AVISO_TABELA\t{erro}')
             return
 
         if modo in ('proximo', 'paleta'):
@@ -494,6 +496,9 @@ def atualizar_sddm(tema_teste, jangada_config, jangada_path, estado_dir, modo, t
                 aviso_motivo = 'a tela de login ficou só com as cores; para usar este papel lá também: jangada-sddm aplicar'
 
         gerado = Path(jangada_config) / 'sddm/theme.conf.user'
+        if not ler_cores_sddm(gerado):
+            print('AVISO\ttela de login mantida: sem cores válidas em sddm/theme.conf.user')
+            return
         conteudo_novo = montar_sddm_conf(gerado, fundo, papel_origem, ajuste)
 
         uid = os.getuid()
@@ -749,9 +754,9 @@ def main():
             print('')
             print('')
     elif acao == 'gravar-papeis':
-        papeis_arq, brilho = Path(args[0]), args[1]
+        papeis_arq, brilho, entradas = Path(args[0]), args[1], args[2]
         linhas = ['# Gerado pelo jangada-tema: fundo de cada tela, sem corte. Não edite.']
-        for entrada in sys.stdin.read().splitlines():
+        for entrada in entradas.splitlines():
             if not entrada or '\t' not in entrada:
                 continue
             nome, caminho = entrada.split('\t', 1)
@@ -953,8 +958,8 @@ gravar_bloqueio() {
     if [[ "$modo" != imagem && "$modo" != cor ]]; then
       if leitura_tema="$(tema_py bloqueio-tema "$JANGADA_ESTADO" "$JANGADA_PATH" "$modo" "$tema_arg" 2>&1)"; then
         {
-          IFS= read -r tema_bloq
-          IFS= read -r tema_brilho
+          IFS= read -r tema_bloq || true
+          IFS= read -r tema_brilho || true
         } <<<"$leitura_tema"
         if imagem_bloqueio_valida "$tema_bloq"; then
           img="$tema_bloq"
@@ -962,6 +967,7 @@ gravar_bloqueio() {
         fi
       elif [[ "$modo" == aplicar-papel ]]; then
         aviso "$leitura_tema"
+        _aviso_tabela_emitido=1
       fi
     fi
     if [[ -z "$img" ]] && imagem_bloqueio_valida "$reserva"; then
@@ -1010,22 +1016,30 @@ gravar_bloqueio() {
     linhas_saida+="${nome}"$'\t'"${caminho}"$'\n'
   done <<<"$lista_telas"
 
-  if ! printf '%s' "$linhas_saida" | tema_py gravar-papeis "$papeis_hyprlock" "$brilho"; then
+  if ! tema_py gravar-papeis "$papeis_hyprlock" "$brilho" "$linhas_saida"; then
     aviso "não foi possível atualizar $papeis_hyprlock"
   fi
 }
 
 atualizar_sddm() {
   local modo="$1" tema_arg="${2:-}" papel_atual="${3:-}" saida tipo msg
-  simulando && return 0
+  if simulando; then
+    return 0
+  fi
   if ! saida="$(tema_py atualizar-sddm "$_sddm_tema_teste" "$JANGADA_CONFIG" "$JANGADA_PATH" \
     "$JANGADA_ESTADO" "$modo" "$tema_arg" "$papel_atual" "$JANGADA_PAPEL_AJUSTE")"; then
     aviso "falha ao atualizar a tela de login; rode jangada-sddm aplicar"
     return 0
   fi
   while IFS=$'\t' read -r tipo msg; do
-    [[ "$tipo" == AVISO && -n "$msg" ]] && aviso "$msg"
+    if [[ "$tipo" == AVISO && -n "$msg" ]]; then
+      aviso "$msg"
+    elif [[ "$tipo" == AVISO_TABELA && -n "$msg" ]] && (( ! _aviso_tabela_emitido )); then
+      aviso "$msg"
+      _aviso_tabela_emitido=1
+    fi
   done <<<"$saida"
+  return 0
 }
 
 aplicar_papel() {
