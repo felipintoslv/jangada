@@ -1,0 +1,499 @@
+#!/usr/bin/env bash
+# Migração de 01/01/2027: agenda local em ~/.config/jangada/agenda.json e
+# ocultação padrão dos arquivos de agenda no isolamento.
+#
+# O jangada-calendario deixou de sincronizar por URL em calendario-cache.json
+# e passou a atualizar a agenda por jangada-agenda a partir de .ics ou .zip,
+# gravando em ~/.config/jangada/agenda.json (modo 0600).
+#
+# Esta migração:
+# (a) garante em ~/.config/jangada/jangada.conf que JANGADA_ISOLAR_OCULTAR_EXTRA
+#     oculte ~/.config/jangada/agenda.json e ~/.config/jangada/eventos.json;
+# (b) só depois disso, converte ~/.local/state/jangada/calendario-cache.json
+#     válido para ~/.config/jangada/agenda.json quando agenda.json ainda não
+#     existe, relê para conferir os eventos e só então remove o cache antigo,
+#     sem criar .bak legível ao agente.
+set -euo pipefail
+# shellcheck source=install/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../install/lib.sh"
+
+raiz_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+conf="$JANGADA_CONFIG/jangada.conf"
+modelo="$raiz_repo/config/jangada.conf"
+cache="$JANGADA_ESTADO/calendario-cache.json"
+agenda="$JANGADA_CONFIG/agenda.json"
+
+# Passo (a): ocultação padrão em jangada.conf.
+if [[ -L "$JANGADA_CONFIG" ]]; then
+  aviso "$JANGADA_CONFIG é um link simbólico; nada mudou"
+  exit 0
+fi
+
+if [[ -L "$conf" ]]; then
+  aviso "$conf é um link simbólico; nada mudou"
+  exit 0
+fi
+
+if [[ ! -e "$conf" ]]; then
+  if [[ ! -f "$modelo" || -L "$modelo" ]]; then
+    aviso "modelo $modelo ausente; não foi possível criar $conf e nada mudou"
+    exit 0
+  fi
+  copiar_se_ausente "$modelo" "$conf" || {
+    aviso "não consegui criar $conf; migração do cache adiada"
+    exit 0
+  }
+else
+  if [[ ! -f "$conf" ]]; then
+    aviso "$conf não é um arquivo regular; nada mudou"
+    exit 0
+  fi
+
+  tmp_conf="$(mktemp)"
+  trap 'rm -f "$tmp_conf"' EXIT
+
+  status_conf=""
+  msg_conf=""
+  while IFS=$'\t' read -r col1 col2; do
+    status_conf="$col1"
+    msg_conf="$col2"
+  done < <(python3 - "$conf" "$tmp_conf" "$JANGADA_CONFIG" <<'PY'
+import errno
+import os
+import re
+import stat
+import sys
+
+conf_path, tmp_path, jangada_config = sys.argv[1], sys.argv[2], sys.argv[3]
+home = os.path.normpath(os.environ.get("HOME") or os.path.expanduser("~"))
+cfg_norm = os.path.normpath(jangada_config)
+
+flags = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+)
+try:
+    fd = os.open(conf_path, flags)
+except OSError as e:
+    print(f"aviso\tnão consegui abrir {conf_path}: {e}")
+    sys.exit(0)
+
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        print(f"aviso\t{conf_path} não é um arquivo regular; nada mudou")
+        sys.exit(0)
+    if st.st_size > 1024 * 1024:
+        print(f"aviso\t{conf_path} excede o tamanho esperado; nada mudou")
+        sys.exit(0)
+    with os.fdopen(fd, "rb") as f:
+        bruto = f.read(1024 * 1024 + 1)
+    fd = -1
+finally:
+    if fd >= 0:
+        os.close(fd)
+
+if len(bruto) > 1024 * 1024:
+    print(f"aviso\t{conf_path} excede o tamanho esperado; nada mudou")
+    sys.exit(0)
+
+try:
+    texto = bruto.decode("utf-8")
+except UnicodeDecodeError:
+    print(f"aviso\t{conf_path} não é UTF-8 válido; nada mudou")
+    sys.exit(0)
+
+linhas = texto.splitlines(keepends=True)
+re_ativa = re.compile(r"^JANGADA_ISOLAR_OCULTAR_EXTRA=(.*)$")
+re_indentada = re.compile(r"^[ \t]+JANGADA_ISOLAR_OCULTAR_EXTRA=")
+indices_ativas = []
+for idx, linha in enumerate(linhas):
+    sem_fim = linha.rstrip("\r\n")
+    if re_indentada.match(sem_fim):
+        print(
+            f"aviso\t{conf_path} tem JANGADA_ISOLAR_OCULTAR_EXTRA com espaços "
+            "no início; ajuste manualmente"
+        )
+        sys.exit(0)
+    if re_ativa.match(sem_fim):
+        indices_ativas.append(idx)
+
+if len(indices_ativas) > 1:
+    print(
+        f"aviso\t{conf_path} tem mais de uma linha ativa de "
+        "JANGADA_ISOLAR_OCULTAR_EXTRA; ajuste manualmente"
+    )
+    sys.exit(0)
+
+padrao_cfg = os.path.normpath(os.path.join(home, ".config", "jangada"))
+if cfg_norm == padrao_cfg:
+    obrigatorios = [
+        ("agenda.json", "~/.config/jangada/agenda.json"),
+        ("eventos.json", "~/.config/jangada/eventos.json"),
+    ]
+else:
+    obrigatorios = [
+        ("agenda.json", os.path.join(cfg_norm, "agenda.json")),
+        ("eventos.json", os.path.join(cfg_norm, "eventos.json")),
+    ]
+
+def alvo_do_nome(nome):
+    return os.path.normpath(os.path.join(cfg_norm, nome))
+
+def normalizar_item(item):
+    if not item or item != item.strip():
+        return None
+    if item == "~":
+        return home
+    if item.startswith("~/"):
+        return os.path.normpath(os.path.join(home, item[2:]))
+    if item in ("$HOME", "${HOME}"):
+        return home
+    if item.startswith("$HOME/"):
+        return os.path.normpath(os.path.join(home, item[6:]))
+    if item.startswith("${HOME}/"):
+        return os.path.normpath(os.path.join(home, item[8:]))
+    if os.path.isabs(item):
+        return os.path.normpath(item)
+    return os.path.normpath(os.path.join(home, item))
+
+if len(indices_ativas) == 1:
+    idx = indices_ativas[0]
+    linha_orig = linhas[idx]
+    fim_linha = "\r\n" if linha_orig.endswith("\r\n") else ("\n" if linha_orig.endswith("\n") else "\n")
+    sem_fim = linha_orig.rstrip("\r\n")
+    prefixo, valor = sem_fim.split("=", 1)
+    valor_limpo = valor.rstrip(" \t")
+    if '"' in valor_limpo or "'" in valor_limpo:
+        print(
+            f"aviso\tJANGADA_ISOLAR_OCULTAR_EXTRA em {conf_path} usa aspas; "
+            "ajuste manualmente"
+        )
+        sys.exit(0)
+    if valor_limpo and valor_limpo[0] in (" ", "\t"):
+        print(
+            f"aviso\tJANGADA_ISOLAR_OCULTAR_EXTRA em {conf_path} tem espaço após =; "
+            "ajuste manualmente"
+        )
+        sys.exit(0)
+
+    itens_orig = [p for p in valor_limpo.split(":") if p != ""] if valor_limpo else []
+    normalizados = {normalizar_item(p) for p in itens_orig}
+    normalizados.discard(None)
+
+    faltam = []
+    for nome, canonico in obrigatorios:
+        if alvo_do_nome(nome) not in normalizados:
+            faltam.append(canonico)
+
+    if not faltam:
+        print(f"ok\t{conf_path} já oculta agenda.json e eventos.json")
+        sys.exit(0)
+
+    novos_itens = itens_orig + faltam
+    linhas[idx] = f"{prefixo}={':'.join(novos_itens)}{fim_linha}"
+    novo_texto = "".join(linhas)
+    with open(tmp_path, "w", encoding="utf-8") as out:
+        out.write(novo_texto)
+    print(f"alterar\tacrescentados {', '.join(faltam)} em {conf_path}")
+    sys.exit(0)
+
+# Sem linha ativa: acrescenta no fim com comentário.
+linha_extra = ":".join(canonico for _, canonico in obrigatorios)
+bloco = (
+    "# Oculta a agenda e os eventos do calendário para agentes isolados.\n"
+    f"JANGADA_ISOLAR_OCULTAR_EXTRA={linha_extra}\n"
+)
+if texto and not texto.endswith("\n"):
+    novo_texto = texto + "\n\n" + bloco
+elif texto:
+    novo_texto = texto + "\n" + bloco
+else:
+    novo_texto = bloco
+
+with open(tmp_path, "w", encoding="utf-8") as out:
+    out.write(novo_texto)
+print(f"alterar\tcriada linha JANGADA_ISOLAR_OCULTAR_EXTRA em {conf_path}")
+PY
+  )
+
+  case "$status_conf" in
+    ok)
+      ok "$msg_conf"
+      ;;
+    alterar)
+      if simulando; then
+        info "[simulação] atualizaria $conf ($msg_conf)"
+      else
+        if ! gravar_configuracao "$tmp_conf" "$conf"; then
+          aviso "não consegui atualizar $conf; migração do cache adiada"
+          exit 0
+        fi
+        ok "$msg_conf"
+      fi
+      ;;
+    *)
+      aviso "${msg_conf:-não consegui conferir $conf; nada mudou}"
+      exit 0
+      ;;
+  esac
+fi
+
+# Passo (b): migrar calendario-cache.json válido para agenda.json.
+if [[ -L "$JANGADA_ESTADO" ]]; then
+  aviso "$JANGADA_ESTADO é um link simbólico; cache não migrado"
+  exit 0
+fi
+
+if [[ -L "$agenda" ]]; then
+  aviso "$agenda é um link simbólico; cache não migrado"
+  exit 0
+fi
+
+if [[ -L "$cache" ]]; then
+  aviso "$cache é um link simbólico; nada mudou"
+  exit 0
+fi
+
+if [[ -e "$agenda" ]]; then
+  ok "$agenda já existe; cache antigo mantido"
+  exit 0
+fi
+
+if [[ ! -e "$cache" ]]; then
+  ok "sem $cache; nada a migrar"
+  exit 0
+fi
+
+if [[ ! -f "$cache" ]]; then
+  aviso "$cache não é um arquivo regular; nada mudou"
+  exit 0
+fi
+
+simular_flag=0
+simulando && simular_flag=1
+
+status_cache=""
+msg_cache=""
+while IFS=$'\t' read -r col1 col2; do
+  status_cache="$col1"
+  msg_cache="$col2"
+done < <(python3 - "$cache" "$agenda" "$JANGADA_CONFIG" "$JANGADA_ESTADO" "$simular_flag" <<'PY'
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+
+cache_path, agenda_path, cfg_dir, est_dir, simular_s = sys.argv[1:6]
+simular = simular_s == "1"
+MAX_BYTES = 10 * 1024 * 1024
+MAX_TITULO = 200
+
+_RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RE_ANSI = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+    r"|\x9d[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\)?"
+    r"|\x1b[PX^_][^\x1b]*(?:\x1b\\)?"
+    r"|[\x90\x98\x9e\x9f][^\x9c\x1b]*(?:\x9c|\x1b\\)?"
+    r"|\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+    r"|\x1b[ -/]*[@-~]"
+)
+_RE_CONTROLES = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
+
+def sanitizar(texto):
+    limpo = _RE_ANSI.sub("", texto)
+    limpo = limpo.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    limpo = limpo.replace("\x85", " ").replace("\u2028", " ").replace("\u2029", " ")
+    limpo = _RE_CONTROLES.sub("", limpo)
+    limpo = re.sub(r" {2,}", " ", limpo).strip()
+    if len(limpo) > MAX_TITULO:
+        limpo = limpo[:MAX_TITULO].rstrip()
+    return limpo
+
+def ler_seguro(caminho):
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(caminho, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("não é arquivo regular")
+        if st.st_size > MAX_BYTES:
+            raise OSError("excede o limite de tamanho")
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            dados = f.read(MAX_BYTES + 1)
+        if len(dados) > MAX_BYTES:
+            raise OSError("excede o limite de tamanho")
+        return dados, st
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+try:
+    bruto, st_cache = ler_seguro(cache_path)
+except OSError as e:
+    print(f"aviso\tnão consegui ler {cache_path}: {e}; nada mudou")
+    sys.exit(0)
+
+try:
+    dados = json.loads(bruto.decode("utf-8"))
+except (json.JSONDecodeError, UnicodeDecodeError):
+    print(f"aviso\t{cache_path} não contém JSON válido; nada mudou")
+    sys.exit(0)
+
+if not isinstance(dados, dict) or not all(
+    isinstance(k, str)
+    and _RE_DATA.match(k)
+    and isinstance(v, list)
+    and all(isinstance(t, str) for t in v)
+    for k, v in dados.items()
+):
+    print(f"aviso\t{cache_path} tem formato inválido; nada mudou")
+    sys.exit(0)
+
+eventos = {}
+for chave in sorted(dados.keys()):
+    try:
+        datetime.date.fromisoformat(chave)
+    except ValueError:
+        print(f"aviso\t{cache_path} contém data inválida ({chave}); nada mudou")
+        sys.exit(0)
+    itens = []
+    for item in dados[chave]:
+        limpo = sanitizar(item)
+        if limpo and limpo not in itens:
+            itens.append(limpo)
+    if itens:
+        eventos[chave] = itens
+
+atualizado_em = (
+    datetime.datetime.fromtimestamp(st_cache.st_mtime, tz=datetime.timezone.utc)
+    .astimezone()
+    .replace(microsecond=0)
+    .isoformat()
+)
+payload = {
+    "versao": 1,
+    "atualizado_em": atualizado_em,
+    "sha256": None,
+    "eventos": eventos,
+}
+
+if simular:
+    print(f"simular\tmigraria {cache_path} para {agenda_path} e removeria {cache_path}")
+    sys.exit(0)
+
+trava_path = os.path.join(cfg_dir, ".agenda.json.trava")
+os.makedirs(cfg_dir, exist_ok=True)
+flags_trava = (
+    os.O_RDWR
+    | os.O_CREAT
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+)
+try:
+    fd_trava = os.open(trava_path, flags_trava, 0o600)
+except OSError as e:
+    print(f"aviso\tnão consegui abrir a trava {trava_path}: {e}; nada mudou")
+    sys.exit(0)
+
+try:
+    st_trava = os.fstat(fd_trava)
+    if not stat.S_ISREG(st_trava.st_mode):
+        print(f"aviso\t{trava_path} não é arquivo regular; nada mudou")
+        sys.exit(0)
+    fcntl.flock(fd_trava, fcntl.LOCK_EX)
+
+    if os.path.islink(agenda_path):
+        print(f"aviso\t{agenda_path} é um link simbólico; nada mudou")
+        sys.exit(0)
+    if os.path.lexists(agenda_path):
+        print(f"ok\t{agenda_path} já existe; cache antigo mantido")
+        sys.exit(0)
+
+    fd_tmp, tmp_path = tempfile.mkstemp(dir=cfg_dir, prefix=".agenda.json.", suffix=".tmp")
+    try:
+        os.fchmod(fd_tmp, 0o600)
+        with os.fdopen(fd_tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, agenda_path)
+    except BaseException as e:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        print(f"aviso\tnão consegui gravar {agenda_path}: {e}; cache antigo mantido")
+        sys.exit(0)
+
+    with contextlib.suppress(OSError):
+        dfd = os.open(cfg_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+
+    # Relê agenda.json e confere os eventos antes de remover o cache antigo.
+    try:
+        bruto_novo, _ = ler_seguro(agenda_path)
+        relido = json.loads(bruto_novo.decode("utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        print(f"aviso\tfalha ao reler {agenda_path}: {e}; cache antigo mantido")
+        sys.exit(0)
+
+    if (
+        not isinstance(relido, dict)
+        or relido.get("versao") != 1
+        or relido.get("atualizado_em") != atualizado_em
+        or relido.get("sha256") is not None
+        or relido.get("eventos") != eventos
+    ):
+        print(f"aviso\tconferência de {agenda_path} divergiu; cache antigo mantido")
+        sys.exit(0)
+
+    try:
+        os.unlink(cache_path)
+    except OSError as e:
+        print(f"aviso\t{agenda_path} gravado, mas não consegui remover {cache_path}: {e}")
+        sys.exit(0)
+
+    with contextlib.suppress(OSError):
+        dfd_est = os.open(est_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(dfd_est)
+        finally:
+            os.close(dfd_est)
+
+    print(f"ok\t{cache_path} migrado para {agenda_path} e removido")
+finally:
+    os.close(fd_trava)
+PY
+)
+
+case "$status_cache" in
+  ok)
+    ok "$msg_cache"
+    ;;
+  simular)
+    info "[simulação] $msg_cache"
+    ;;
+  *)
+    aviso "${msg_cache:-não consegui migrar $cache; nada mudou}"
+    ;;
+esac
