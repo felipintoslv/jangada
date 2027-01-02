@@ -164,27 +164,25 @@ RE_AUTH_HEADER = re.compile(
     r'''\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+''',
     re.IGNORECASE,
 )
-RE_ATRIB_AMPLA = re.compile(
-    r'''(?<![A-Za-z0-9_])(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*'''
-)
-RE_PAR_CHAMADA = re.compile(
-    r'''(["'])(?P<opt>--)?(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*,[ \t]*'''
-)
-RE_OPCAO_ESPACO = re.compile(
-    r'(?<![A-Za-z0-9_-])--(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]+'
-)
+RE_PALAVRA = re.compile(r'[A-Za-z0-9_.-]+')
 RE_INICIO_EXP_PADRAO = re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=])')
 RE_NOME_SEGREDO_SUB = re.compile(
     r'(?:senha|password|token|secret|api[_-]?key|apikey)',
     re.IGNORECASE,
 )
+RE_COMP_PASS = re.compile(r'(?:^|[_.-])(?:passwd|pass)(?:$|[_.-])', re.IGNORECASE)
+RE_COMP_PWD = re.compile(r'(?:^|[_.-])pwd(?:$|[_.-])', re.IGNORECASE)
 RE_VAR_SIMPLES = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$')
 RE_VAR_OBRIGATORIA = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}$')
 RE_VAR_CAMINHO = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/.+$')
 RE_EXP_PADRAO = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-=])(.*)\}$')
 RE_OS_GETENV = re.compile(r'''os\.getenv\(\s*(?:["'][^"']+["']|[A-Za-z_][A-Za-z0-9_.]*)\s*\)''')
-RE_DELIM_VALOR = re.compile(r'''[\s;,}\]#)&"']''')
+RE_CONECTOR_LUA = re.compile(r'(?:\.\.|or\b)')
 RE_DELIM_AUTH = re.compile(r'''[\s"',;}\]#)&]''')
+
+COMANDOS_DECL = frozenset({'export', 'set', 'setenv', 'typeset', 'declare', 'local'})
+SEPARADORES_ATRIB = frozenset(':=+,>')
+DELIM_FIM_VALOR = frozenset(' \t;,&|)]}')
 
 MARCA_ZSH_INI = '# >>> jangada >>>'
 MARCA_ZSH_FIM = '# <<< jangada <<<'
@@ -441,10 +439,13 @@ def ler_arquivo_unico(caminho: Path, limite: int) -> tuple[bytes, os.stat_result
         os.close(fd)
 
 
-def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
-    """Indexa em passada única O(n) os blocos ${...}, $(...) e strings "..." balanceadas."""
+def indexar_blocos_linha(
+    linha: str,
+) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
+    """Indexa em passada única O(n) blocos ${...}, $(...), crase, $'...', "..." e '...'."""
     blocos: dict[int, int] = {}
     aspas_duplas: dict[int, int] = {}
+    aspas_simples: dict[int, int] = {}
     pilha: list[tuple[str, int]] = []
     n = len(linha)
     i = 0
@@ -454,7 +455,18 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
 
         if topo == 'squote':
             if ch == "'":
-                pilha.pop()
+                _, ini = pilha.pop()
+                aspas_simples[ini] = i + 1
+            i += 1
+            continue
+
+        if topo == 'ansisquote':
+            if ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                _, ini = pilha.pop()
+                blocos[ini] = i + 1
             i += 1
             continue
 
@@ -509,6 +521,10 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
             continue
         if ch == '$' and i + 1 < n:
             prox = linha[i + 1]
+            if prox == "'":
+                pilha.append(('ansisquote', i))
+                i += 2
+                continue
             if prox == '{':
                 pilha.append(('param', i))
                 i += 2
@@ -536,80 +552,131 @@ def indexar_blocos_linha(linha: str) -> tuple[dict[int, int], dict[int, int]]:
             i += 1
             continue
         i += 1
-    return blocos, aspas_duplas
+    return blocos, aspas_duplas, aspas_simples
 
 
 def eh_bloco_cmd_completo(valor: str) -> bool:
     if len(valor) >= 3 and valor[0] == '`' and valor[-1] == '`':
-        blocos_v, _ = indexar_blocos_linha(valor)
+        blocos_v, _, _ = indexar_blocos_linha(valor)
         return blocos_v.get(0) == len(valor)
     if not (valor.startswith('$(') and valor.endswith(')')):
         return False
-    blocos_v, _ = indexar_blocos_linha(valor)
+    blocos_v, _, _ = indexar_blocos_linha(valor)
     return blocos_v.get(0) == len(valor)
 
 
-def extrair_valor_atribuicao(
+def extrair_valor_composto(
     linha: str,
     inicio: int,
     blocos: dict[int, int],
     aspas_duplas: dict[int, int],
-) -> tuple[str, bool, bool]:
-    """Retorna (valor, com_aspas, eh_cmd_completo) sem copiar fatias da linha inteira."""
+    aspas_simples: dict[int, int],
+) -> tuple[list[tuple[str, str]], int]:
+    """Lê uma palavra shell composta (trechos com/sem aspas colados) sem fatiar a linha toda."""
     n = len(linha)
     pos = inicio
-    while pos < n and linha[pos] in ' \t':
-        pos += 1
-    if pos >= n:
-        return '', False, False
+    segmentos: list[tuple[str, str]] = []
+    lit_buf: list[str] = []
 
-    ch = linha[pos]
-    if ch == '"':
-        fim = aspas_duplas.get(pos)
-        if fim is not None:
-            val_ini = pos + 1
-            val_fim = fim - 1
-            eh_cmd = val_fim - val_ini >= 3 and blocos.get(val_ini) == val_fim and (
-                linha[val_ini : val_ini + 2] == '$(' or linha[val_ini] == '`'
-            )
-            return linha[val_ini:val_fim], True, eh_cmd
-        # Fallback se aspa dupla não fechou (ou houve apóstrofo desbalanceado antes).
-        i = pos + 1
-        while i < n:
-            if linha[i] == '\\' and i + 1 < n:
-                i += 2
+    def descarregar_lit() -> None:
+        if lit_buf:
+            segmentos.append(('lit', ''.join(lit_buf)))
+            lit_buf.clear()
+
+    while pos < n:
+        ch = linha[pos]
+        if ch in DELIM_FIM_VALOR:
+            break
+
+        if ch == '"':
+            fim = aspas_duplas.get(pos)
+            if fim is not None:
+                descarregar_lit()
+                segmentos.append(('dquote', linha[pos + 1 : fim - 1]))
+                pos = fim
                 continue
-            if linha[i] == '"':
-                break
-            i += 1
-        return linha[pos + 1 : i], True, False
+            if not segmentos and not lit_buf:
+                # Aspas duplas dentro de aspas simples externas (ex.: sh -c 'API_KEY="valor"').
+                i = pos + 1
+                while i < n:
+                    if linha[i] == '\\' and i + 1 < n:
+                        i += 2
+                        continue
+                    if linha[i] == '"':
+                        break
+                    i += 1
+                segmentos.append(('dquote', linha[pos + 1 : i]))
+                pos = i + 1 if i < n else n
+                continue
+            # Aspa dupla de fechamento externa (ex.: ["--password=V"]).
+            break
 
-    if ch == "'":
-        fim_s = linha.find("'", pos + 1)
-        if fim_s == -1:
-            return linha[pos + 1 :], True, False
-        return linha[pos + 1 : fim_s], True, False
+        if ch == "'":
+            fim = aspas_simples.get(pos)
+            if fim is not None:
+                descarregar_lit()
+                segmentos.append(('squote', linha[pos + 1 : fim - 1]))
+                pos = fim
+                continue
+            # Aspa simples de fechamento externa (ex.: alias ia='API_KEY=V').
+            break
 
-    if ch == '`':
-        fim = blocos.get(pos)
-        if fim is not None:
-            estendido = fim
-            while estendido < n and not RE_DELIM_VALOR.match(linha[estendido]):
-                estendido += 1
-            return linha[pos:estendido], False, estendido == fim
+        if ch == '$' and pos + 1 < n:
+            prox = linha[pos + 1]
+            if prox == "'":
+                fim = blocos.get(pos)
+                if fim is not None:
+                    descarregar_lit()
+                    segmentos.append(('squote', linha[pos + 2 : fim - 1]))
+                    pos = fim
+                    continue
+                i = pos + 2
+                while i < n:
+                    if linha[i] == '\\' and i + 1 < n:
+                        i += 2
+                        continue
+                    if linha[i] == "'":
+                        break
+                    i += 1
+                descarregar_lit()
+                segmentos.append(('squote', linha[pos + 2 : i]))
+                pos = i + 1 if i < n else n
+                continue
+            if prox in '{(':
+                fim = blocos.get(pos)
+                if fim is not None:
+                    descarregar_lit()
+                    tipo = 'exp' if prox == '{' else 'cmd'
+                    segmentos.append((tipo, linha[pos:fim]))
+                    pos = fim
+                    continue
+            if prox.isalpha() or prox == '_':
+                descarregar_lit()
+                j = pos + 2
+                while j < n and (linha[j].isalnum() or linha[j] == '_'):
+                    j += 1
+                segmentos.append(('exp', linha[pos:j]))
+                pos = j
+                continue
 
-    if ch == '$' and pos + 1 < n and linha[pos + 1] in '{(':
-        fim = blocos.get(pos)
-        if fim is not None:
-            estendido = fim
-            while estendido < n and not RE_DELIM_VALOR.match(linha[estendido]):
-                estendido += 1
-            eh_cmd = linha[pos + 1] == '(' and estendido == fim
-            return linha[pos:estendido], False, eh_cmd
+        if ch == '`':
+            fim = blocos.get(pos)
+            if fim is not None:
+                descarregar_lit()
+                segmentos.append(('cmd', linha[pos:fim]))
+                pos = fim
+                continue
 
-    m = RE_DELIM_VALOR.search(linha, pos)
-    fim_tok = m.start() if m else n
-    return linha[pos:fim_tok], False, False
+        if ch == '\\' and pos + 1 < n:
+            lit_buf.append(linha[pos + 1])
+            pos += 2
+            continue
+
+        lit_buf.append(ch)
+        pos += 1
+
+    descarregar_lit()
+    return segmentos, pos
 
 
 def eh_nome_segredo(nome: str) -> bool:
@@ -618,10 +685,9 @@ def eh_nome_segredo(nome: str) -> bool:
         return False
     if RE_NOME_SEGREDO_SUB.search(nome):
         return True
-    partes = [p for p in re.split(r'[_.-]+', baixo) if p]
-    if 'passwd' in partes or 'pass' in partes:
+    if RE_COMP_PASS.search(nome):
         return True
-    if 'pwd' in partes and len(partes) >= 2:
+    if len(baixo) > 3 and RE_COMP_PWD.search(nome):
         return True
     return False
 
@@ -632,7 +698,7 @@ def eh_caminho_exp_seguro(
     """Aceita ${VAR:-padrao}/resto só quando padrao interno também é seguro."""
     if not valor.startswith('${') or '}/' not in valor:
         return False
-    blocos_v, _ = indexar_blocos_linha(valor)
+    blocos_v, _, _ = indexar_blocos_linha(valor)
     fim = blocos_v.get(0)
     if fim is None or fim >= len(valor) - 1 or valor[fim] != '/':
         return False
@@ -707,6 +773,109 @@ def eh_valor_seguro(
     return False
 
 
+def contar_literais_em_dquote(texto: str, home_prefixo: str) -> int:
+    """Conta caracteres literais dentro de aspas duplas após remover expansões seguras."""
+    blocos_q, _, _ = indexar_blocos_linha(texto)
+    n = len(texto)
+    i = 0
+    total = 0
+    while i < n:
+        ch = texto[i]
+        if ch == '\\' and i + 1 < n:
+            total += 1
+            i += 2
+            continue
+        if ch == '`':
+            fim = blocos_q.get(i)
+            if fim is not None:
+                i = fim
+                continue
+        if ch == '$' and i + 1 < n:
+            prox = texto[i + 1]
+            if prox == '(':
+                fim = blocos_q.get(i)
+                if fim is not None:
+                    i = fim
+                    continue
+            if prox == '{':
+                fim = blocos_q.get(i)
+                if fim is not None:
+                    bloco = texto[i:fim]
+                    if not eh_valor_seguro(bloco, home_prefixo=home_prefixo):
+                        m_exp = RE_EXP_PADRAO.match(bloco)
+                        if m_exp:
+                            pad = m_exp.group(2).strip()
+                            if len(pad) >= 2 and pad[0] == pad[-1] and pad[0] in ('"', "'"):
+                                pad = pad[1:-1]
+                            total += len(pad)
+                    i = fim
+                    continue
+            if prox.isalpha() or prox == '_':
+                j = i + 2
+                while j < n and (texto[j].isalnum() or texto[j] == '_'):
+                    j += 1
+                i = j
+                continue
+        total += 1
+        i += 1
+    return total
+
+
+def valor_composto_eh_suspeito(
+    segmentos: list[tuple[str, str]], *, home_prefixo: str
+) -> bool:
+    if not segmentos:
+        return False
+    unido = ''.join(texto for _, texto in segmentos)
+    so_lit_sem_aspas = len(segmentos) == 1 and segmentos[0][0] == 'lit'
+    if len(segmentos) == 1:
+        tipo, texto = segmentos[0]
+        if tipo == 'cmd':
+            return False
+        if tipo == 'exp' and eh_valor_seguro(texto, home_prefixo=home_prefixo):
+            return False
+        if tipo == 'dquote' and eh_valor_seguro(
+            texto, permitir_booleano=False, home_prefixo=home_prefixo
+        ):
+            return False
+        if tipo == 'lit' and eh_valor_seguro(
+            texto, permitir_booleano=True, home_prefixo=home_prefixo
+        ):
+            return False
+    if (
+        eh_valor_seguro(
+            unido,
+            permitir_booleano=so_lit_sem_aspas,
+            home_prefixo=home_prefixo,
+        )
+        and (
+            unido.startswith('~/')
+            or (bool(home_prefixo) and unido.startswith(home_prefixo))
+            or bool(RE_VAR_CAMINHO.match(unido))
+            or eh_caminho_exp_seguro(unido, home_prefixo=home_prefixo, profundidade=0)
+        )
+    ):
+        return False
+
+    literais = 0
+    for tipo, texto in segmentos:
+        if tipo in ('lit', 'squote'):
+            literais += len(texto)
+        elif tipo == 'dquote':
+            literais += contar_literais_em_dquote(texto, home_prefixo)
+        elif tipo == 'exp':
+            if not eh_valor_seguro(texto, home_prefixo=home_prefixo):
+                m_exp = RE_EXP_PADRAO.match(texto)
+                if m_exp:
+                    pad = m_exp.group(2).strip()
+                    if len(pad) >= 2 and pad[0] == pad[-1] and pad[0] in ('"', "'"):
+                        pad = pad[1:-1]
+                    literais += len(pad)
+                else:
+                    literais += len(texto)
+    return literais >= 8
+
+
 def extrair_valor_auth(linha: str, inicio: int, blocos: dict[int, int]) -> tuple[str, bool]:
     n = len(linha)
     pos = inicio
@@ -742,12 +911,13 @@ def eh_linha_comentario(limpa: str) -> bool:
     return False
 
 
-def eh_opcao_password_store(linha: str, pos_nome: int, nome: str) -> bool:
-    if nome != 'password-store':
-        return False
-    if pos_nome < 2 or linha[pos_nome - 2 : pos_nome] != '--':
-        return False
-    return pos_nome == 2 or not (linha[pos_nome - 3].isalnum() or linha[pos_nome - 3] in '_-')
+def fim_seguro_apos_getenv(linha: str, pos: int) -> bool:
+    n = len(linha)
+    while pos < n and linha[pos] in ' \t':
+        pos += 1
+    if pos >= n or linha[pos] in ',;)]}':
+        return True
+    return eh_linha_comentario(linha[pos:])
 
 
 def detectar_segredos(
@@ -779,7 +949,7 @@ def detectar_segredos(
             ):
                 return (num, 'senha em endereço'), []
 
-        blocos, aspas_duplas = indexar_blocos_linha(linha)
+        blocos, aspas_duplas, aspas_simples = indexar_blocos_linha(linha)
 
         for m_auth in RE_AUTH_HEADER.finditer(linha):
             val_auth, eh_cmd_auth = extrair_valor_auth(linha, m_auth.end(), blocos)
@@ -833,67 +1003,94 @@ def detectar_segredos(
                     registrar_suspeito(nome_exp)
 
         n_linha = len(linha)
+        cmd_decl_ativo = False
+        fim_palavra_ant = 0
 
-        def avaliar_valor_em(pos_val: int, nome_achado: str, *, exigir_nao_flag: bool = False) -> None:
-            pos = pos_val
-            while pos < n_linha and linha[pos] in ' \t':
-                pos += 1
-            if pos >= n_linha:
-                return
-            if linha[pos] not in ('"', "'"):
-                m_get = RE_OS_GETENV.match(linha, pos)
-                if m_get is not None:
-                    fim_g = m_get.end()
-                    if fim_g == n_linha or RE_DELIM_VALOR.match(linha[fim_g]):
-                        return
-            valor, com_aspas, eh_cmd = extrair_valor_atribuicao(
-                linha, pos, blocos, aspas_duplas
+        for m in RE_PALAVRA.finditer(linha):
+            ini = m.start()
+            fim = m.end()
+            entre = linha[fim_palavra_ant:ini]
+            if any(c in entre for c in ';|&()[]{}'):
+                cmd_decl_ativo = False
+            fim_palavra_ant = fim
+
+            bruto = m.group(0)
+            eh_opcao = bruto.startswith('--') and len(bruto) > 2
+            nome = bruto[2:] if eh_opcao else bruto
+
+            # Atualiza contexto de comandos de declaração (export, set, setenv, typeset, declare, local)
+            # e suas opções curtas/longas (-gx, -x).
+            aceita_espaco = eh_opcao or cmd_decl_ativo
+            if bruto in COMANDOS_DECL:
+                cmd_decl_ativo = True
+                continue
+            if cmd_decl_ativo and bruto.startswith('-') and not eh_opcao:
+                continue
+            cmd_decl_ativo = False
+
+            if eh_opcao and nome == 'password-store':
+                continue
+            if ini >= 2 and linha[ini - 2 : ini] == '${':
+                continue
+            if nome in vistos_linha or not eh_nome_segredo(nome):
+                continue
+
+            # Passo 2: pula aspas, ] e ) de fechamento e espaços; busca separador.
+            p = fim
+            while p < n_linha and linha[p] in '"\'])':
+                p += 1
+            p_antes_esp = p
+            while p < n_linha and linha[p] in ' \t':
+                p += 1
+            teve_espaco = p > p_antes_esp
+
+            usou_sep_explicito = False
+            if p < n_linha and linha[p] in SEPARADORES_ATRIB:
+                usou_sep_explicito = True
+                while p < n_linha and linha[p] in SEPARADORES_ATRIB:
+                    p += 1
+            elif not (aceita_espaco and teve_espaco):
+                continue
+
+            # Passo 3: pula espaços e ( [ { de abertura (não precedido de $).
+            while p < n_linha and linha[p] in ' \t([{':
+                p += 1
+            if p >= n_linha:
+                continue
+
+            # Passo 4: os.getenv(...) só fica sem pergunta quando seguido de fim, , ; fechamento ou comentário.
+            m_get = RE_OS_GETENV.match(linha, p)
+            if m_get is not None:
+                p_dep = m_get.end()
+                if fim_seguro_apos_getenv(linha, p_dep):
+                    continue
+                while p_dep < n_linha and linha[p_dep] in ' \t':
+                    p_dep += 1
+                m_con = RE_CONECTOR_LUA.match(linha, p_dep)
+                if m_con is not None:
+                    p = m_con.end()
+                    while p < n_linha and linha[p] in ' \t([{':
+                        p += 1
+                    if p >= n_linha:
+                        continue
+                else:
+                    continue
+
+            segmentos, _ = extrair_valor_composto(
+                linha, p, blocos, aspas_duplas, aspas_simples
             )
-            if exigir_nao_flag and not com_aspas and valor.startswith('-'):
-                return
-            if len(valor) < 8:
-                return
-            if eh_valor_seguro(
-                valor,
-                eh_cmd_completo=eh_cmd,
-                permitir_booleano=not com_aspas,
-                home_prefixo=home_prefixo,
+            if (
+                not usou_sep_explicito
+                and eh_opcao
+                and len(segmentos) == 1
+                and segmentos[0][0] == 'lit'
+                and segmentos[0][1].startswith('-')
             ):
-                return
-            registrar_suspeito(nome_achado)
+                continue
 
-        for m in RE_ATRIB_AMPLA.finditer(linha):
-            nome = m.group('nome')
-            if nome in vistos_linha:
-                continue
-            pos_nome = m.start('nome')
-            if pos_nome >= 2 and linha[pos_nome - 2 : pos_nome] == '${':
-                continue
-            if eh_opcao_password_store(linha, pos_nome, nome):
-                continue
-            if not eh_nome_segredo(nome):
-                continue
-            avaliar_valor_em(m.end(), nome)
-
-        for m in RE_PAR_CHAMADA.finditer(linha):
-            nome = m.group('nome')
-            if nome in vistos_linha:
-                continue
-            if m.group('opt') == '--' and nome == 'password-store':
-                continue
-            if not eh_nome_segredo(nome):
-                continue
-            avaliar_valor_em(m.end(), nome)
-
-        for m in RE_OPCAO_ESPACO.finditer(linha):
-            nome = m.group('nome')
-            if nome in vistos_linha:
-                continue
-            if nome == 'password-store':
-                continue
-            if not eh_nome_segredo(nome):
-                continue
-            avaliar_valor_em(m.end(), nome, exigir_nao_flag=True)
+            # Passo 5: isenção do valor inteiro ou contagem de >= 8 literais.
+            if valor_composto_eh_suspeito(segmentos, home_prefixo=home_prefixo):
+                registrar_suspeito(nome)
 
     return None, suspeitos
 
