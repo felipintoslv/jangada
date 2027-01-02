@@ -149,6 +149,7 @@ python3 testes/teclado-waybar.py || falha "testes/teclado-waybar.py"
 passo "atualização do sistema e instalação"
 testes/update.sh || falha "testes/update.sh"
 python3 testes/update-codigo.py || falha "testes/update-codigo.py"
+testes/montar-maquina.sh || falha "testes/montar-maquina.sh"
 
 printf '\n'
 ((falhas == 0)) && echo "todos os testes do Shell passaram" || echo "$falhas falha(s)"
