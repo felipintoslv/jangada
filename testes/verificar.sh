@@ -129,6 +129,7 @@ testes/calendario.sh || falha "testes/calendario.sh"
 testes/agenda.sh || falha "testes/agenda.sh"
 testes/importar.sh || falha "testes/importar.sh"
 testes/mapear.sh || falha "testes/mapear.sh"
+testes/perfil.sh || falha "testes/perfil.sh"
 
 passo "diagnóstico, reversão, regras e fronteira com o Core"
 testes/diagnostico.sh || falha "testes/diagnostico.sh"
