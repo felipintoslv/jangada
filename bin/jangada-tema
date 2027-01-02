@@ -292,6 +292,16 @@ def atualizar_hyprlock_conf(caminho_conf, imagem, brilho):
 def destino_sddm_permitido(tema_teste, jangada_config):
     """Retorna o caminho do tema SDDM somente se a escrita ali for permitida."""
     if tema_teste:
+        if not os.path.isabs(tema_teste):
+            return None
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        alvo = Path(os.path.abspath(tema_teste))
+        try:
+            rel = alvo.relative_to(tmp_root)
+        except ValueError:
+            return None
+        if len(rel.parts) < 2:
+            return None
         return tema_teste
     try:
         casa_real = pwd.getpwuid(os.getuid()).pw_dir

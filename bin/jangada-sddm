@@ -128,7 +128,6 @@ preparar_tema() {
   local destino="$1" temas_lista slug origem ext item fundo_base="" papel_origem=""
   temas_lista="$("$JANGADA_PATH/bin/jangada-tema" --interno-temas)"
 
-  chmod 755 -- "$destino"
   for item in "$TEMA_ORIGEM"/*; do
     [[ -f "$item" && ! -L "$item" ]] || continue
     cp --no-preserve=mode,ownership -- "$item" "$destino/${item##*/}"
@@ -147,14 +146,18 @@ preparar_tema() {
     fi
   done <<<"$temas_lista"
 
-  if [[ -n "$JANGADA_PAPEL" && -f "$JANGADA_PAPEL" ]]; then
-    if ext="$(extensao_imagem "$JANGADA_PAPEL")"; then
-      cp --no-preserve=mode,ownership -- "$JANGADA_PAPEL" "$destino/fundo.$ext"
-      chmod 644 -- "$destino/fundo.$ext"
-      fundo_base="fundo.$ext"
-      papel_origem="$JANGADA_PAPEL"
-    else
-      aviso "papel de parede sem extensão aceita (png, jpg, jpeg ou webp): $JANGADA_PAPEL; sem imagem de reserva no login"
+  if [[ -n "$JANGADA_PAPEL" ]]; then
+    if [[ -L "$JANGADA_PAPEL" ]]; then
+      aviso "papel de parede é link simbólico ($JANGADA_PAPEL); ignorado no login"
+    elif [[ -f "$JANGADA_PAPEL" ]]; then
+      if ext="$(extensao_imagem "$JANGADA_PAPEL")"; then
+        cp --no-preserve=mode,ownership -- "$JANGADA_PAPEL" "$destino/fundo.$ext"
+        chmod 644 -- "$destino/fundo.$ext"
+        fundo_base="fundo.$ext"
+        papel_origem="$JANGADA_PAPEL"
+      else
+        aviso "papel de parede sem extensão aceita (png, jpg, jpeg ou webp): $JANGADA_PAPEL; sem imagem de reserva no login"
+      fi
     fi
   fi
 
@@ -183,7 +186,7 @@ gravar_root() {
 
 aplicar() {
   local usuario_uid usuario_gid item
-  local -a arqs_instalados=()
+  local -a arqs_raiz=() arqs_fundos=()
   [[ $EUID -ne 0 ]] || morrer "execute como usuário comum; o comando pede sudo quando precisa"
   if [[ -n "$_sddm_tema_teste" ]]; then
     conferir_teste_sddm "$_sddm_tema_teste"
@@ -197,22 +200,28 @@ aplicar() {
   tmp="$(mktemp -d)"
   trap 'rm -rf -- "$tmp"' EXIT
   preparar_tema "$tmp"
-  for item in "$tmp"/* "$tmp"/fundos/*; do
+  for item in "$tmp"/*; do
+    [[ -f "$item" && ! -L "$item" && "${item##*/}" != theme.conf.user ]] || continue
+    arqs_raiz+=("$item")
+  done
+  for item in "$tmp"/fundos/*; do
     [[ -f "$item" && ! -L "$item" ]] || continue
-    arqs_instalados+=("$TEMA_DESTINO/${item#"$tmp"/}")
+    arqs_fundos+=("$item")
   done
 
+  # Instala cada arquivo com install em pastas novas de root (755) e modo 644,
+  # evitando copiar links simbólicos ou rodar chmod em links sob sudo.
   info "tema de login em $TEMA_DESTINO"
   como_root rm -rf -- "$TEMA_DESTINO"
-  como_root mkdir -p -- "$(dirname "$TEMA_DESTINO")"
-  como_root cp -r --no-preserve=mode,ownership -- "$tmp" "$TEMA_DESTINO"
-  como_root chmod 755 -- "$TEMA_DESTINO" "$TEMA_DESTINO/fundos"
-  if ((${#arqs_instalados[@]})); then
-    como_root chmod 644 -- "${arqs_instalados[@]}"
+  como_root install -d -m 755 -o root -g root -- "$TEMA_DESTINO" "$TEMA_DESTINO/fundos"
+  if ((${#arqs_raiz[@]})); then
+    como_root install -m 644 -o root -g root -t "$TEMA_DESTINO" -- "${arqs_raiz[@]}"
   fi
-  como_root chown -R -h root:root -- "$TEMA_DESTINO"
+  if ((${#arqs_fundos[@]})); then
+    como_root install -m 644 -o root -g root -t "$TEMA_DESTINO/fundos" -- "${arqs_fundos[@]}"
+  fi
+  como_root install -m 644 -o "${usuario_uid}" -g "${usuario_gid}" -- "$tmp/theme.conf.user" "$TEMA_DESTINO/theme.conf.user"
   como_root chown -h "${usuario_uid}:${usuario_gid}" -- "$TEMA_DESTINO/theme.conf.user"
-  como_root chmod 644 -- "$TEMA_DESTINO/theme.conf.user"
 
   info "sessões visíveis no SDDM: só o jangada"
   como_root mkdir -p "$SESSOES" "$SESSOES_X11" "$(dirname "$CONF")"

@@ -111,6 +111,37 @@ if cmd == 'chown':
             pathlib.Path(a).resolve().relative_to(raiz)
     sys.exit(0)
 
+# install sem root: confere destino dentro do ensaio e remove -o/-g.
+if cmd == 'install':
+    filtrados = ['install']
+    i = 1
+    destino_t = None
+    modo_d = False
+    while i < len(args):
+        a = args[i]
+        if a in ('-o', '-g'):
+            i += 2
+            continue
+        if a == '-t':
+            destino_t = args[i + 1]
+            filtrados.extend(['-t', destino_t])
+            i += 2
+            continue
+        if a == '-d':
+            modo_d = True
+        filtrados.append(a)
+        i += 1
+    if destino_t:
+        pathlib.Path(destino_t).resolve().relative_to(raiz)
+    elif modo_d:
+        for a in filtrados[1:]:
+            if a.startswith('/'):
+                pathlib.Path(a).resolve().relative_to(raiz)
+    else:
+        pathlib.Path(filtrados[-1]).resolve().relative_to(raiz)
+    r = subprocess.run(filtrados)
+    sys.exit(r.returncode)
+
 alvos_escrita = [args[-1]] if cmd == 'cp' else args[1:]
 for a in alvos_escrita:
     if a.startswith('/'):
@@ -198,7 +229,7 @@ class TelasPorTema(unittest.TestCase):
             'bash', 'sh', 'env', 'mktemp', 'cp', 'ln', 'mv', 'rm', 'mkdir',
             'dirname', 'chmod', 'stat', 'cmp', 'date', 'sed', 'grep', 'jq',
             'realpath', 'sha1sum', 'cut', 'head', 'sleep', 'cat', 'id', 'tee',
-            'rmdir', 'flock', 'find', 'sort',
+            'rmdir', 'flock', 'find', 'sort', 'install',
         ):
             real = shutil.which(util)
             if real:
@@ -750,6 +781,11 @@ for ultimo; do :; done
         r = self.tema('proximo', simular=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.ler_sddm_conf(), conf_antes)
+
+        # 7. JANGADA_SDDM_TEMA_TESTE fora de /tmp é recusado pelo jangada-tema.
+        r = self.tema('--aplicar-papel', extra_env={'JANGADA_SDDM_TEMA_TESTE': '/etc/nao-existe'})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn('jangada-sddm aplicar', r.stderr)
 
     def test_tema_novo_so_por_dados_entra_no_ciclo_bloqueio_e_login(self):
         # Acrescenta "oceano" só por paleta, imagens e linha em temas.json, sem tocar em código.
