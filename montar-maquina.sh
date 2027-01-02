@@ -237,6 +237,10 @@ EOF
       printf '  - Fazer login no Claude, Codex, agy, Google Drive (rclone config), GitHub (gh auth login) e Orca.\n'
       printf '  - Depois de instalar e fazer login nos clientes de IA ausentes, rodar: ~/.local/share/jangada-core/install.sh 50\n'
       printf '  - Conferir os nomes dos monitores com hyprctl monitors e ajustar ~/.config/jangada/hypr/monitores.lua.\n'
+      if command -v systemctl >/dev/null 2>&1 \
+        && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
+        printf '  - Nenhum gerenciador de login está habilitado; para habilitar o SDDM, rode: sudo systemctl enable sddm.service\n'
+      fi
       printf '  - Para usar o tema de login no SDDM, rodar: jangada-sddm aplicar.\n'
       printf '  - Escolher a sessão jangada no gerenciador de login (se você já estiver numa sessão gráfica jangada, as mudanças da sessão valem no próximo login).\n'
       if ((${#_mm_pendencias[@]} || ${#_mm_falhas_aur[@]} || ${#_mm_ausentes_pacotes[@]})); then
@@ -465,6 +469,33 @@ EOF
     mm_ok "$nome atualizado em $head_sha"
   }
 
+  mm_conferir_atualizacoes_sistema() {
+    if ! command -v checkupdates >/dev/null 2>&1; then
+      mm_aviso "checkupdates não encontrado; não foi possível conferir se restam atualizações do sistema"
+      return 0
+    fi
+    local saida_cu="" rc_cu=0
+    set +e
+    saida_cu="$(timeout 60 checkupdates 2>/dev/null)"
+    rc_cu=$?
+    set -e
+    if (( rc_cu == 2 )); then
+      mm_ok "sistema sem atualizações pendentes"
+    elif (( rc_cu == 0 )); then
+      if [[ -n "$saida_cu" ]]; then
+        mm_aviso "sistema com atualizações pendentes após o atualizador"
+        _mm_pendencias+=("sistema com atualizações pendentes")
+        # Não instala lote oficial sem oferecer -Syu antes.
+        atualizador_sistema_rodou=0
+      else
+        mm_ok "sistema sem atualizações pendentes"
+      fi
+    else
+      mm_aviso "não foi possível conferir atualizações pendentes com checkupdates (código $rc_cu)"
+      _mm_pendencias+=("não foi possível conferir atualizações pendentes do sistema (checkupdates código $rc_cu)")
+    fi
+  }
+
   mm_etapa1_ambiente() {
     mm_info "Etapa 1: ambiente, pré-requisitos e ajudante do AUR"
     [[ -f /etc/arch-release ]] || mm_morrer "este script foi feito para Arch Linux"
@@ -495,6 +526,12 @@ EOF
         mm_info "instalando pré-requisitos: ${faltando_base[*]}"
         sudo pacman -S --needed --noconfirm "${faltando_base[@]}" \
           || mm_morrer "falha ao instalar ${faltando_base[*]}"
+        local dep_base
+        for dep_base in "${faltando_base[@]}"; do
+          mm_pacote_atendido "$dep_base" \
+            || mm_morrer "pacman -S terminou sem instalar o pré-requisito obrigatório: $dep_base"
+        done
+        command -v git >/dev/null 2>&1 || mm_morrer "git continua indisponível no PATH após instalação"
         _mm_feitos+=("Pré-requisitos instalados: ${faltando_base[*]}")
       fi
     else
@@ -529,9 +566,12 @@ EOF
       elif (( rc_yay != 0 )); then
         mm_aviso "falha ao compilar ou instalar o yay; pacotes do AUR ficarão pendentes"
         _mm_pendencias+=("Instalação do yay falhou; instale um ajudante do AUR manualmente")
-      else
+      elif command -v yay >/dev/null 2>&1; then
         mm_ok "yay instalado"
         _mm_feitos+=("yay compilado e instalado do AUR")
+      else
+        mm_aviso "makepkg terminou com 0 mas o yay não está disponível no PATH; pacotes do AUR ficarão pendentes"
+        _mm_pendencias+=("yay não apareceu no PATH após makepkg; instale um ajudante do AUR manualmente")
       fi
     else
       mm_aviso "sem ajudante do AUR; pacotes do AUR ficarão pendentes no resumo"
@@ -552,16 +592,18 @@ EOF
       local atualizador="$core_dir/bin/jangada-update"
       [[ -x "$atualizador" ]] || mm_morrer "atualizador ausente em $atualizador (clone antigo); atualize manualmente antes de continuar"
       if (( simular )); then
-        mm_info "[simulação] chamaria $atualizador (sem opções) e conferiria HEAD contra o upstream do Core e do Shell"
+        mm_info "[simulação] chamaria $atualizador (com $shell_dir/bin no PATH, sem opções) e conferiria HEAD contra o upstream do Core e do Shell"
         atualizador_sistema_rodou=1
         return 0
       fi
       mm_info "atualizando Core, Shell e sistema via $atualizador"
-      mm_executar_sem_jangada "$atualizador" \
+      # Inclui $shell_dir/bin no PATH para que jangada-update ache jangada-sistema-update mesmo antes do install.sh do Shell.
+      mm_executar_sem_jangada PATH="$shell_dir/bin:$PATH" "$atualizador" \
         || mm_morrer "$atualizador falhou ou recusou a atualização"
       mm_conferir_atualizado "$core_dir" "Core"
       mm_conferir_atualizado "$shell_dir" "Shell"
       atualizador_sistema_rodou=1
+      mm_conferir_atualizacoes_sistema
       _mm_feitos+=("Core e Shell atualizados por $atualizador")
     elif (( tem_core && ! tem_shell )); then
       local atualizador="$core_dir/bin/jangada-update"
@@ -591,6 +633,7 @@ EOF
         || mm_morrer "$atualizador falhou ou recusou a atualização"
       mm_conferir_atualizado "$shell_dir" "Shell"
       atualizador_sistema_rodou=1
+      mm_conferir_atualizacoes_sistema
       _mm_feitos+=("Shell atualizado por $atualizador")
     else
       mm_clonar_atomico "$url_core" "$core_dir" "Core"
@@ -701,14 +744,29 @@ EOF
           aviso "instalação do lote oficial falhou (código $rc_of); seguindo para o AUR"
           printf 'pendencia|%s\n' "Falha no lote oficial do pacman: ${oficiais[*]}" >>"$_mm_status_etapa3"
         elif (( ! simular )); then
-          printf 'feito|%s\n' "Pacotes oficiais instalados (${#oficiais[@]}): ${oficiais[*]}" >>"$_mm_status_etapa3"
+          local -a of_ok=() of_falta=()
+          local p_of f_of
+          for p_of in "${oficiais[@]}"; do
+            if f_of="$(pacman -T "$p_of" 2>/dev/null)" && [[ -z "$f_of" ]]; then
+              of_ok+=("$p_of")
+            else
+              of_falta+=("$p_of")
+            fi
+          done
+          if ((${#of_ok[@]})); then
+            printf 'feito|%s\n' "Pacotes oficiais instalados (${#of_ok[@]}): ${of_ok[*]}" >>"$_mm_status_etapa3"
+          fi
+          if ((${#of_falta[@]})); then
+            aviso "pacman terminou com 0 mas não instalou: ${of_falta[*]}"
+            printf 'pendencia|%s\n' "Pacotes oficiais não instalados após pacman -S: ${of_falta[*]}" >>"$_mm_status_etapa3"
+          fi
         fi
       else
         ok "todos os pacotes oficiais das listas já estão instalados"
       fi
 
       if ((${#aur[@]})); then
-        local rc_aur=0
+        local rc_aur=0 f_aur=""
         for pacote in "${aur[@]}"; do
           info "AUR ($aur_cmd): $pacote"
           rc_aur=0
@@ -722,7 +780,12 @@ EOF
             aviso "pacote do AUR $pacote falhou (código $rc_aur); seguindo com os demais"
             printf 'falha_aur|%s\n' "$pacote" >>"$_mm_status_etapa3"
           elif (( ! simular )); then
-            printf 'feito|%s\n' "Pacote do AUR instalado: $pacote" >>"$_mm_status_etapa3"
+            if f_aur="$(pacman -T "$pacote" 2>/dev/null)" && [[ -z "$f_aur" ]]; then
+              printf 'feito|%s\n' "Pacote do AUR instalado: $pacote" >>"$_mm_status_etapa3"
+            else
+              aviso "pacote do AUR $pacote terminou com saída 0 mas não está instalado (recusado ou ignorado)"
+              printf 'falha_aur|%s\n' "$pacote" >>"$_mm_status_etapa3"
+            fi
           fi
         done
       else
@@ -791,11 +854,23 @@ EOF
     mm_info "executando instalador do Core ($core_dir/install.sh)"
     mm_executar_sem_jangada "$core_dir/install.sh" \
       || mm_morrer "falha em $core_dir/install.sh"
-    _mm_feitos+=("Core instalado ($core_dir/install.sh)")
+    if [[ -x "$HOME/.local/bin/jangada-update" ]]; then
+      _mm_feitos+=("Core instalado ($core_dir/install.sh)")
+    else
+      mm_aviso "install.sh do Core terminou com 0 mas não criou $HOME/.local/bin/jangada-update"
+      _mm_pendencias+=("Core: install.sh terminou sem instalar os comandos em ~/.local/bin; rode $core_dir/install.sh novamente")
+    fi
+
     mm_info "executando instalador do Shell ($shell_dir/install.sh)"
     mm_executar_sem_jangada "$shell_dir/install.sh" \
       || mm_morrer "falha em $shell_dir/install.sh"
-    _mm_feitos+=("Shell instalado ($shell_dir/install.sh)")
+    local cfg_shell="${XDG_CONFIG_HOME:-$HOME/.config}/jangada/jangada.conf"
+    if [[ -f "$cfg_shell" && -f "$HOME/.zshrc" ]] && grep -qF "# >>> jangada >>>" "$HOME/.zshrc"; then
+      _mm_feitos+=("Shell instalado ($shell_dir/install.sh)")
+    else
+      mm_aviso "install.sh do Shell terminou com 0 mas parte da configuração esperada não foi criada"
+      _mm_pendencias+=("Shell: install.sh terminou sem concluir toda a configuração esperada; confira com jangada-verificar")
+    fi
   }
 
   mm_etapa5_clientes_ia() {
