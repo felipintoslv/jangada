@@ -159,13 +159,19 @@ RE_TOKENS_CONHECIDOS = (
     re.compile(r'\bxox[abpr]-[A-Za-z0-9-]{10,}\b'),
     re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'),
 )
-RE_URL_SENHA = re.compile(r'://[^/:@\s]+:([^/@\s]{8,})@')
+RE_URL_SENHA = re.compile(r'://[^/:@\s]*:([^/@\s]{8,})@')
 RE_AUTH_HEADER = re.compile(
     r'''\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+''',
     re.IGNORECASE,
 )
-RE_ATRIB_GENERICA = re.compile(
-    r'''(?:^|(?P<pref>[\s,;(?&]|(?<!\$)\{))(?P<opt>--)?(?:export\s+|local\s+)?["']?(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*'''
+RE_ATRIB_AMPLA = re.compile(
+    r'''(?<![A-Za-z0-9_])(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*'''
+)
+RE_PAR_CHAMADA = re.compile(
+    r'''(["'])(?P<opt>--)?(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*,[ \t]*'''
+)
+RE_OPCAO_ESPACO = re.compile(
+    r'(?<![A-Za-z0-9_-])--(?P<nome>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]+'
 )
 RE_INICIO_EXP_PADRAO = re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=])')
 RE_NOME_SEGREDO_SUB = re.compile(
@@ -173,10 +179,11 @@ RE_NOME_SEGREDO_SUB = re.compile(
     re.IGNORECASE,
 )
 RE_VAR_SIMPLES = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$')
+RE_VAR_OBRIGATORIA = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}$')
 RE_VAR_CAMINHO = re.compile(r'^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/.+$')
 RE_EXP_PADRAO = re.compile(r'^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-=])(.*)\}$')
-RE_CHAMADA_FUNC = re.compile(r'[A-Za-z_][A-Za-z0-9_.]*\(')
-RE_DELIM_VALOR = re.compile(r'[\s;,}\]#)&]')
+RE_OS_GETENV = re.compile(r'''os\.getenv\(\s*(?:["'][^"']+["']|[A-Za-z_][A-Za-z0-9_.]*)\s*\)''')
+RE_DELIM_VALOR = re.compile(r'''[\s;,}\]#)&"']''')
 RE_DELIM_AUTH = re.compile(r'''[\s"',;}\]#)&]''')
 
 MARCA_ZSH_INI = '# >>> jangada >>>'
@@ -196,6 +203,13 @@ class Ambiente:
     pasta_padrao: Path
     papel: str
     simular: bool
+
+
+@dataclass(frozen=True)
+class SuspeitoSegredo:
+    caminho: Path
+    linha: int
+    nome: str
 
 
 @dataclass(frozen=True)
@@ -612,12 +626,44 @@ def eh_nome_segredo(nome: str) -> bool:
     return False
 
 
-def eh_referencia_segura(
+def eh_caminho_exp_seguro(
+    valor: str, *, home_prefixo: str, profundidade: int
+) -> bool:
+    """Aceita ${VAR:-padrao}/resto só quando padrao interno também é seguro."""
+    if not valor.startswith('${') or '}/' not in valor:
+        return False
+    blocos_v, _ = indexar_blocos_linha(valor)
+    fim = blocos_v.get(0)
+    if fim is None or fim >= len(valor) - 1 or valor[fim] != '/':
+        return False
+    cabeca = valor[:fim]
+    if RE_VAR_SIMPLES.match(cabeca) or RE_VAR_OBRIGATORIA.match(cabeca):
+        return True
+    m_exp = RE_EXP_PADRAO.match(cabeca)
+    if not m_exp:
+        return False
+    padrao = m_exp.group(2).strip()
+    if len(padrao) >= 2 and padrao[0] == padrao[-1] and padrao[0] in ('"', "'"):
+        padrao = padrao[1:-1]
+    if not padrao:
+        return True
+    return eh_valor_seguro(
+        padrao,
+        exigir_minimo_8=False,
+        permitir_caminho=True,
+        permitir_booleano=False,
+        home_prefixo=home_prefixo,
+        profundidade=profundidade + 1,
+    )
+
+
+def eh_valor_seguro(
     valor: str,
     *,
     eh_cmd_completo: bool = False,
     exigir_minimo_8: bool = True,
     permitir_caminho: bool = True,
+    permitir_booleano: bool = True,
     home_prefixo: str = '',
     profundidade: int = 0,
 ) -> bool:
@@ -628,13 +674,16 @@ def eh_referencia_segura(
     v = valor.strip()
     if not v:
         return True
-    if RE_VAR_SIMPLES.match(v) or eh_bloco_cmd_completo(v):
+    if permitir_booleano and v.lower() in ('true', 'false', 'null', 'none', 'nil'):
+        return True
+    if RE_VAR_SIMPLES.match(v) or RE_VAR_OBRIGATORIA.match(v) or eh_bloco_cmd_completo(v):
         return True
     if permitir_caminho:
         parece_caminho = (
             bool(RE_VAR_CAMINHO.match(v))
             or (v.startswith('~/') and len(v) > 2)
             or (bool(home_prefixo) and v.startswith(home_prefixo) and len(v) > len(home_prefixo))
+            or eh_caminho_exp_seguro(v, home_prefixo=home_prefixo, profundidade=profundidade)
         )
         if parece_caminho and not any(p.search(v) for p in RE_TOKENS_CONHECIDOS):
             return True
@@ -647,10 +696,11 @@ def eh_referencia_segura(
             return True
         if exigir_minimo_8 and len(padrao) < 8:
             return True
-        return eh_referencia_segura(
+        return eh_valor_seguro(
             padrao,
             exigir_minimo_8=exigir_minimo_8,
             permitir_caminho=permitir_caminho,
+            permitir_booleano=permitir_booleano,
             home_prefixo=home_prefixo,
             profundidade=profundidade + 1,
         )
@@ -692,90 +742,160 @@ def eh_linha_comentario(limpa: str) -> bool:
     return False
 
 
-def detectar_segredo(texto: str, home_str: str = '') -> tuple[int, str] | None:
+def eh_opcao_password_store(linha: str, pos_nome: int, nome: str) -> bool:
+    if nome != 'password-store':
+        return False
+    if pos_nome < 2 or linha[pos_nome - 2 : pos_nome] != '--':
+        return False
+    return pos_nome == 2 or not (linha[pos_nome - 3].isalnum() or linha[pos_nome - 3] in '_-')
+
+
+def detectar_segredos(
+    texto: str, home_str: str = ''
+) -> tuple[tuple[int, str] | None, list[tuple[int, str]]]:
+    """Classifica segredos em dois níveis: (certo_ou_None, lista_suspeitos)."""
     home_norm = os.path.normpath(home_str) if home_str else ''
     home_prefixo = (home_norm.rstrip('/') + '/') if home_norm and home_norm != '/' else ''
+    suspeitos: list[tuple[int, str]] = []
 
     for num, linha in enumerate(dividir_linhas_n(texto), 1):
         limpa = linha.strip()
         if not limpa:
             continue
+
+        # Nível 1 (certo): recusa sempre, sem pergunta, inclusive em comentários.
         if RE_CHAVE_PRIVADA.search(linha):
-            return num, 'chave privada'
+            return (num, 'chave privada'), []
         for padrao in RE_TOKENS_CONHECIDOS:
             if padrao.search(linha):
-                return num, 'token conhecido'
+                return (num, 'token conhecido'), []
         for m_url in RE_URL_SENHA.finditer(linha):
             senha_url = m_url.group(1)
-            if not eh_referencia_segura(senha_url, permitir_caminho=False):
-                return num, 'senha em endereço'
+            if not eh_valor_seguro(
+                senha_url,
+                exigir_minimo_8=False,
+                permitir_caminho=False,
+                permitir_booleano=False,
+            ):
+                return (num, 'senha em endereço'), []
 
         blocos, aspas_duplas = indexar_blocos_linha(linha)
 
         for m_auth in RE_AUTH_HEADER.finditer(linha):
             val_auth, eh_cmd_auth = extrair_valor_auth(linha, m_auth.end(), blocos)
-            if val_auth and not eh_referencia_segura(
+            if val_auth and not eh_valor_seguro(
                 val_auth,
                 eh_cmd_completo=eh_cmd_auth,
                 exigir_minimo_8=False,
                 permitir_caminho=False,
+                permitir_booleano=False,
             ):
-                return num, 'cabeçalho de autorização'
+                return (num, 'cabeçalho de autorização'), []
+
+        # Nível 2 (suspeito): só em linhas não comentadas; acumula todos os nomes da linha.
         if eh_linha_comentario(limpa):
             continue
+
+        vistos_linha: set[str] = set()
+
+        def registrar_suspeito(nome_achado: str) -> None:
+            if nome_achado not in vistos_linha:
+                vistos_linha.add(nome_achado)
+                suspeitos.append((num, nome_achado))
+
         pos_fecha = -1
         for m_exp in RE_INICIO_EXP_PADRAO.finditer(linha):
             nome_exp = m_exp.group(1)
+            if nome_exp in vistos_linha:
+                continue
             if not eh_nome_segredo(nome_exp):
                 continue
             fim_exp = blocos.get(m_exp.start())
             if fim_exp is not None:
                 bloco = linha[m_exp.start() : fim_exp]
-                if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
-                    return num, 'expansão com possível segredo'
+                if not eh_valor_seguro(bloco, home_prefixo=home_prefixo):
+                    registrar_suspeito(nome_exp)
                 continue
             if pos_fecha != -2 and pos_fecha < m_exp.end():
                 achou = linha.find('}', m_exp.end())
                 pos_fecha = achou if achou != -1 else -2
             if pos_fecha >= 0:
                 bloco = linha[m_exp.start() : pos_fecha + 1]
-                if not eh_referencia_segura(bloco, home_prefixo=home_prefixo):
-                    return num, 'expansão com possível segredo'
+                if not eh_valor_seguro(bloco, home_prefixo=home_prefixo):
+                    registrar_suspeito(nome_exp)
             else:
                 m_fim = RE_DELIM_AUTH.search(linha, m_exp.end())
                 fim_aberto = m_fim.start() if m_fim else len(linha)
                 val_aberto = linha[m_exp.end() : fim_aberto].strip()
-                if len(val_aberto) >= 8 and not eh_referencia_segura(
+                if len(val_aberto) >= 8 and not eh_valor_seguro(
                     val_aberto, home_prefixo=home_prefixo
                 ):
-                    return num, 'expansão com possível segredo'
-        for m in RE_ATRIB_GENERICA.finditer(linha):
+                    registrar_suspeito(nome_exp)
+
+        n_linha = len(linha)
+
+        def avaliar_valor_em(pos_val: int, nome_achado: str, *, exigir_nao_flag: bool = False) -> None:
+            pos = pos_val
+            while pos < n_linha and linha[pos] in ' \t':
+                pos += 1
+            if pos >= n_linha:
+                return
+            if linha[pos] not in ('"', "'"):
+                m_get = RE_OS_GETENV.match(linha, pos)
+                if m_get is not None:
+                    fim_g = m_get.end()
+                    if fim_g == n_linha or RE_DELIM_VALOR.match(linha[fim_g]):
+                        return
+            valor, com_aspas, eh_cmd = extrair_valor_atribuicao(
+                linha, pos, blocos, aspas_duplas
+            )
+            if exigir_nao_flag and not com_aspas and valor.startswith('-'):
+                return
+            if len(valor) < 8:
+                return
+            if eh_valor_seguro(
+                valor,
+                eh_cmd_completo=eh_cmd,
+                permitir_booleano=not com_aspas,
+                home_prefixo=home_prefixo,
+            ):
+                return
+            registrar_suspeito(nome_achado)
+
+        for m in RE_ATRIB_AMPLA.finditer(linha):
             nome = m.group('nome')
+            if nome in vistos_linha:
+                continue
+            pos_nome = m.start('nome')
+            if pos_nome >= 2 and linha[pos_nome - 2 : pos_nome] == '${':
+                continue
+            if eh_opcao_password_store(linha, pos_nome, nome):
+                continue
+            if not eh_nome_segredo(nome):
+                continue
+            avaliar_valor_em(m.end(), nome)
+
+        for m in RE_PAR_CHAMADA.finditer(linha):
+            nome = m.group('nome')
+            if nome in vistos_linha:
+                continue
             if m.group('opt') == '--' and nome == 'password-store':
                 continue
             if not eh_nome_segredo(nome):
                 continue
-            pos = m.end()
-            n_linha = len(linha)
-            while pos < n_linha and linha[pos] in ' \t':
-                pos += 1
-            if pos >= n_linha:
+            avaliar_valor_em(m.end(), nome)
+
+        for m in RE_OPCAO_ESPACO.finditer(linha):
+            nome = m.group('nome')
+            if nome in vistos_linha:
                 continue
-            if linha[pos] not in ('"', "'") and RE_CHAMADA_FUNC.match(linha, pos):
+            if nome == 'password-store':
                 continue
-            valor, com_aspas, eh_cmd = extrair_valor_atribuicao(
-                linha, pos, blocos, aspas_duplas
-            )
-            if eh_referencia_segura(
-                valor, eh_cmd_completo=eh_cmd, home_prefixo=home_prefixo
-            ):
+            if not eh_nome_segredo(nome):
                 continue
-            if len(valor) < 8:
-                continue
-            if not com_aspas and valor.lower() in ('true', 'false', 'null', 'none', 'nil'):
-                continue
-            return num, 'atribuição com possível segredo'
-    return None
+            avaliar_valor_em(m.end(), nome, exigir_nao_flag=True)
+
+    return None, suspeitos
 
 
 def substituir_home_por_marcador(texto: str, home_str: str) -> str:
@@ -806,7 +926,9 @@ def substituir_caminho_exato(texto: str, antigo: str, novo: str) -> str:
     return padrao.sub(lambda _: novo, texto)
 
 
-def preparar_texto_exportacao(caminho: Path, dados: bytes, home_str: str) -> bytes:
+def preparar_texto_exportacao(
+    caminho: Path, dados: bytes, home_str: str
+) -> tuple[bytes, list[SuspeitoSegredo]]:
     try:
         texto = dados.decode('utf-8', errors='strict')
     except UnicodeDecodeError:
@@ -817,15 +939,19 @@ def preparar_texto_exportacao(caminho: Path, dados: bytes, home_str: str) -> byt
         raise ErroPerfil(
             f'arquivo já contém o marcador {MARCADOR_HOME}: {limpar_nome(str(caminho))}'
         )
-    achado = detectar_segredo(texto, home_str)
-    if achado is not None:
-        num, motivo = achado
+    certo, achados_suspeitos = detectar_segredos(texto, home_str)
+    if certo is not None:
+        num, motivo = certo
         raise ErroPerfil(
-            f'possível segredo recusado ({motivo}) em {limpar_nome(str(caminho))}:{num}'
+            f'segredo recusado ({motivo}) em {limpar_nome(str(caminho))}:{num}'
         )
+    suspeitos = [
+        SuspeitoSegredo(caminho=caminho, linha=num, nome=nome)
+        for num, nome in achados_suspeitos
+    ]
     convertido = substituir_home_por_marcador(texto, home_str)
     avisar_home_restante(caminho, convertido, home_str)
-    return convertido.encode('utf-8')
+    return convertido.encode('utf-8'), suspeitos
 
 
 def validar_utf8_nome_rel(rel: Path) -> str:
@@ -844,7 +970,10 @@ def validar_utf8_nome_rel(rel: Path) -> str:
 
 
 def coletar_pasta_config(
-    amb: Ambiente, nome_pasta: str, itens: list[ItemExportar]
+    amb: Ambiente,
+    nome_pasta: str,
+    itens: list[ItemExportar],
+    suspeitos: list[SuspeitoSegredo],
 ) -> None:
     pasta_raiz = amb.jangada_config / nome_pasta
     try:
@@ -894,7 +1023,8 @@ def coletar_pasta_config(
             elif stat.S_ISREG(st_ent.st_mode):
                 rel_posix = validar_utf8_nome_rel(rel_local)
                 brutos, _ = ler_arquivo_unico(caminho, LIMITE_TEXTO)
-                convertidos = preparar_texto_exportacao(caminho, brutos, str(amb.home))
+                convertidos, susp_arq = preparar_texto_exportacao(caminho, brutos, str(amb.home))
+                suspeitos.extend(susp_arq)
                 itens.append(
                     ItemExportar(
                         rel_perfil=f'config/jangada/{rel_posix}',
@@ -912,9 +1042,12 @@ def coletar_pasta_config(
         aviso(f'{limpar_nome(nome_pasta)}: {restos_ignorados} cópias ou restos antigos ignorados')
 
 
-def coletar_exportacao(amb: Ambiente) -> tuple[list[ItemExportar], PapelExportar | None]:
+def coletar_exportacao(
+    amb: Ambiente,
+) -> tuple[list[ItemExportar], PapelExportar | None, list[SuspeitoSegredo]]:
     verificar_bases_locais(amb)
     itens: list[ItemExportar] = []
+    suspeitos: list[SuspeitoSegredo] = []
 
     def adicionar_arquivo(base: Path, alvo: Path, rel_perfil: str) -> None:
         verificar_cadeia_sem_link(base, alvo, esperar_arquivo=True, pode_nao_existir=True)
@@ -923,7 +1056,8 @@ def coletar_exportacao(amb: Ambiente) -> tuple[list[ItemExportar], PapelExportar
         except FileNotFoundError:
             return
         brutos, _ = ler_arquivo_unico(alvo, LIMITE_TEXTO)
-        convertidos = preparar_texto_exportacao(alvo, brutos, str(amb.home))
+        convertidos, susp_arq = preparar_texto_exportacao(alvo, brutos, str(amb.home))
+        suspeitos.extend(susp_arq)
         itens.append(
             ItemExportar(
                 rel_perfil=rel_perfil,
@@ -941,7 +1075,7 @@ def coletar_exportacao(amb: Ambiente) -> tuple[list[ItemExportar], PapelExportar
         )
 
     for pasta in PASTAS_CONFIG_JANGADA:
-        coletar_pasta_config(amb, pasta, itens)
+        coletar_pasta_config(amb, pasta, itens, suspeitos)
 
     adicionar_arquivo(amb.home, amb.home / '.zshrc', 'home/.zshrc')
     adicionar_arquivo(amb.xdg_config, amb.xdg_config / 'starship.toml', 'config/starship.toml')
@@ -981,7 +1115,7 @@ def coletar_exportacao(amb: Ambiente) -> tuple[list[ItemExportar], PapelExportar
             )
 
     itens.sort(key=lambda item: item.rel_perfil)
-    return itens, papel_exp
+    return itens, papel_exp, suspeitos
 
 
 def contar_perfis_completos(pasta_perfil: Path) -> int:
@@ -1079,12 +1213,35 @@ def gravar_bytes_atomico(destino: Path, dados: bytes, modo: int) -> None:
         raise
 
 
+def ler_confirmacao_terminal(pergunta: str) -> str:
+    """Lê uma confirmação do terminal interativo: 'sim', 'nao', 'sem_tty' ou 'interrompido'."""
+    if not sys.stdin.isatty():
+        return 'sem_tty'
+    try:
+        sys.stdout.write(pergunta)
+        sys.stdout.flush()
+        resposta = sys.stdin.readline()
+    except KeyboardInterrupt:
+        return 'interrompido'
+    if resposta.strip().lower() in ('s', 'sim'):
+        return 'sim'
+    return 'nao'
+
+
 def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: bool) -> int:
     validar_pasta_destino_exportacao(amb, pasta_perfil, pasta_explicita=pasta_explicita)
-    itens, papel_exp = coletar_exportacao(amb)
+    itens, papel_exp, suspeitos = coletar_exportacao(amb)
 
     if not itens and papel_exp is None:
         raise ErroPerfil('nenhum arquivo da lista de preferências foi encontrado para exportar')
+
+    if suspeitos:
+        aviso('linhas suspeitas de conter senha ou chave:')
+        for susp in suspeitos:
+            print(
+                f'   {limpar_nome(str(susp.caminho))}:{susp.linha} {limpar_nome(susp.nome)}=***',
+                file=sys.stderr,
+            )
 
     existentes = contar_perfis_completos(pasta_perfil)
     if amb.simular:
@@ -1095,8 +1252,37 @@ def executar_exportar(amb: Ambiente, pasta_perfil: Path, *, pasta_explicita: boo
             print(f'   {limpar_nome(item.rel_perfil)}')
         if papel_exp:
             print(f'   {limpar_nome(papel_exp.rel_perfil)}')
+        if suspeitos:
+            n_linhas = len({(s.caminho, s.linha) for s in suspeitos})
+            info(f'[simulação] pediria confirmação para {n_linhas} linha(s) suspeita(s)')
         info(f'[simulação] há {existentes} exportação(ões) completa(s) na pasta')
         return 0
+
+    if suspeitos:
+        n_linhas = len({(s.caminho, s.linha) for s in suspeitos})
+        decisao = ler_confirmacao_terminal(
+            f'Estas {n_linhas} linhas podem conter senha. '
+            'Conferiu e quer exportar assim mesmo? [s/N] '
+        )
+        if decisao == 'interrompido':
+            print(
+                '\njangada-perfil: exportação cancelada; nada gravado; '
+                'remova a senha do arquivo antes de exportar',
+                file=sys.stderr,
+            )
+            return 130
+        if decisao == 'sem_tty':
+            aviso(
+                'sem terminal interativo; exportação cancelada, nada gravado; '
+                'remova a senha do arquivo ou execute em um terminal para conferir'
+            )
+            return 1
+        if decisao != 'sim':
+            aviso(
+                'exportação cancelada; nada gravado; '
+                'remova a senha do arquivo antes de exportar'
+            )
+            return 1
 
     if not pasta_perfil.exists():
         os.mkdir(pasta_perfil, 0o700)
@@ -1849,19 +2035,14 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
         info('[simulação] nenhuma cópia ou gravação realizada')
         return 0
 
-    if not sys.stdin.isatty():
+    decisao = ler_confirmacao_terminal('Aplicar estas mudanças? [s/N] ')
+    if decisao == 'sem_tty':
         aviso('sem terminal interativo; importação cancelada, nada alterado')
         return 1
-
-    try:
-        sys.stdout.write('Aplicar estas mudanças? [s/N] ')
-        sys.stdout.flush()
-        resposta = sys.stdin.readline()
-    except KeyboardInterrupt:
+    if decisao == 'interrompido':
         print('\njangada-perfil: interrompido pelo usuário; nada alterado', file=sys.stderr)
         return 130
-
-    if resposta.strip().lower() not in ('s', 'sim'):
+    if decisao != 'sim':
         info('importação cancelada; nada alterado')
         return 0
 
