@@ -1596,7 +1596,8 @@ def criar_copia_seguranca(jangada_path: Path, destino: Path) -> str:
         ['bash', '-c', script, 'jangada-perfil', str(lib_sh), str(destino)],
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
+        encoding='utf-8',
+        errors='surrogateescape',
         close_fds=True,
         check=False,
     )
@@ -1609,7 +1610,7 @@ def criar_copia_seguranca(jangada_path: Path, destino: Path) -> str:
     for linha in dividir_linhas_n(res.stdout):
         m = re.search(r'cópia de segurança(?: já existente)?: (.+)$', linha)
         if m:
-            caminho_bak = m.group(1).strip()
+            caminho_bak = limpar_nome(m.group(1).strip())
     return caminho_bak
 
 
@@ -1963,22 +1964,34 @@ def executar_importar(amb: Ambiente, pasta_perfil: Path) -> int:
     return 0
 
 
+def exigir_caminho_utf8(rotulo: str, valor: str) -> str:
+    try:
+        valor.encode('utf-8', errors='strict')
+    except UnicodeEncodeError:
+        raise ErroPerfil(f'{rotulo} fora de UTF-8: {limpar_nome(valor)}') from None
+    return valor
+
+
 def montar_ambiente() -> Ambiente:
     home_env = os.environ.get('HOME', '')
     if not home_env or not os.path.isabs(home_env):
         raise ErroPerfil('HOME inválido ou ausente')
+    exigir_caminho_utf8('HOME', home_env)
     home = Path(os.path.normpath(home_env))
     xdg_env = os.environ.get('XDG_CONFIG_HOME') or str(home / '.config')
     if not os.path.isabs(xdg_env):
         raise ErroPerfil('XDG_CONFIG_HOME deve ser caminho absoluto')
+    exigir_caminho_utf8('XDG_CONFIG_HOME', xdg_env)
     xdg_config = Path(os.path.normpath(xdg_env))
     cfg_env = os.environ.get('JANGADA_CONFIG') or str(xdg_config / 'jangada')
     if not os.path.isabs(cfg_env):
         raise ErroPerfil('JANGADA_CONFIG deve ser caminho absoluto')
+    exigir_caminho_utf8('JANGADA_CONFIG', cfg_env)
     jangada_config = Path(os.path.normpath(cfg_env))
     path_env = os.environ.get('JANGADA_PATH') or str(home / '.local' / 'share' / 'jangada')
     if not os.path.isabs(path_env):
         raise ErroPerfil('JANGADA_PATH deve ser caminho absoluto')
+    exigir_caminho_utf8('JANGADA_PATH', path_env)
     jangada_path = Path(os.path.normpath(path_env))
     padrao_env = os.environ.get('JANGADA_PERFIL_PASTA') or str(home / 'GoogleDrive' / 'Jangada-perfil')
     pasta_padrao = Path(os.path.normpath(os.path.expanduser(padrao_env)))
@@ -2026,6 +2039,12 @@ def main(argv: list[str]) -> int:
 
 
 def executar_cli(argv: list[str]) -> int:
+    for fluxo in (sys.stdout, sys.stderr):
+        if hasattr(fluxo, 'reconfigure'):
+            try:
+                fluxo.reconfigure(errors='replace')
+            except Exception:
+                pass
     try:
         return main(argv)
     except ErroPerfil as erro:

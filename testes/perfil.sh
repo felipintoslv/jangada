@@ -1246,6 +1246,48 @@ class TestePerfil(unittest.TestCase):
         self.assertIn('sem marca de fim', r_z2.stderr)
         self.assertEqual((casa_z2 / '.zshrc').read_text(encoding='utf-8'), 'export LOCAL=1\n')
 
+        # 4. Importação sob locale não UTF-8 (pt_BR.ISO-8859-1 se existir, senão PYTHONUTF8=0 e LC_ALL=C):
+        # caminho da cópia de segurança aparece no resumo sem erro de codificação.
+        locale_bin = shutil.which('locale')
+        tem_iso = False
+        if locale_bin:
+            r_loc = subprocess.run([locale_bin, '-a'], capture_output=True, text=True, check=False)
+            tem_iso = any(
+                l.strip().lower() in ('pt_br.iso88591', 'pt_br.iso-8859-1')
+                for l in r_loc.stdout.splitlines()
+            )
+        extra_loc = (
+            {'LC_ALL': 'pt_BR.ISO-8859-1'}
+            if tem_iso
+            else {'LC_ALL': 'C', 'PYTHONUTF8': '0', 'PYTHONCOERCECLOCALE': '0'}
+        )
+        casa_loc = self.raiz / 'locale-nao-utf8'
+        (casa_loc / '.config/jangada').mkdir(parents=True)
+        (casa_loc / '.config/jangada/jangada.conf').write_text('JANGADA_VIDRO=0\n', encoding='utf-8')
+        rc_loc, out_loc = self.rodar_pty(
+            casa_loc, 'importar', str(pasta_utf), resposta='s\n', extra=extra_loc
+        )
+        self.assertEqual(rc_loc, 0, out_loc)
+        self.assertNotIn('Traceback', out_loc)
+        baks_loc = list((casa_loc / '.config/jangada').glob('jangada.conf.jangada-*.bak'))
+        self.assertEqual(len(baks_loc), 1)
+        self.assertIn(baks_loc[0].name, out_loc)
+
+        # 5. Casa falsa com byte não UTF-8 no nome: recusa limpa sem Traceback nem escrita parcial.
+        casa_bytes = os.fsencode(self.raiz) + b'/casa-\xff'
+        casa_nao_utf8 = Path(os.fsdecode(casa_bytes))
+        (casa_nao_utf8 / '.config/jangada').mkdir(parents=True)
+        (casa_nao_utf8 / '.config/jangada/jangada.conf').write_text('JANGADA_VIDRO=0\n', encoding='utf-8')
+        r_nu = self.rodar(casa_nao_utf8, 'importar', str(pasta_utf))
+        self.assertNotEqual(r_nu.returncode, 0)
+        self.assertNotIn('Traceback', r_nu.stderr + r_nu.stdout)
+        self.assertIn('UTF-8', r_nu.stderr)
+        self.assertEqual(
+            (casa_nao_utf8 / '.config/jangada/jangada.conf').read_text(encoding='utf-8'),
+            'JANGADA_VIDRO=0\n',
+        )
+        self.assertFalse((casa_nao_utf8 / '.zshrc').exists())
+
 
 unittest.main(verbosity=2)
 PY
